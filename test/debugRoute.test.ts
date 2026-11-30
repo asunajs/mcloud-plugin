@@ -54,7 +54,7 @@ test('每族取"最近一条包含该族步骤"的记录；从没出现过的回
     tasks: Record<string, { at: string; state: string; note: string } | null>;
     switches: { id: string; label: string }[];
   };
-  assert.equal(body.switches.length, 6, '六族都要列出来（界面按它画卡）');
+  assert.equal(body.switches.length, 7, '七格都要列出来（界面按它画卡）');
   assert.equal(body.tasks['signin']?.state, 'done');
   assert.equal(body.tasks['signin']?.at, NOW, '要取**最近**那条');
   assert.equal(body.tasks['tokenpk']?.state, 'done', '旧的失败被新的成功盖掉');

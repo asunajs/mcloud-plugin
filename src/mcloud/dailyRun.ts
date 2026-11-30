@@ -34,6 +34,7 @@ import { runOwnedCleanup } from './tasks/ownedFiles.ts';
 import { runTodayCloud } from './tasks/todayCloud.ts';
 import { runCloudActs } from './tasks/cloudActs.ts';
 import { runWishCodes } from './tasks/wishCodes.ts';
+import { runMCloudDay } from './tasks/mcloudDay.ts';
 import { TASK_SWITCH_BY_ID, type TaskSwitchId, taskOn } from './tasks/taskSwitches.ts';
 import { PLAYAI_MAX_STEPS, activePlayAiFileId, playAiStep } from './tasks/playAi.ts';
 import { takePlayAiLines } from './playAiState.ts';
@@ -615,6 +616,27 @@ export async function runDaily(
     push({ name: '许愿码', ok: true, note: tailSkip, idle: true, skipped: true });
   } else {
     push(await once('许愿码', runWishCodes, depsForced));
+  }
+
+  // ⑬ 会员日（`National_MCloudDay`）：读开放状态 + 抽盲盒。
+  //
+  // 礼品那一格**只到 verify**：`gift/verify` 回 `code:0` 之后页面必弹短信验证码窗，
+  // 而 `gift/receive` 的 `smsCode` 是必填 ⇒ 那是用户在产品路径里做的一步（R2）。
+  // 插件拿到「有资格」就如实说"去 App 领"，不代填。
+  //
+  // 活动每月 16 号开，平时 `online`/`blindboxOnline` 都是 false —— 那种日子这一步
+  // 只发三发 GET、一行读数，不刷屏。
+  const mdSel = selected('mcloudDay');
+  if (!mdSel.run) {
+    push({
+      name: '会员日',
+      ok: true,
+      note: mdSel.skipNote ?? '',
+      idle: true,
+      ...(mdSel.skipped === true ? { skipped: true } : {}),
+    });
+  } else {
+    push(await once('会员日', runMCloudDay, depsForced));
   }
 
   // 注意：`pending` 不是失败：动作做了、服务端还没确认，不能把整趟染红。

@@ -26,7 +26,15 @@ import { loadAccounts } from '../accounts.ts';
 import type { Store } from '../../store/types.ts';
 import type { TaskDeps, TaskOutcome } from './base.ts';
 
-export type TaskSwitchId = 'signin' | 'expansion' | 'appTask' | 'redpack' | 'tokenpk' | 'playAI';
+export type TaskSwitchId =
+  | 'signin'
+  | 'expansion'
+  | 'appTask'
+  | 'redpack'
+  | 'tokenpk'
+  | 'playAI'
+  /** 会员日（`National_MCloudDay`）。每月 16 号开，读状态 + 抽盲盒；礼品要短信，只报不领。 */
+  | 'mcloudDay';
 
 export interface TaskSwitchSpec {
   id: TaskSwitchId;
@@ -74,6 +82,13 @@ export const TASK_SWITCHES: readonly TaskSwitchSpec[] = [
     // 注意：名字要让用户认得出：活动页上写的是「趣玩AI赢好礼」
     label: '趣玩AI',
     help: '做 AI 任务攒次数，攒到就抽（每件任务 +1 次；抽奖是这个任务里的一步）',
+    defaultOn: true,
+  },
+  {
+    id: 'mcloudDay',
+    // 活动页写的是「会员日 · 会员宠爱礼享不停」，每月 16 号开
+    label: '会员日',
+    help: '读开放状态、抽盲盒；礼品要短信验证码，只提示你去 App 领',
     defaultOn: true,
   },
 ];
