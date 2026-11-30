@@ -109,6 +109,18 @@ test('⚠ 缓存是**账号级**的，且"每天清一次"发生在读的时候�
   assert.ok(/store\.setState\(STATE_PICK, '', nowIso\)/.test(list), '过期要**就地写空**，不是留着每次判');
 });
 
+test('⚠ 结果区只放**一句结论**：逐句过程不在这里复述（下方运行日志已经有了）', async () => {
+  // 两处显示同一批日志，读的人要在两个地方看同一件事；而且结果区会一直往下堆。
+  assert.ok(/function exResult\(text, ok = true\)/.test(js), '结果区函数还在');
+  // 覆盖而不是追加
+  assert.ok(/box\.innerHTML = ''/.test(js), '每次写结论要先清空，不能一条条往上堆');
+  // 购买流程里只有"结论"那一处写结果区
+  const buy = js.slice(js.indexOf('async function exBuyNow'), js.indexOf('async function exToggleSub'));
+  const calls = buy.match(/exResult\(/g) || [];
+  assert.equal(calls.length, 3, `购买流程只该有 3 处写结果区（起手清空 / 结论 / 出错），实际 ${calls.length}`);
+  assert.ok(!/exResult\(r\.note/.test(buy), '不能把每一步的 note 都贴进结果区');
+});
+
 test('兑换页对齐原页面：关注 / 分组 / 二次确认 / 本地判定 / 立即兑换', async () => {
   for (const id of ['ex-subs', 'ex-confirm-first', 'ex-local-judge', 'ex-filter', 'ex-verdict', 'ex-result', 'ex-account']) {
     assert.ok(html.includes(`id="${id}"`), `缺 ${id}`);

@@ -59,10 +59,12 @@
 
 import {
   FIRE_LEAD_MS,
+  NO_WAIT,
   hourKey,
   planFireWait,
   planWindowWait,
 } from '../exchangeTiming.ts';
+import type { Wait } from '../exchangeTiming.ts';
 import type { Store } from '../../store/types.ts';
 import { depsNowMs, hostBase } from './base.ts';
 import { callRawText } from '../client.ts';
@@ -78,6 +80,11 @@ export const STATE_STEP = 'mcloud.exchange.order.step';
 export const STATE_PLAN = 'mcloud.exchange.order.plan';
 export const STATE_BASE = 'mcloud.exchange.order.baseline';
 export const STATE_ROUND = 'mcloud.exchange.order.round';
+/**
+ * 这一单的**结论**（成交 / 没成交 / 中止的那句话）。
+ * 走完之后再被触发时靠它回答"到底成没成"—— 见 `runOrderStep` 的 `done` 分支。
+ */
+export const STATE_RESULT = 'mcloud.exchange.order.result';
 
 /** mcloud 的 `SLIDER_ROUNDS`：只有 `514`（滑块算错）可以再来一轮，**上限 2 轮**。 */
 export const SLIDER_ROUNDS = 2;
@@ -311,6 +318,7 @@ export function clearOrder(deps: TaskDeps): void {
   deps.store.setState(STATE_PLAN, '', deps.nowIso);
   deps.store.setState(STATE_BASE, '', deps.nowIso);
   deps.store.setState(STATE_ROUND, '', deps.nowIso);
+  deps.store.setState(STATE_RESULT, '', deps.nowIso);
 }
 
 /** 起一单：只写计划，**一个请求都不发**。 */
@@ -320,7 +328,10 @@ export function startOrder(deps: TaskDeps, query: string): TaskOutcome {
   }
   saveState(deps, { step: 'list', round: 0 });
   deps.store.setState(STATE_PLAN, query.trim(), deps.nowIso);
-  return { ok: true, note: `已排队兑换「${query.trim()}」—— 后面每次触发走一步（一次调用一个请求）` };
+  // 新一单从这里开始 ⇒ 上一单的结论必须清掉，否则跑完后被触发时会读到
+  // 上一单的「✅ 成交」—— 那是**别人的**结果。
+  deps.store.setState(STATE_RESULT, '', deps.nowIso);
+  return { ok: true, note: `开始兑换「${query.trim()}」` };
 }
 
 /** 从清单里按**名字精确**或 `prizeId` 找出目标。 */
@@ -331,14 +342,18 @@ export function pickPrize(prizes: readonly ExchangePrize[], query: string): Exch
   return prizes.find((p) => p.name === q);
 }
 
+/**
+ * 每一步在日志/界面里的**动作名**（不带步骤编号，也不解释"为什么这一步存在"）。
+ * 日志要读得像"谁做了什么"，不是"状态机走到第几格"；想了解枪序看文件头。
+ */
 export const STEP_TEXT: Record<Step, string> = {
-  list: '① 读清单',
-  balance: '② 读基准余额（成交复查要拿它算差值）',
-  'warm-1': '③ 预热第 1 次',
-  'warm-2': '③ 预热第 2 次',
-  slide: '④ 取滑块题面并本地解',
-  order: '⑤ 下单',
-  verify: '⑥ 复查余额差',
+  list: '读奖品清单',
+  balance: '读账户余额',
+  'warm-1': '预热',
+  'warm-2': '预热（第二次）',
+  slide: '取滑块并识别',
+  order: '提交兑换',
+  verify: '核对扣豆',
   done: '完成',
 };
 
@@ -352,10 +367,18 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
 
   const done = (note: string, ok = true): TaskOutcome => {
     saveState(deps, { ...st, step: 'done' });
+    deps.store.setState(STATE_RESULT, note, deps.nowIso);
     return { ok, note };
   };
 
-  if (step === 'done') return { ok: true, idle: true, note: '这一单已经走完了（要再来一单得重新起）' };
+  if (step === 'done') {
+    // 走完之后再被触发是常态（前端会多推一步确认），**不能**拿这句话当结论 ——
+    // 结论在成交/失败那一步就已经产生了，存进 `STATE_RESULT` 带出来。
+    // 只回「已经走完了」的话，界面拿到的最后一句就成了它，真正的
+    // 「✅ 成交（扣了 1800 豆）」反而被覆盖掉。
+    const said = deps.store.getState(STATE_RESULT) ?? '';
+    return { ok: true, idle: true, note: said === '' ? '这一单已经走完了（要再来一单得重新起）' : said };
+  }
 
   // ① 清单：读 + 判"该不该发"
   if (step === 'list') {
@@ -393,7 +416,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     const plan: Plan = { prizeId, prizeName: String(p.name ?? ''), price: num(p.price), query };
     saveState(deps, { ...st, step: 'balance', plan });
-    return { ok: true, note: `${label}：目标「${p.name}」（prizeId=${p.prizeId}）${p.price === undefined ? '' : `，${p.price} 豆`} —— 下一步读基准余额` };
+    return { ok: true, note: `${label}：读到「${p.name}」（prizeId=${p.prizeId}）${p.price === undefined ? '' : `，${p.price} 豆`}` };
   }
 
   // ② 余额
@@ -418,7 +441,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 原先这里还有一段"余额 < 价格就不做"，删掉：既不挡路，留着就是死代码。
     if (balance !== undefined) deps.store.setState(STATE_BASE, String(balance), deps.nowIso);
     saveState(deps, { ...st, step: 'warm-1' });
-    return { ok: true, note: `${label}：${balance ?? '没读到'}${balance === undefined ? '（照样往下走 —— 它只是基准，不是判据）' : '，作为成交复查的基准'} —— 下一步预热` };
+    return { ok: true, note: `${label}：${balance === undefined ? '没读到（照样往下走，它不是判据）' : `余额 ${balance} 豆`}` };
   }
 
   // ③ 预热两枪（中间夹 500ms，顺序是契约）
@@ -426,7 +449,10 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 预热之前：**先等到窗口打开**（hh:59:40）──────────────────────
     // 顺序是契约：`等到 59:40 → 预热 → 取题解算 → 等到整点−10ms → 下单`。
     // 提前预热的话服务端那边还没到活动时间，两枪都白打。
-    if (step === 'warm-1') {
+    // 手动档（`deps.immediate`）**不看窗口**：点是"现在就发"，不是"排到整点"。
+    // 窗口是抢兑那一枪的时序约束，手动点击本来就不在整点上；套上去只会让
+    // 点击之后停在「还没到窗口」并零请求退出。
+    if (step === 'warm-1' && !deps.immediate) {
       const w = planWindowWait(depsNowMs(deps));
       if (w.needed) {
         // 还远 ⇒ **不自旋**，交给下一次触发（粗粒度等待是调度器的活）
@@ -462,10 +488,10 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     const warn = res.ok ? '' : `（埋点失败但不挡路：${res.error ?? '未知'}）`;
     if (step === 'warm-1') {
       saveState(deps, { ...st, step: 'warm-2' });
-      return { ok: true, note: `${label}：${keyword}${warn} —— 下一步第 2 次（中间那 500ms 由面板的下一次触发承担）` };
+      return { ok: true, note: `${label}：${keyword}${warn}` };
     }
     saveState(deps, { ...st, step: 'slide' });
-    return { ok: true, note: `${label}：${keyword}${warn} —— 下一步取滑块题面` };
+    return { ok: true, note: `${label}：${keyword}${warn}` };
   }
 
   // ④ 取题面 + 本地解 ⇒ **解不出就不发**
@@ -517,7 +543,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
       );
     }
     saveState(deps, { ...st, step: 'order', offset: solution.offsetX });
-    return { ok: true, note: `${label}：offset=${solution.offsetX}（置信度 ${solution.confidence.toFixed(2)}）—— 下一步下单` };
+    return { ok: true, note: `${label}：offset=${solution.offsetX}（置信度 ${solution.confidence.toFixed(2)}）` };
   }
 
   // ⑤ 下单
@@ -525,7 +551,8 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 压着整点：等到 `整点 − 提前量`（默认 10ms）─────────────────────
     // 那 10ms 是**本地到云端的传输耗时补偿** —— 提前 10ms 发出，
     // 让请求**正好在整点抵达云端**。它不是"抢跑"。
-    const f = planFireWait(depsNowMs(deps), exchangeLeadMs(deps.store));
+    // 手动档**不等整点**：那一枪就是现在发。整点对齐只对抢兑有意义。
+    const f: Wait = deps.immediate ? NO_WAIT : planFireWait(depsNowMs(deps), exchangeLeadMs(deps.store));
     if (f.needed) {
       // 到这一步还远 ⇒ 状态不对（前面的预热/取题该在窗口内完成），或者上一趟
       // 停在 `order`、这次触发来得太早。**不自旋过远**：占一条线程干等没意义。
@@ -560,10 +587,18 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
 
     let code: number | undefined;
+    let said = '';
+    let hasOid = false;
     try {
       const env = digResult(res.text);
       const c = env.code;
       code = typeof c === 'number' ? c : typeof c === 'string' && /^-?\d+$/.test(c) ? Number(c) : undefined;
+      // 上游那句 `msg`（"您的云朵数不足"）：**拒绝原因**要原样带给用户，
+      // "那句话不算数"说的是"它不能证明成交"，不是说"它没有信息量"。
+      const m = env.msg ?? env.message;
+      if (typeof m === 'string') said = m.trim();
+      // 有 oid = 服务端生成了单号 = 可能已经成交，必须去查余额差。
+      hasOid = env.oid !== undefined && env.oid !== null && String(env.oid) !== '';
     } catch {
       /* 交给下面的余额复查 */
     }
@@ -578,10 +613,20 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
       saveState(deps, { ...st, step: 'slide', round, offset: undefined });
       return { ok: true, note: `${label}：514（滑块算错）⇒ 重取一题再试一次（第 ${round}/${SLIDER_ROUNDS} 轮），**没有重复下单**` };
     }
+    // 上游**明确拒绝**（有非零业务码、也没给 oid）⇒ 这一单没成立，不必再查余额。
+    // 只有"可能已经成交"（有 oid / 拿不到码）才需要查余额差 —— 那是唯一判据。
+    if (code !== undefined && code !== 0 && !hasOid) {
+      // 同样记"这一小时发过了"：拒绝也算发过一枪，避免下一拍重复打。
+      deps.store.setState(STATE_ORDERED_HOUR, hourKey(depsNowMs(deps)), deps.nowIso);
+      return done(
+        `${label}：没换成 —— ${said === '' ? `服务端回 ${code}` : said}`,
+        false,
+      );
+    }
     // 注意：不管成没成，**这一小时记下"发过了"** —— 见 `STATE_ORDERED_HOUR`
     deps.store.setState(STATE_ORDERED_HOUR, hourKey(depsNowMs(deps)), deps.nowIso);
     saveState(deps, { ...st, step: 'verify' });
-    return { ok: true, note: `${label}：服务端回 ${JSON.stringify(env0(res.text)).slice(0, 140)} —— 下一步查余额差（**那句话不算数**）` };
+    return { ok: true, note: `${label}：服务端受理了${said === '' ? '' : `（${said}）`}，去核对余额` };
   }
 
   // ⑥ 复查余额差 —— 这才是"成交"的判据
@@ -609,7 +654,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     const delta = Number(before) - after;
     if (delta > 0) return done(`${label}：✅ 成交（余额 ${before} → ${after}，扣了 ${delta} 豆）`);
-    return done(`${label}：❌ 没成交（余额 ${before} → ${after}，没扣豆）—— 服务端那句话不算数，只有余额差算数`, false);
+    return done(`${label}：❌ 没成交（余额 ${before} → ${after}，没扣豆）`, false);
   }
 
   return { ok: false, note: `不认识的步骤「${step}」` };

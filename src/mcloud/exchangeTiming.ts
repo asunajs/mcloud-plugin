@@ -70,7 +70,8 @@ export interface Wait {
   ms: number;
 }
 
-const NO_WAIT: Wait = { needed: false, untilMs: 0, ms: 0 };
+/** 「不等」的恒定结论。导出让"这一步不需要等"的调用方复用它，而不是各写一份。 */
+export const NO_WAIT: Wait = { needed: false, untilMs: 0, ms: 0 };
 
 /**
  * ① 还要等多久才进**窗口**（hh:59:40）。**已经在窗口里 ⇒ 不等。**

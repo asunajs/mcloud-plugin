@@ -313,6 +313,7 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
           cron?: unknown;
           prizeId?: unknown;
           prizeName?: unknown;
+          immediate?: unknown;
         };
         const d = { store: deps.store, transport: deps.transport, nowIso: deps.now(), baseUrl: loadBaseUrl(deps.store) };
         if (b.action === 'clear') {
@@ -412,9 +413,14 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
           });
         }
         if (b.action === 'step') {
-          const r = await runOrderStep(d);
+          // 这个路由是**手动**兑换的推进口（定时那一趟走 `exchangeRun`，不经过 HTTP）。
+          // 所以带 `immediate`：点了「立即兑换」就该当场发那一枪，不按整点窗口排。
+          // `b.immediate === false` 留给以后的"排队到窗口"场景（默认即手动档）。
+          const r = await runOrderStep({ ...d, immediate: b.immediate !== false });
           const step = d.store.getState(STATE_STEP) ?? '';
-          deps.log(`兑换：${r.note}`);
+          // 空转不记日志：链走完后前端会多推一步确认，那一步没有动作，
+          // 记下来就是一行「这一单已经走完了」—— 它不是发生的事，只是流程余波。
+          if (r.idle !== true || step !== 'done') deps.log(`兑换：${r.note}`);
           return json(200, { ...r, step, done: step === 'done' });
         }
         // 注意：保存**手动目标**要同时写两格，少一格该链路就断：

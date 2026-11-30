@@ -191,6 +191,8 @@ export const KEY_SCOPE: Readonly<Record<string, KeyScope>> = {
   'mcloud.exchange.order.baseline': 'account',
   'mcloud.exchange.order.plan': 'account',
   'mcloud.exchange.order.round': 'account',
+  // 这一单的结论（成交 / 没成交）。按账号：A 换到了不等于 B 换到了。
+  'mcloud.exchange.order.result': 'account',
   'mcloud.exchange.order.ordered_hour': 'account',
   'mcloud.exchange.order.last_wait': 'account',
   'mcloud.live.gate': 'account',

@@ -1352,10 +1352,16 @@ function renderExchangeTable(e, say) {
   tbl.innerHTML = rows.join('');
 }
 
-/** 结果区：一次手动兑换的每一步。 */
+/**
+ * 结果区：一次手动兑换的**结论**（一句，覆盖上一条）。
+ * 每一次推进的细节在下面「运行日志」里已经有了 —— 这里只回答"这一单成没成"，
+ * 逐句复述等于同一件事说两次。
+ */
 function exResult(text, ok = true) {
   const box = $('ex-result');
   if (!box) return;
+  box.innerHTML = '';
+  if (!text) return;
   const p = el('p', ok ? 'hint' : 'hint is-bad');
   p.textContent = text;
   box.appendChild(p);
@@ -1541,9 +1547,8 @@ async function exBuyNow(p, btn) {
     b.disabled = true;
     b.textContent = '兑换中…';
   }
-  const box = $('ex-result');
-  if (box) box.innerHTML = '';
-  exResult(`开始兑换「${p.name}」…`, true);
+  // 开始时不占结果区的位置：真正要说的只有"成没成"，中间过程看运行日志。
+  exResult('', true);
   try {
     if (!(await ensureH5Session())) {
       throw new Error('网页会话没续上 —— 登录凭据可能过期了，去「账号」页重新登录一次');
@@ -1553,18 +1558,32 @@ async function exBuyNow(p, btn) {
       write: true,
       body: { query: p.name },
     });
-    exResult(r.note || '已起单', !!r.ok);
     if (!r.ok) throw new Error(r.note || '起单失败');
+    // 后面每一步的结论都记在 `last`：循环可能在 `verify` 之后多推一步
+    // （那一步只会回 idle），若只取最后一条，界面就会把「这一单已经走完了」
+    // 当成结果，而真正的「✅ 成交（扣了 1800 豆）」被丢掉。
+    let last = r;
     for (let i = 0; i < 12; i += 1) {
       r = await api('/exchange/order', {
         method: 'POST',
         write: true,
         body: { action: 'step' },
       });
-      exResult(r.note || '继续下一步', !!r.ok);
+      // idle 的 note 可能是**同一单的结论**（后端在 done 后把它带出来了），
+      // 那就用它；只覆盖"有内容"的 note，空转那句「已经走完了」不覆盖成交结论。
+      if (!(r.idle && last && /成交/.test(String(last.note || '')))) last = r;
       if (r.done || r.idle || !r.ok) break;
     }
-    toast(r && r.ok ? '兑换流程结束' : '兑换没成，看结果', r && r.ok ? '' : true);
+    r = last;
+    // toast 只报**这一单的结论**。成交的唯一判据是第 ⑥ 步余额真的少了，
+    // 那句话由后端写进 note（`✅ 成交（余额 … → …，扣了 N 豆）`）——
+    // 流程状态（"走完了""还没到窗口"）都不是结论，不该出现在这里。
+    const note = String((r && r.note) || '');
+    const won = r && r.ok && /成交|✅/.test(note) && !/没成交|不知道/.test(note);
+    // 结论只落两处：结果区一句 + toast 一句，都指向同一件事。
+    exResult(won ? `已兑换「${p.name}」` : note || '兑换没成，看结果', won);
+    toast(won ? `已兑换「${p.name}」` : note || '兑换没成，看结果', !won);
+
   } catch (e) {
     exResult(String(e && e.message ? e.message : e), false);
     toast(String(e && e.message ? e.message : e), true);
@@ -2523,6 +2542,50 @@ function paintPrizeSub() {
 }
 
 /**
+ * 「tokens 叠加包」这类一次几十件，把真正值钱的（话费红包、满减券）挤到下面去了。
+ * 默认折叠它们 —— **只影响显示**：`claimable` / 单号 / 领取按钮全都不变，
+ * 展开后照旧能领。
+ *
+ * 关键词是"名字里包含"，不是精确匹配：移动云盘那批叫「移动云盘50万tokens叠加包」
+ * 「移动云盘10万tokens叠加包」…… 万/十万/二十万/五十万各不相同，只有「叠加包」是共同的。
+ */
+const PRIZE_HIDE_KEY = 'mcloud-prizes-hide-packs';
+const PRIZE_HIDE_WORDS = ['叠加包'];
+
+function prizeHideOn() {
+  try {
+    return localStorage.getItem(PRIZE_HIDE_KEY) !== '0';
+  } catch {
+    // 读不到 localStorage（隐私模式）时**默认折叠**：那批东西本来就不该占满一屏
+    return true;
+  }
+}
+
+function prizeSetHide(on) {
+  try {
+    localStorage.setItem(PRIZE_HIDE_KEY, on ? '1' : '0');
+  } catch {
+    /* 同上：存不下就算了，本次仍然生效 */
+  }
+}
+
+/** 这一件要不要折叠。 */
+function prizeHidden(x) {
+  if (!prizeHideOn()) return false;
+  const name = String((x && x.name) || '');
+  return PRIZE_HIDE_WORDS.some((w) => name.includes(w));
+}
+
+/** 把开关按钮的字与状态对上（`aria-pressed` 给读屏，字给人）。 */
+function paintPrizeHideBtn() {
+  const btn = $('prize-hide');
+  if (!btn) return;
+  const on = prizeHideOn();
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.textContent = on ? '隐藏叠加包' : '显示全部';
+}
+
+/**
  * 卡片标题下面那一行：读到时间 / 缓存 / 共扫了多少条。
  * 注意：`failed` 与 `items` 同时出现时（后面几页没读成）这句**照常写**，只在末尾补一句
  * 「后几页没读到」—— 把已有的读数整句换成"读不到"等于把读成功的半份也丢了。
@@ -2553,6 +2616,9 @@ function paintPrizeLine() {
   const bits = [];
   if (typeof r.nowMs === 'number') bits.push(`读到 ${when(new Date(r.nowMs).toISOString())}`);
   if (typeof r.pending === 'number') bits.push(`待领取 ${r.pending} 件`);
+  // 折叠了几件要说出来：不说的话"待领取 47 件"和屏幕上 9 行对不上，像漏读了。
+  const hiddenCount = (r.items || []).filter((x) => prizeHidden(x)).length;
+  if (hiddenCount > 0) bits.push(`已折叠 ${hiddenCount} 件叠加包（点「显示全部」展开）`);
   if (typeof r.scanned === 'number') bits.push(`共扫了 ${r.scanned} 条`);
   bits.push(r.cached === true ? '来自缓存（点「刷新」强取一次）' : '刚从移动云盘读的');
   // 撞了翻页/条数上限：说清"这一份不全"，别让上面的件数看着像全部
@@ -2572,7 +2638,10 @@ function paintPrizeList() {
     ul.innerHTML = '<li class="empty">正在读…</li>';
     return;
   }
-  const items = r.items || [];
+  const all = r.items || [];
+  // 折叠只改**显示**：`all` 才是真实清单，`items` 是要画出来的那些。
+  const items = all.filter((x) => !prizeHidden(x));
+  const hidden = all.length - items.length;
   // 注意：`failed` 与 `items` 可能同时出现（后面几页没读成、第一页已经有货）：
   // 有货就**照常列出来**，只在上面那行说明后几页没读到；一件都没有时才写"读不到"。
   if (items.length === 0) {
@@ -2583,6 +2652,11 @@ function paintPrizeList() {
     const accounts = r.accounts || [];
     if (r.noAccount === true || accounts.length === 0) {
       ul.innerHTML = '<li class="empty">还没有账号 —— 去「账号」页加一个</li>';
+      return;
+    }
+    // 全被折叠了：说清"是被你自己藏起来了"，别让人以为奖品没了。
+    if (hidden > 0) {
+      ul.innerHTML = `<li class="empty">${hidden} 件都被折叠了（点「显示全部」）</li>`;
       return;
     }
     ul.innerHTML = '<li class="empty">没有待领取的东西</li>';
@@ -2616,6 +2690,7 @@ function paintPrizeAll() {
   fillPrizeAccounts((r && r.accounts) || [], (r && r.account && r.account.id) || '');
   paintPrizeHero();
   paintPrizeSub();
+  paintPrizeHideBtn();
   paintPrizeLine();
   paintPrizeList();
 }
@@ -2939,6 +3014,13 @@ $('prize-refresh').addEventListener('click', (ev) => {
   void loadPrizes(true, ev.currentTarget);
 });
 
+
+// 「隐藏叠加包 / 显示全部」：纯本地开关，**不发请求**（清单已经在手上了）。
+// 只重画这一张卡 —— 重新拉一次会白等一个往返，而且刷新后折叠状态还得再算一遍。
+$('prize-hide').addEventListener('click', () => {
+  prizeSetHide(!prizeHideOn());
+  paintPrizeAll();
+});
 
 $('prize-send').addEventListener('click', () => {
   void sendPrizeCode();

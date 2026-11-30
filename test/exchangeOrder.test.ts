@@ -18,6 +18,7 @@ import {
   SLIDER_ROUNDS,
   STATE_BASE,
   STATE_ORDERED_HOUR,
+  STATE_RESULT,
   STATE_STEP,
   STEP_TEXT,
   clearOrder,
@@ -173,7 +174,9 @@ test('⚠ **不判**：余额低于价格**完全不参与走向**；那一读�
   const out = await runOrderStep(deps(store, transport)); // ② 基准
   assert.equal(out.ok, true, out.note);
   assert.doesNotMatch(out.note, /不够|不足/, '不许出现"余额不够"这种判据用语');
-  assert.match(out.note, /基准/);
+  // 这一读的作用是**留基准**，断言落在行为上（落库 + 照常往下走），
+  // 不绑文案措辞 —— 日志措辞会随可读性调整，契约不会。
+  assert.match(out.note, /余额 100/, `该把那笔钱读出来：${out.note}`);
   assert.equal(sent.length, 2);
   assert.equal((JSON.parse(store.getState(STATE_STEP)!) as { step: string }).step, 'warm-1', '照常往下走');
   assert.equal(store.getState(STATE_BASE), '100', '基准要落库 —— ⑥ 靠它算差值，这才是这一读的作用');
@@ -315,6 +318,38 @@ test('⚠ 成交判据是**余额差**，不是响应里那句话', async () => 
   assert.match(out.note, /扣了 880 豆/);
 });
 
+test('⚠ 上游明确拒绝（没给 oid）⇒ 把原因说出来就收手，不再白查一次余额', async () => {
+  // 真实现场：下单回 `{"code":1001,"msg":"您的云朵数不足"}`。
+  // 这时单子根本没成立，再去查余额差没有意义；而拒绝原因本身就是最有用的信息。
+  const store = mkStore();
+  const { transport, sent } = upstream({ exchangeV3: { code: 1001, msg: '您的云朵数不足' } });
+  goto(store, {
+    step: 'order',
+    round: 0,
+    offset: 546,
+    plan: { prizeId: 1, prizeName: '移动云盘黄金会员年卡', price: 12000, query: '移动云盘黄金会员年卡' },
+  });
+  const out = await runOrderStep({ ...deps(store, transport), immediate: true } as TaskDeps);
+  assert.equal(out.ok, false, '被拒就是没换成');
+  assert.match(out.note, /云朵数不足/, `要把上游原因原样带上：${out.note}`);
+  assert.equal(sent.length, 1, '只发下单那一枪，不该再查余额');
+  assert.equal(currentStep(store), 'done', '直接收尾');
+});
+
+test('⚠ 回非零码但**带了 oid** ⇒ 仍然要查余额差（可能已经成交）', async () => {
+  const store = mkStore();
+  const { transport, sent } = upstream({ exchangeV3: { code: 200, msg: '系统繁忙', result: { oid: 123 } } });
+  goto(store, {
+    step: 'order',
+    round: 0,
+    offset: 546,
+    plan: { prizeId: 1, prizeName: 'x', query: 'x' },
+  });
+  const out = await runOrderStep({ ...deps(store, transport), immediate: true } as TaskDeps);
+  assert.equal(sent.length, 1);
+  assert.equal(currentStep(store), 'verify', '有单号就一定要去核对');
+});
+
 test('没扣豆 ⇒ 如实报"没成交"（哪怕上游回了个成功码）', async () => {
   const store = mkStore();
   const transport = (() =>
@@ -328,7 +363,9 @@ test('没扣豆 ⇒ 如实报"没成交"（哪怕上游回了个成功码）', a
   const out = await runOrderStep(deps(store, transport));
   assert.equal(out.ok, false);
   assert.match(out.note, /没成交/);
-  assert.match(out.note, /只有余额差算数/);
+  // 断言落在**判据**上：充值那句话说的是"兑换成功"，但结论必须由余额差给出。
+  assert.match(out.note, /没扣豆/, `余额没变就只能是没成交：${out.note}`);
+  assert.doesNotMatch(out.note, /成功/, '不能把上游那句"成功"写进结论');
 });
 
 test('拿不到基准 ⇒ 如实说"不知道"，不自我安慰', async () => {
@@ -360,6 +397,63 @@ test('走完之后再触发 ⇒ idle（不重复走）', async () => {
   const out = await runOrderStep(deps(store, transport));
   assert.equal(out.idle, true);
   assert.match(out.note, /已经走完/);
+});
+
+test('⚠ 每一步的 note 只陈述发生了什么：不带"下一步 XXX"的推进旁白', async () => {
+  // 日志读起来要像"谁做了什么"，不是状态机在自言自语。枪序在文件头讲一次就够。
+  const store = mkStore();
+  const { transport } = upstream({
+    exchangeList: LIST_HIT,
+    infoV3: { code: 0, result: { total: 10790 } },
+    journaling: { code: 0 },
+  });
+  startOrder(deps(store, transport), '钻石会员季卡');
+  for (let i = 0; i < 5; i += 1) {
+    const out = await runOrderStep(deps(store, transport));
+    assert.doesNotMatch(out.note, /下一步/, `不该出现推进旁白：${out.note}`);
+  }
+});
+
+test('⚠ 成交之后再被触发 ⇒ 带回**成交那句**，不是「已经走完了」', async () => {
+  // 界面会多推一步确认。那一步若只回「这一单已经走完了」，它就会成为
+  // 界面看到的"最后一条"，真正的「✅ 成交（扣了 1800 豆）」被覆盖掉 ——
+  // 用户看到的是流程状态，而不是"换到了什么"。
+  const store = mkStore();
+  const { transport, sent } = upstream({ infoV3: { code: 0, result: { total: 8990 } } });
+  const d = deps(store, transport);
+  goto(store, {
+    step: 'verify',
+    round: 0,
+    plan: { prizeId: 1, prizeName: '网易云音乐VIP会员月卡', price: 1800, query: '网易云音乐VIP会员月卡' },
+  });
+  store.setState(STATE_BASE, '10790', NOW);
+  const out1 = await runOrderStep(d);
+  assert.equal(sent.length, 1, '复查余额发了一枪');
+  assert.equal(out1.ok, true, out1.note);
+  assert.match(out1.note, /成交/, out1.note);
+
+  // 再触发一次（界面多推的那一步）
+  const out2 = await runOrderStep(d);
+  assert.equal(out2.idle, true, '第二次是空转');
+  assert.match(out2.note, /成交/, `要把成交那句带回来，实际：${out2.note}`);
+  assert.doesNotMatch(out2.note, /已经走完/, '不能只剩流程状态');
+});
+
+test('⚠ 新起一单 ⇒ 上一单的结论必须清掉（否则读到的是别人的成交）', async () => {
+  const store = mkStore();
+  const { transport } = upstream({});
+  const d = deps(store, transport);
+  store.setState(STATE_RESULT, '④ 复查余额差：✅ 成交（余额 10790 → 8990，扣了 1800 豆）', NOW);
+  startOrder(d, '网易云音乐VIP会员月卡');
+  assert.equal(store.getState(STATE_RESULT), '', '起新单时结论要清空');
+});
+
+test('clearOrder 也会清掉结论', async () => {
+  const store = mkStore();
+  const { transport } = upstream({});
+  store.setState(STATE_RESULT, '✅ 成交', NOW);
+  clearOrder(deps(store, transport));
+  assert.equal(store.getState(STATE_RESULT), '');
 });
 
 test('⚠ 离窗口还远 ⇒ **不自旋**，如实返回 idle（粗粒度等待是调度器的活）', async () => {
@@ -397,6 +491,72 @@ test('⚠ 离窗口还远 ⇒ **不自旋**，如实返回 idle（粗粒度等�
   assert.equal(now, before, '时钟不该被推动');
   assert.ok(out.note.includes('还没到窗口'), out.note);
   assert.ok(out.note.includes('零请求'), `要说清本次没发请求：${out.note}`);
+});
+
+test('⚠ 手动档（`immediate`）**不等窗口**：离整点还早也当场把预热发出去', async () => {
+  // 「立即兑换」的语义是"现在就发"。套上整点窗口的话，点击之后会停在
+  // `warm-1`「还没到窗口」并零请求退出 —— 界面上就成了"点了没反应"。
+  const store = mkStore();
+  const { transport, sent } = upstream({
+    exchangeList: LIST_HIT,
+    infoV3: { code: 0, result: { total: 5000 } },
+    journaling: { code: 0 },
+  });
+  startOrder(deps(store, transport), '钻石会员季卡');
+  await runOrderStep(deps(store, transport));
+  await runOrderStep(deps(store, transport));
+  assert.equal(currentStep(store), 'warm-1', '前置：链已推到预热那一步');
+
+  // 整点后 5 分钟：若按窗口判，离 59:40 还有 55 分钟
+  let now = Date.parse(NOW) + 5 * 60_000;
+  const d = {
+    store,
+    transport,
+    nowIso: NOW,
+    nowMs: () => now,
+    spin: () => {
+      now += 1000;
+    },
+    immediate: true,
+  } as unknown as TaskDeps;
+
+  const n = sent.length;
+  const out = await runOrderStep(d);
+  assert.equal(out.idle, undefined, `手动档不该 idle，实际：${out.note}`);
+  assert.equal(sent.length, n + 1, `预热那一枪该发出去，实际：${out.note}`);
+  assert.ok(!out.note.includes('还没到窗口'), `不该再说"还没到窗口"：${out.note}`);
+  assert.equal(currentStep(store), 'warm-2', '预热成功就往下走');
+});
+
+test('⚠ 手动档（`immediate`）下单时**不压整点**：不该等、也不该被判"计划过期"', async () => {
+  const store = mkStore();
+  const { transport, sent } = upstream({ exchangeV3: { code: 0, result: {} } });
+  const d0 = deps(store, transport);
+  startOrder(d0, '钻石会员季卡');
+  goto(store, {
+    step: 'order',
+    round: 0,
+    offset: 42,
+    plan: { prizeId: 1, prizeName: '钻石会员季卡', price: 1800, query: '钻石会员季卡' },
+  });
+
+  // 整点后 5 分钟 ⇒ 按抢兑口径 `planFireWait` 会说"离整点还有 55 分钟"
+  let now = Date.parse(NOW) + 5 * 60_000;
+  const d = {
+    store,
+    transport,
+    nowIso: NOW,
+    nowMs: () => now,
+    spin: () => {
+      now += 1000;
+    },
+    immediate: true,
+  } as unknown as TaskDeps;
+
+  const out = await runOrderStep(d);
+  assert.equal(sent.length, 1, `下单那一枪该当场发出去，实际：${out.note}`);
+  assert.ok(out.ok, out.note);
+  assert.equal(currentStep(store), 'verify', '发完就该去复查余额');
 });
 
 test('⚠ 发过单之后记下"这一小时发过了"（它是防重复花豆的闸）', async () => {
