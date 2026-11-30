@@ -241,8 +241,6 @@ export const KEY_SCOPE: Readonly<Record<string, KeyScope>> = {
   'mcloud.task.redpack.on': 'account',
   'mcloud.task.tokenpk.on': 'account',
   'mcloud.task.playAI.on': 'account',
-  // 抽奖独立一格：做任务与抽奖是两件事，有人只想攒次数自己去抽。
-  'mcloud.task.playAIDraw.on': 'account',
 
   // 趣玩AI赢好礼（`National_playAI`，与算力同一个 `funai` 端点族）──
   // 本次任务的进度（读了哪些模块）与最后一份读数。按账号：模块表与次数都是某个号的。
@@ -324,9 +322,6 @@ export const KEY_PREFIX_SCOPE: readonly (readonly [string, KeyScope])[] = [
   // 精确表里只有 App 任务那一格 ⇒ 这里补前缀。注意：不能落成 global：
   // 它记的是"这个号传了什么、传到哪"，串号就会拿 A 的 fileId 去收尾。
   ['mcloud.upload.state.', 'account'],
-  // 日常子任务开关的**公共层**（`mcloud.task.<id>.common`）：`<id>` 是拼出来的，
-  // 精确表扫不到整串。与 `.on` 同属"这一格开不开"，配成三层合并（账号 → 公共 → 缺省）。
-  ['mcloud.task.', 'account'],
 ];
 
 /** 查一个**完整**键名的作用域。没登记 ⇒ `undefined`（调用方必须报错，不许当全局）。 */

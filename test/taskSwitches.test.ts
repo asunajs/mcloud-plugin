@@ -37,7 +37,7 @@ const oneOf = (raw: ReturnType<typeof memStore>, id: string) => scoped(raw, id);
 test('开关的形状一致：账号键都是 `mcloud.task.<id>.on`，没有 enabled', () => {
   assert.deepEqual(
     TASK_SWITCHES.map((s) => s.id),
-    ['signin', 'expansion', 'appTask', 'redpack', 'tokenpk', 'playAI', 'playAIDraw'],
+    ['signin', 'expansion', 'appTask', 'redpack', 'tokenpk', 'playAI'],
   );
   for (const s of TASK_SWITCHES) {
     assert.equal(accountKeyOf(s.id), `mcloud.task.${s.id}.on`);

@@ -1,8 +1,8 @@
 // 上传链的纯构造/解析层 —— 见 `docs/upload-chain.md` 与 `src/mcloud/cloudUpload.ts`。
 //
 // 这一层最该钉住的不是"体长什么样"（照抄就有），而是**两条安全规则**：
-//   ① 凭据**不许**跟着上存储主机（`sendsAuthorizationTo`）
-//   ② `uploadUrl` 按**凭据**对待（不许进日志/夹具/错误文本）
+// ① 凭据**不许**跟着上存储主机（`sendsAuthorizationTo`）
+// ② `uploadUrl` 按**凭据**对待（不许进日志/夹具/错误文本）
 // 以及几个"少一个字母就错"的常量（`oct-stream` 少个 `et`）。
 
 import { test } from 'node:test';
@@ -73,8 +73,8 @@ test('发送层注入 Authorization：控制面带、存储主机不带、显式
     auth,
   );
   assert.equal(storage.headers.Authorization, undefined);
-  // ⚠ 2026-11-27 改了语义：显式带的 Authorization 必须**与本层账号一致**。
-  //   同一个号 ⇒ 放行（不重复塞）；**别的号 ⇒ 抛错**（禁止串号，见 noCrossAccount.test.ts）。
+  // 注意： 改了语义：显式带的 Authorization 必须**与本层账号一致**。
+  // 同一个号 ⇒ 放行（不重复塞）；**别的号 ⇒ 抛错**（禁止串号，见 noCrossAccount.test.ts）。
   const same = authorizeRequest(
     { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: auth } as Record<string, string> },
     auth,
@@ -89,6 +89,40 @@ test('发送层注入 Authorization：控制面带、存储主机不带、显式
     /串号/,
     '别的号：必须发不出去',
   );
+});
+
+test('⚠ 非账号主机上的 `authorization` 是它**自己的票**，不是账号凭据 —— 不许当串号拦', async () => {
+  // 直播门（`v.cmcc-cs.cn`）把这一页自己换来的**门户 JWT** 放进 `authorization` 头。
+  // 那台主机不在 `AUTH_DOMAINS` 里 ⇒ 这一层本来就不给它注入账号凭据 ⇒
+  // 请求自带的那一条与账号凭据无关，比较它必然不相等，于是每一发都被误判成串号。
+  // 表现：门永远失败、重握手再撞同一条错误，一天两次机会全耗在这上面。
+  const AUTH = 'Basic 账号凭据';
+  const PORTAL_JWT = 'eyJhbGciOiJIUzI1NiJ9.门户票';
+  const req = {
+    url: 'https://v.cmcc-cs.cn/api/channel/channel/tabContentList?tabId=127&contentType=0&pageNo=1',
+    headers: { authorization: PORTAL_JWT } as Record<string, string>,
+  };
+  // 判据：这台主机**不该带账号凭据**，所以请求自带的那条原样放行。
+  const out = authorizeRequest(req, AUTH);
+  assert.equal(out.headers.authorization, PORTAL_JWT, '自己的票要原样留着（不能清掉、也不能换成账号凭据）');
+  assert.notEqual(out.headers.authorization, AUTH, '不许把账号凭据塞进这一枪');
+
+  // 反面：账号主机上带**别人的**凭据仍然必须拦下（串号闸门不能因此松掉）。
+  assert.throws(
+    () =>
+      authorizeRequest(
+        { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: 'Basic 别的号' } as Record<string, string> },
+        AUTH,
+      ),
+    /串号/,
+    '账号主机 + 别人的凭据：照旧拦',
+  );
+  // 反面：账号主机上带**自己的**凭据放行（不重复塞）。
+  const same = authorizeRequest(
+    { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: AUTH } as Record<string, string> },
+    AUTH,
+  );
+  assert.equal(same.headers.authorization, AUTH);
 });
 
 test('⚠ `uploadUrl` 是**另一台主机**，PUT 那一枪必须被认出来"不带凭据"', async () => {
@@ -119,7 +153,7 @@ test('数据面那一枪的头：`upload-complete: ?1`（**带问号**）、orig
   assert.equal(req.headers.origin, PUT_ORIGIN);
   assert.equal(req.headers.origin, 'https://yun.139.com', '不是 m.mcloud.139.com');
   assert.equal(req.headers['upload-draft-interop-version'], '6');
-  // ⚠ 基础支与备份支是**两套** op 值
+  // 注意：基础支与备份支是**两套** op 值
   assert.equal(req.headers['x-yun-op-type'], '2');
   assert.equal(req.headers['x-yun-sub-op-type'], '200');
   const { req: b } = buildPutRequest('https://storage.example.net/k', deterministicFile('s', 8), true);
@@ -141,7 +175,7 @@ test('① 的体：定位键是**两支不同**的（按 id / 按路径）', asy
   assert.equal(byId.contentHashAlgorithm, 'SHA256');
   assert.equal(byId.fileRenameMode, RENAME_FORCE, '默认力改名');
   assert.equal(byId.parallelUpload, false);
-  // ⚠ partInfos 是**数组**且带 parallelHashCtx.partOffset —— 不是裸的 {partNumber, partSize}
+  // 注意：partInfos 是**数组**且带 parallelHashCtx.partOffset —— 不是裸的 {partNumber, partSize}
   assert.deepEqual(byId.partInfos, [
     { parallelHashCtx: { partOffset: 0 }, partNumber: 1, partSize: 3 },
   ]);
@@ -160,9 +194,9 @@ test('⚠ create 的 content-type 是 `oct-stream`（少个 `et`），而 `octet
   assert.ok(req.url.startsWith(PERSONAL_KD));
   assert.ok(req.url.endsWith(FILE_CREATE_PATH));
   assert.equal(req.method, 'POST');
-  // ⚠ 真机教训（2026-10-14）：这一口**要 `application/json`**。
-  //   写成 `oct-stream`/`octet-stream` 会回 `04000018 请求体媒体格式不支持`。
-  //   而缺**头画像**（`x-yun-*` 那几枚）会回 **404** —— 两者看着都像"路径不对"。
+  // 注意：实际环境教训：这一口**要 `application/json`**。
+  // 写成 `oct-stream`/`octet-stream` 会回 `04000018 请求体媒体格式不支持`。
+  // 而缺**头画像**（`x-yun-*` 那几枚）会回 **404** —— 两者看着都像"路径不对"。
   assert.equal(req.headers['Content-Type'], 'application/json');
   assert.equal(req.headers['x-yun-api-version'], 'v1', '⚠ 少了这几枚就 404');
   assert.equal(req.headers['x-yun-app-channel'], '10000023');
@@ -324,14 +358,14 @@ test('快照 PUT：op 0/0（不是照片的 2/200）', async () => {
   assert.equal(req.headers['x-yun-sub-op-type'], '0');
 });
 
-test('⚠ create 的 exist：true=用户的 / false=我们的 / null 看有没有新上传会话', async () => {
+test('⚠ create 的 exist：true=用户的 / false=本插件生成的 / null 看有没有新上传会话', async () => {
   const base = { fileId: 'F', uploadId: 'U', rapidUpload: false, partInfos: [{ uploadUrl: 'https://s/x' }] };
   const own = parseCreate(JSON.stringify({ code: 0, data: { ...base, exist: false } }));
   assert.equal(own.created?.ownedByUs, true);
   const user = parseCreate(JSON.stringify({ code: 0, data: { ...base, exist: true } }));
   assert.equal(user.created?.ownedByUs, false);
   const nil = parseCreate(JSON.stringify({ code: 0, data: { ...base, exist: null } }));
-  assert.equal(nil.created?.ownedByUs, true, 'null + 新上传会话 ⇒ 我们造的');
+  assert.equal(nil.created?.ownedByUs, true, 'null + 新上传会话 ⇒ 本插件生成的');
   const none = parseCreate(JSON.stringify({ code: 0, data: { fileId: 'F', rapidUpload: true, exist: null } }));
   assert.equal(none.created?.ownedByUs, undefined, '没有 uploadId 就判不了，按不删');
 });

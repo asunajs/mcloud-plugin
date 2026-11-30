@@ -3,20 +3,20 @@
 // # 三枪（mcloud 权威口径）
 //
 // ```text
-// ① POST {PERSONAL_KD}/hcy/file/create      声明"我要传一个文件" → fileId / uploadId / uploadUrl
-// ② PUT  <uploadUrl>                        发**原始字节**（预签名直传，**另一台主机**）
-// ③ POST {PERSONAL_KD}/hcy/file/complete    告诉上游这段传完了
+// ① POST {PERSONAL_KD}/hcy/file/create 声明"插件要传一个文件" → fileId / uploadId / uploadUrl
+// ② PUT <uploadUrl> 发**原始字节**（预签名直传，**另一台主机**）
+// ③ POST {PERSONAL_KD}/hcy/file/complete 告诉上游这段传完了
 // ```
 //
 // 相册自动备份支还有 ④ createSnapshot / ⑤ 再 PUT（`ot=system`，op 0/0）/ ⑥ completeSnapshot。
-// ⚠ ② 与 ⑤ 是**同一口 URL 的两种形态**，参数不同，别混。
+// 注意：② 与 ⑤ 是**同一口 URL 的两种形态**，参数不同，别混。
 //
 // # 本文件管什么
 //
 // 只放**纯构造与解析**（URL 与体的字节形状），以及那条**凭据判据**。
-// 编排（状态机）在 `tasks/upload.ts` —— 面板一次调用只发一个请求，所以那条链必须可恢复。
+// 编排（状态机）在 `tasks/upload.ts` —— 面板一次调用只发一个请求，所以该链路必须可恢复。
 //
-// ⚠ 凭据**不在这里设**：由传输层按目标主机决定（见 `sendsAuthorizationTo`）。
+// 注意：凭据**不在这里设**：由传输层按目标主机决定（见 `sendsAuthorizationTo`）。
 
 import { sha256Hex } from '../crypto/index.ts';
 import { utf8 } from '../crypto/bytes.ts';
@@ -29,22 +29,23 @@ export const FILE_COMPLETE_PATH = '/hcy/file/complete';
 export const BACKUP_CREATE_SNAPSHOT_PATH = '/hcy/backup/createSnapshot';
 export const BACKUP_COMPLETE_SNAPSHOT_PATH = '/hcy/backup/completeSnapshot';
 
-/** ⚠ 逐字照抄，**别"统一"**：`oct-stream` 少一个 `et`，而且同一支里
- *  `octet-stream` 也存在（抓包按 profile 分）。两个都是真值。 */
+/**
+ * 注意：逐字照抄，**别"统一"**：`oct-stream` 少一个 `et`，而且同一支里
+ * `octet-stream` 也存在（抓包按 profile 分）。两个都是真值。
+ */
 export const CREATE_CONTENT_TYPE = 'application/oct-stream';
 export const CREATE_CONTENT_TYPE_OCTET = 'application/octet-stream';
 export const PUT_CONTENT_TYPE = 'application/octet-stream';
 
-/** 按扩展名给内容类型。**只认图片**（jpg/jpeg/png）——
- *
- *  # 为什么必须给图片单独定
- *
- *  2026-11-02 15:55 真跑：算力大作战「上传照片存云盘」的 PUT 回 **403**，
- *  而同一次 run 里 `.bin`（PC 上传/分享文件）的 PUT 都是 **200**。
- *  差别只在文件扩展名与内容类型：预签名地址是按 create 里声明的 `contentType`
- *  签的，而图片那一支（参照实现 `activity_actions.go` 的 `uploadPhotoFile`/
- *  `performAlbumBackup`）create 与 PUT 都发 `image/jpeg`。
- *  `.bin` / `.zip` / `.pdf` 保持缺省不变（那几支有真跑 200 的样本）。
+/**
+ * 按扩展名给内容类型。**只认图片**（jpg/jpeg/png）——
+ * # 为什么必须给图片单独定
+ * 真跑：算力大作战「上传照片存云盘」的 PUT 回 **403**，
+ * 而同一次 run 里 `.bin`（PC 上传/分享文件）的 PUT 都是 **200**。
+ * 差别只在文件扩展名与内容类型：预签名地址是按 create 里声明的 `contentType`
+ * 签的，而图片那一支（参照实现 `activity_actions.go` 的 `uploadPhotoFile`/
+ * `performAlbumBackup`）create 与 PUT 都发 `image/jpeg`。
+ * `.bin` / `.zip` / `.pdf` 保持缺省不变（那几支有真跑 200 的样本）。
  */
 export function contentTypeOfName(name: string): string | undefined {
   const n = name.toLowerCase();
@@ -64,7 +65,7 @@ export const HASH_ALGORITHM = 'SHA256';
 export const FILE_TYPE_FILE = 'file';
 export const FILE_TYPE_FOLDER = 'folder';
 
-/** 渠道。mcloud 是**枚举** ⇒ 没有"未识别走 web 兜底"那种分支（本仓同样没有）。 */
+/** 渠道。mcloud 是**枚举** ⇒ 没有"未识别走 web 兜底"那种分支（仓库同样没有）。 */
 export const CHANNEL_ANDROID = '10000023';
 export const CHANNEL_PC = '10200153';
 
@@ -74,9 +75,10 @@ export const RENAME_FORCE = 'force_rename';
 export const RENAME_REFUSE_DUPLICATE_CONTENT = 'refuse_duplicate_content';
 export const RENAME_REFUSE = 'refuse';
 
-/** 数据面 PUT 的 `x-yun-op-type` / `x-yun-sub-op-type`。
- *
- *  ⚠ 基础支是 `2 / 200`，备份支是 `0 / 0` —— 两套值，不是一套。 */
+/**
+ * 数据面 PUT 的 `x-yun-op-type` / `x-yun-sub-op-type`。
+ * 注意：基础支是 `2 / 200`，备份支是 `0 / 0` —— 两套值，不是一套。
+ */
 export const OP_TYPE_UPLOAD = '2';
 export const SUB_OP_TYPE_UPLOAD = '200';
 export const OP_TYPE_BACKUP = '0';
@@ -86,25 +88,26 @@ export const SUB_OP_TYPE_BACKUP = '0';
 export const CLIENT_INFO_ANDROID =
   '1|127.0.0.1|1|12.6.0|Xiaomi|22041216C||02-00-00-00-00-00|android 14|1080X2360|zh||||032|0|';
 
-/** 这一族三种动作的 op 码（`android_op_codes`）。 */
+/** 该协议族三种动作的 op 码（`android_op_codes`）。 */
 export type CloudOp = 'upload' | 'backup' | 'snapshot';
 export function androidOpCodes(op: CloudOp): { opType: string; subOpType: string } {
   const code = op === 'backup' ? 2 : op === 'upload' ? 1 : 0;
   return { opType: String(code), subOpType: String(code * 100) };
 }
 
-/** ⚠ 这一族的**头画像**（与别的族都不同）。
- *
- *  真机教训：少了这几枚，`/hcy/file/create` 回 **HTTP 404** ——
- *  网关按这些头路由，缺了**看着就像"路径不存在"**（F-015 那个坑的第三次）。
- *  出处：mcloud 的 `cloud_file_op_headers`。 */
+/**
+ * 注意：该协议族的**头画像**（与别的族都不同）。
+ * 实际环境教训：少了这几枚，`/hcy/file/create` 回 **HTTP 404** ——
+ * 网关按这些头路由，缺了**看着就像"路径不存在"**（F-015 那个坑的第三次）。
+ * 出处：mcloud 的 `cloud_file_op_headers`。
+ */
 /** PC 档的客户端画像（参考实现 `CLOUD_CLIENT_INFO_PC` 逐字）。 */
 export const CLIENT_INFO_PC =
   '||11|8.3.3.20250521|PC|TGktMjAyNDA5MTcxMDA2||| Windows 11 (11.0)|1920X1020|Q2hpbmVzZSAoU2ltcGxpZmllZCk=|||';
 
 export function cloudFileOpHeaders(op: CloudOp, channel: 'android' | 'pc' = 'android'): Record<string, string> {
-  // ⚠ **PC 档不是"安卓档换个数"**：头画像整组不同（参考实现 `app_cloud_upload.rs:405-438`）。
-  //   113「使用PC客户端」要的就是这一组 —— 拿安卓档去传，上游当我们是手机，任务不翻。
+  // 注意：**PC 档不是"安卓档换个数"**：头画像整组不同（参考实现 `app_cloud_upload.rs:405-438`）。
+  // 113「使用PC客户端」要的就是这一组 —— 拿安卓档去传，上游当插件是手机，任务不翻。
   if (channel === 'pc') {
     return {
       'x-yun-api-version': 'v1',
@@ -129,7 +132,7 @@ export function cloudFileOpHeaders(op: CloudOp, channel: 'android' | 'pc' = 'and
   };
 }
 
-/** 应带凭据的主机后缀。⚠ 照抄 mcloud 的 `AUTH_DOMAINS`（`endpoints.rs:6`）。 */
+/** 应带凭据的主机后缀。注意：照抄 mcloud 的 `AUTH_DOMAINS`（`endpoints.rs:6`）。 */
 export const AUTH_DOMAINS: readonly string[] = [
   'yun.139.com',
   'mcloud.139.com',
@@ -137,20 +140,21 @@ export const AUTH_DOMAINS: readonly string[] = [
   'mail.10086.cn',
 ];
 
-// ⚠ `'yun.139.com'` 这一条**顺带覆盖了 `ai.yun.139.com`**（`endsWith` 判据）——
-//   也就是 aiTools 那 9 件 H5 工具的 REST 接口（`/api/image/*`、`/api/outer/async/*`）。
-//   它们要的 `Authorization` 就是 `mcloud.h5.auth` 那串（`Basic base64("mobile:号:ticket")`），
-//   2026-11-27 实测：拿 `jwttoken` / `ssoToken` / `Bearer` 去打全是 `01000002 鉴权失败`，
-//   用 `auth` 直接 `0000`。
-//   ⇒ **走本仓的 `Transport` 就已经自动带上了**（`authorizeRequest` 会注入），
-//     别像 2026-11-27 那样手写 `fetch` 去试 —— 那会绕过自己的实现，得到"鉴权失败"的假结论。
-//   三张票的选票口径见 `docs/auth-families.md` §5。
+// 注意：`'yun.139.com'` 这一条**顺带覆盖了 `ai.yun.139.com`**（`endsWith` 判据）——
+// 也就是 aiTools 那 9 件 H5 工具的 REST 接口（`/api/image/*`、`/api/outer/async/*`）。
+// 它们要的 `Authorization` 就是 `mcloud.h5.auth` 那串（`Basic base64("mobile:号:ticket")`），
+// 验证：拿 `jwttoken` / `ssoToken` / `Bearer` 去打全是 `01000002 鉴权失败`，
+// 用 `auth` 直接 `0000`。
+// ⇒ **走仓库的 `Transport` 就已经自动带上了**（`authorizeRequest` 会注入），
+// 别像 那样手写 `fetch` 去试 —— 那会绕过自己的实现，得到"鉴权失败"的假结论。
+// 三张票的选票口径见 `docs/auth-families.md` §5。
 
-/** 从 URL 里取主机名（小写）。取不到 ⇒ `''`。
- *
- *  ⚠ 不依赖 `new URL(...)`：插件沙箱里有没有它没验过，而这里只需要主机名。
- *  也刻意**不**做"宽松解析"（比如把 `://` 后的第一个 `/` 当结尾就够）——
- *  解析失败必须是"不给凭据"，而不是"猜一个主机"。 */
+/**
+ * 从 URL 里取主机名（小写）。取不到 ⇒ `''`。
+ * 注意：不依赖 `new URL(...)`：插件沙箱里有没有它没验过，而这里只需要主机名。
+ * 也刻意**不**做"宽松解析"（比如把 `://` 后的第一个 `/` 当结尾就够）——
+ * 解析失败必须是"不给凭据"，而不是"猜一个主机"。
+ */
 export function hostOf(rawUrl: string): string {
   const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]+)/.exec(rawUrl);
   if (!m) return '';
@@ -163,38 +167,39 @@ export function hostOf(rawUrl: string): string {
   return host;
 }
 
-/** 这一枪该不该带凭据。**逐字照抄** mcloud 的 `sends_authorization_to`：
- *  解析不出主机就不带；主机与四条后缀做 `endsWith`。 */
+/**
+ * 这一枪该不该带凭据。**逐字照抄** mcloud 的 `sends_authorization_to`：
+ * 解析不出主机就不带；主机与四条后缀做 `endsWith`。
+ */
 export function sendsAuthorizationTo(rawUrl: string): boolean {
   const host = hostOf(rawUrl);
   if (host === '') return false;
   return AUTH_DOMAINS.some((suffix) => host.endsWith(suffix));
 }
 
-/** 发送层按主机后缀注入 `Authorization`。已显式带 Authorization 的请求不覆盖；
- *  存储主机的预签名 URL 不注入（与参考实现的 `sends_authorization_to` 同口径）。
- *
- *  ⚠⚠ **「已有就不覆盖」是一条隐含契约，多账号场景全靠它**：
- *
- *  入口层那个 `transport`（`entries/shared.ts`）绑的是**当前账号**的凭据
- *  （`loadAuthRaw` 拿不到 scoped 账号时会退回 `currentAccount()`）。
- *  所以凡是"按某个账号读/写"的调用方（比如领奖页选了另一个号），
- *  **必须自己把这个号的 `Authorization` 塞进请求头** —— 只要塞了，这一层就不会再补当前账号那条。
- *
- *  反例（2026-11-27 真实事故）：领奖的 `sendOnce` 只带了 `jwttoken`（选中账号的），
- *  没带 `Authorization` ⇒ 这一层补上"当前账号"的那条 ⇒ **一个请求里混了两个号的凭据**。
- *  上游按 `Authorization` 认人，界面选 `15****42` 却读回 `19****16` 的待领取，
- *  领奖发短信也发到错的号上；GitHub issue #2 那个 `10010021 validateRisk` 就是它的后果。
- *  修法见 `tasks/prizeClaim.ts::sendOnce`。 */
+/**
+ * 发送层按主机后缀注入 `Authorization`。已显式带 Authorization 的请求不覆盖；
+ * 存储主机的预签名 URL 不注入（与参考实现的 `sends_authorization_to` 同口径）。
+ * 注意： **「已有就不覆盖」是一条隐含契约，多账号场景全靠它**：
+ * 入口层那个 `transport`（`entries/shared.ts`）绑的是**当前账号**的凭据
+ * （`loadAuthRaw` 拿不到 scoped 账号时会退回 `currentAccount()`）。
+ * 所以凡是"按某个账号读/写"的调用方（比如领奖页选了另一个号），
+ * **必须自己把这个号的 `Authorization` 塞进请求头** —— 只要塞了，这一层就不会再补当前账号那条。
+ * 反例：领奖的 `sendOnce` 只带了 `jwttoken`（选中账号的），
+ * 没带 `Authorization` ⇒ 这一层补上"当前账号"的那条 ⇒ **一个请求里混了两个号的凭据**。
+ * 上游按 `Authorization` 认人，界面选「账号一」却读回「账号二」的待领取，
+ * 领奖发短信也发到错的号上；GitHub issue #2 那个 `10010021 validateRisk` 就是它的后果。
+ * 修法见 `tasks/prizeClaim.ts::sendOnce`。
+ */
 /** 请求上那些**属于账号**的头。串号就是指它们来自不同账号。 */
 export const ACCOUNT_HEADERS: readonly string[] = ['authorization', 'jwttoken', 'cookie'];
 
-/** 把请求上所有账号凭据**清空**，只留这个账号的。返回新对象，不改入参。
- *
- *  为什么要"先清再塞"，而不是"没有才塞"：`authorizeRequest` 那种"已有就不覆盖"
- *  实际上把"这个头该是谁的"交给了调用方自觉。调用方只要忘了对齐，
- *  两个账号的凭据就会混在一个请求里，而且**不报错** —— 上游按其中一个认人，
- *  于是读回别人的数据、短信发到别人的号上（2026-11-27 真实事故 + issue #2）。
+/**
+ * 把请求上所有账号凭据**清空**，只留这个账号的。返回新对象，不改入参。
+ * 为什么要"先清再塞"，而不是"没有才塞"：`authorizeRequest` 那种"已有就不覆盖"
+ * 实际上把"这个头该是谁的"交给了调用方自觉。调用方只要忘了对齐，
+ * 两个账号的凭据就会混在一个请求里，而且**不报错** —— 上游按其中一个认人，
+ * 于是读回别人的数据、短信发到别人的号上。
  */
 export function bindAccountCredentials<T extends { headers: Record<string, string> }>(
   req: T,
@@ -211,16 +216,26 @@ export function bindAccountCredentials<T extends { headers: Record<string, strin
   return { ...req, headers };
 }
 
-/** 发送层按主机后缀注入 `Authorization`。**已有 Authorization 时必须与本层账号一致**，
- *  不一致就抛错 —— 这条是「禁止串号」的闸门，不是提示。 */
+/**
+ * 发送层按主机后缀注入 `Authorization`。**已有 Authorization 时必须与本层账号一致**，
+ * 不一致就抛错 —— 这条是「禁止串号」的闸门，不是提示。
+ */
 export function authorizeRequest<T extends { url: string; headers: Record<string, string> }>(
   req: T,
   auth: string,
 ): T {
+  // 判据只认**这台主机该不该带账号凭据**。
+  //
+  // 不该带的主机（`sendsAuthorizationTo` 为假）上出现 `authorization`，那是**这个接口
+  // 自己的票** —— 直播门户（`v.cmcc-cs.cn`）就是这种：`cmliveHeaders` 把当场换来的
+  // JWT 放进 `authorization`。拿它跟账号凭据比必然不等，于是每一发都被判成串号，
+  // 门永远失败、重握手再撞同一条错误，一天两次机会全耗在这上面。
+  //
+  // 反过来，该带凭据的主机上出现 `authorization` 才需要校验：那一层要么是同一个号，
+  // 要么就是串号 —— 放过去等于让上游去决定"认哪个号"，而它只会认一个。
+  if (!sendsAuthorizationTo(req.url)) return req;
   const key = Object.keys(req.headers).find((k) => k.toLowerCase() === 'authorization');
   if (key !== undefined) {
-    // ⚠ 请求自己带了 Authorization：那一层要么是同一个账号，要么就是串号。
-    //   放过去等于让上游去决定"认哪个号"，而它只会认一个 —— 另一个号的凭据白带着。
     if (auth !== '' && req.headers[key] !== auth) {
       throw new Error(
         '串号：这个请求带了别的账号的 Authorization。' +
@@ -230,11 +245,11 @@ export function authorizeRequest<T extends { url: string; headers: Record<string
     }
     return req;
   }
-  if (auth === '' || !sendsAuthorizationTo(req.url)) return req;
+  if (auth === '') return req;
   return { ...req, headers: { ...req.headers, Authorization: auth } };
 }
 
-// ───────────────────────── ① create ─────────────────────────
+// ① create
 
 export interface CreateInput {
   /** 上传走哪一档（`android` 缺省 / `pc` 给 113 用）。 */
@@ -251,7 +266,7 @@ export interface CreateInput {
   renameMode?: string | undefined;
   parallelUpload?: boolean | undefined;
   localCreatedAt?: string | undefined;
-  /** 这一族三种动作之一（默认 `backup` —— 与 PUT 那一枪的 `2/200` 一致）。 */
+  /** 该协议族三种动作之一（默认 `backup` —— 与 PUT 那一枪的 `2/200` 一致）。 */
   op?: CloudOp | undefined;
 }
 
@@ -260,8 +275,10 @@ export function contentHashOf(bytes: Uint8Array): string {
   return sha256Hex(bytes);
 }
 
-/** ① 的体。**逐枚插**、不是一个 `json!` —— 因为"哪些键会缺席"（尤其定位键）
- *  是这一枪的语义，写成一次性字面量会让它变成"读代码才看得见"。 */
+/**
+ * ① 的体。**逐枚插**、不是一个 `json!` —— 因为"哪些键会缺席"（尤其定位键）
+ * 是这一枪的语义，写成一次性字面量会让它变成"读代码才看得见"。
+ */
 export function createBody(input: CreateInput): string {
   const body: Record<string, unknown> = {
     name: input.name,
@@ -273,11 +290,11 @@ export function createBody(input: CreateInput): string {
     contentType: input.contentType ?? CREATE_CONTENT_TYPE,
     parallelUpload: input.parallelUpload ?? false,
   };
-  // ⚠ 定位键是**两支不同**的：按 id 传 `parentFileId`，按路径传 `parentPath`。
-  //   两个都塞进去是错的（上游按哪一支认，另一个就是多余键）。
+  // 注意：定位键是**两支不同**的：按 id 传 `parentFileId`，按路径传 `parentPath`。
+  // 两个都塞进去是错的（上游按哪一支认，另一个就是多余键）。
   body[input.locate.key] = input.locate.value;
   if (input.localCreatedAt !== undefined) body.localCreatedAt = input.localCreatedAt;
-  // ⚠ 单片也是**数组**，且带 `parallelHashCtx.partOffset` —— 不是裸的 `{partNumber, partSize}`
+  // 注意：单片也是**数组**，且带 `parallelHashCtx.partOffset` —— 不是裸的 `{partNumber, partSize}`
   body.partInfos = [
     { parallelHashCtx: { partOffset: 0 }, partNumber: 1, partSize: input.size },
   ];
@@ -288,10 +305,10 @@ export function buildCreateRequest(input: CreateInput): BuiltRequest {
   return {
     url: `${PERSONAL_KD}${FILE_CREATE_PATH}`,
     method: 'POST',
-    // ⚠ 真机实测（2026-10-14）：这一口**要 `application/json`**。
-    //   写成 `application/oct-stream` / `octet-stream` 会回 `04000018 请求体媒体格式不支持`。
-    //   ⚠ 我一开始把 404 归因成 content-type —— **认错了**：那次同时改了两样（头画像 +
-    //   content-type），而真因是**缺头画像**。一次只改一样才分得清。
+    // 注意：验证：这一口**要 `application/json`**。
+    // 写成 `application/oct-stream` / `octet-stream` 会回 `04000018 请求体媒体格式不支持`。
+    // 注意：早期把 404 归因成 content-type —— **认错了**：那次同时改了两样（头画像 +
+    // content-type），而真因是**缺头画像**。一次只改一样才分得清。
     headers: {
       'Content-Type': 'application/json',
       ...cloudFileOpHeaders(input.op ?? 'backup', input.channel ?? 'android'),
@@ -304,14 +321,18 @@ export function buildCreateRequest(input: CreateInput): BuiltRequest {
 export interface Created {
   fileId: string;
   uploadId: string;
-  /** ⚠ 预签名直传地址 —— 按**凭据**对待：绝不进日志、夹具、错误文本。 */
+  /** 注意：预签名直传地址 —— 按**凭据**对待：绝不进日志、夹具、错误文本。 */
   uploadUrl: string;
   rapidUpload: boolean;
-  /** `data.exist`：`true` = 撞上用户已有文件；`false` = 这次是我们造的；
-   *  `undefined` = 这一格缺席/形状变了。 */
+  /**
+ * `data.exist`：`true` = 撞上用户已有文件；`false` = 这次是插件造的；
+ * `undefined` = 这一格缺席/形状变了。
+ */
   exist?: boolean | undefined;
-  /** 这个 fileId 是不是**我们造的**（决定能不能进清理名单）。
-   *  `exist` 缺席/null 时按“有没有新上传会话”判：有 uploadId + (uploadUrl|秒传) 就算我们的。 */
+  /**
+ * 这个 fileId 是不是**插件造的**（决定能不能进清理名单）。
+ * `exist` 缺席/null 时按“有没有新上传会话”判：有 uploadId + (uploadUrl|秒传) 就算插件的。
+ */
   ownedByUs?: boolean | undefined;
 }
 
@@ -336,11 +357,11 @@ export function parseCreate(body: string): { ok: boolean; created?: Created; err
   if (!data || typeof data !== 'object') return { ok: false, error: 'create 响应没有 data/result' };
   const fileId = data.fileId;
   const uploadId = data.uploadId;
-  // ⚠ **真机形状**（2026-10-14）：`uploadUrl` 在 **`data.partInfos[0].uploadUrl`** 里，
-  //   **不在** `data.uploadUrl`。实拍：
-  //   `{success:true,code:"0000",data:{fileId,type,fileName,rapidUpload:false,uploadId,
-  //     partInfos:[{partNumber:1,partSize:null,uploadUrl:"https://hcyykj-eos-….cmecloud.cn/…"}]}}`
-  //   顶层那个键**根本不存在** —— 照顶层读的后果是"看着像成功了却没有地址可用"。
+  // 注意：**实际环境形状**：`uploadUrl` 在 **`data.partInfos[0].uploadUrl`** 里，
+  // **不在** `data.uploadUrl`。实拍：
+  // `{success:true,code:"0000",data:{fileId,type,fileName,rapidUpload:false,uploadId,
+  // partInfos:[{partNumber:1,partSize:null,uploadUrl:"https://hcyykj-eos-….cmecloud.cn/…"}]}}`
+  // 顶层那个键**根本不存在** —— 照顶层读的后果是"看着像成功了却没有地址可用"。
   const parts = Array.isArray(data.partInfos) ? (data.partInfos as unknown[]) : [];
   const first = parts[0];
   const nested =
@@ -349,9 +370,9 @@ export function parseCreate(body: string): { ok: boolean; created?: Created; err
       : undefined;
   const uploadUrl = nested ?? (data.uploadUrl as string | undefined);
   const rapid = data.rapidUpload === true;
-  // ⚠ `exist` 三种状态要分清：true（用户的文件）/ false（我们造的）/ 读不出来。
-  //   上游 2026-10-05 起会把“没撞同名”回成 `null` ⇒ 不能把 null 当 false。
-  //   exist 判不了时用“有没有新上传会话”补判（与 Rust 的 owned_by_us 同一口径）。
+  // 注意：`exist` 三种状态要分清：true（用户的文件）/ false（插件造的）/ 读不出来。
+  // 上游 起会把“没撞同名”回成 `null` ⇒ 不能把 null 当 false。
+  // exist 判不了时用“有没有新上传会话”补判（与 Rust 的 owned_by_us 同一口径）。
   const existRaw = data.exist;
   const exist =
     existRaw === true ? true : existRaw === false ? false : undefined;
@@ -385,10 +406,12 @@ export function parseCreate(body: string): { ok: boolean; created?: Created; err
   };
 }
 
-// ───────────────────────── ② PUT（数据面，另一台主机） ─────────────────────────
+// ② PUT（数据面，另一台主机）
 
-/** ② 的请求。**这一枪不带凭据**（除非预签名地址恰好落在 `AUTH_DOMAINS` 里，
- *  而那按设计不该发生 —— 所以下面直接断言一次，让"凭据泄漏到存储主机"编不出来）。 */
+/**
+ * ② 的请求。**这一枪不带凭据**（除非预签名地址恰好落在 `AUTH_DOMAINS` 里，
+ * 而那按设计不该发生 —— 所以下面直接断言一次，让"凭据泄漏到存储主机"编不出来）。
+ */
 export function buildPutRequest(
   uploadUrl: string,
   bytes: Uint8Array,
@@ -410,7 +433,7 @@ export function buildPutRequest(
       'Content-Type': contentType ?? PUT_CONTENT_TYPE,
       origin: PUT_ORIGIN,
       referer: PUT_REFERER,
-      // ⚠ 值是**带问号**的 `?1`
+      // 注意：值是**带问号**的 `?1`
       'upload-complete': PUT_UPLOAD_COMPLETE,
       'upload-draft-interop-version': PUT_UPLOAD_DRAFT_INTEROP_VERSION,
       'x-yun-op-type': codes.op,
@@ -422,10 +445,11 @@ export function buildPutRequest(
   return { req, leaksCredential: sendsAuthorizationTo(uploadUrl) };
 }
 
-/** 字节 → 每字符一字节的字符串（沙箱里没有 `Buffer`，也没有 `TextEncoder`）。
- *
- *  ⚠ 用 `String.fromCharCode.apply` 会在大体上抛 `RangeError`（沙箱实测十万实参就炸），
- *  所以分块拼。 */
+/**
+ * 字节 → 每字符一字节的字符串（沙箱里没有 `Buffer`，也没有 `TextEncoder`）。
+ * 注意：用 `String.fromCharCode.apply` 会在大体上抛 `RangeError`（沙箱验证十万实参就炸），
+ * 所以分块拼。
+ */
 export function latin1FromBytes(bytes: Uint8Array): string {
   let out = '';
   const CHUNK = 8192;
@@ -438,7 +462,7 @@ export function latin1FromBytes(bytes: Uint8Array): string {
   return out;
 }
 
-// ───────────────────────── ③ complete ─────────────────────────
+// ③ complete
 
 /** ③ 的体：4 键（抓包实拍 206 字节）。 */
 export function completeBody(fileId: string, uploadId: string, contentHash: string): string {
@@ -468,8 +492,10 @@ export function buildCompleteRequest(
   };
 }
 
-/** ③ 的判据：成交与否看 `code`（**这一族有 idempotency 的吗？没有** —— 所以只要不是
- *  明确的成功码，就如实报失败，别当"大概成了"）。 */
+/**
+ * ③ 的判据：成交与否看 `code`（**该协议族有 idempotency 的吗？没有** —— 所以只要不是
+ * 明确的成功码，就如实报失败，别当"大概成了"）。
+ */
 export function parseComplete(body: string): { ok: boolean; error?: string } {
   try {
     const v = JSON.parse(body) as Record<string, unknown>;
@@ -482,16 +508,20 @@ export function parseComplete(body: string): { ok: boolean; error?: string } {
 }
 
 
-// ───────────────────────── 备份快照（task-expansion 的后三枪） ─────────────────────────
+// 备份快照（task-expansion 的后三枪）
 
-/** 最小合法 ZIP（只有 22 字节 EOCD）。mcloud 的 `EMPTY_ZIP` 逐字同值：
- *  快照体里装什么没有读数，只要求形状是合法 zip。 */
+/**
+ * 最小合法 ZIP（只有 22 字节 EOCD）。mcloud 的 `EMPTY_ZIP` 逐字同值：
+ * 快照体里装什么没有读数，只要求形状是合法 zip。
+ */
 export const EMPTY_ZIP = utf8('PK\x05\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00');
 
 const SNAPSHOT_CONTENT_TYPE = 'application/json;charset=UTF-8';
 
-/** 快照那两发的头画像：`x-yun-api-version: v2` + 服务标识 + App UA。
- *  与文件那三枪的 v1/六枚头**不是同一套**，别复用 `cloudFileOpHeaders`。 */
+/**
+ * 快照那两发的头画像：`x-yun-api-version: v2` + 服务标识 + App UA。
+ * 与文件那三枪的 v1/六枚头**不是同一套**，别复用 `cloudFileOpHeaders`。
+ */
 function snapshotHeaders(): Record<string, string> {
   return {
     Pragma: 'no-cache',
@@ -634,19 +664,20 @@ export function randomHex(bytes = 16): string {
   return s;
 }
 
-/** 一个小的确定性文件体 —— `task-expansion` 只要"触发备份"，内容不必随机。
- *
- *  ⚠ 刻意**确定**（不是随机）：这样夹具、日志、`contentHash` 都可复现；
- *  mcloud-sign 那边是随机内容，但随机对"触发备份"这件事没有额外好处。 */
+/**
+ * 一个小的确定性文件体 —— `task-expansion` 只要"触发备份"，内容不必随机。
+ * 注意：刻意**确定**（不是随机）：这样夹具、日志、`contentHash` 都可复现；
+ * mcloud-sign 那边是随机内容，但随机对"触发备份"这件事没有额外好处。
+ */
 export function deterministicFile(seed: string, bytes = 1024): Uint8Array {
   const out = new Uint8Array(bytes);
   const base = utf8(seed);
   for (let i = 0; i < bytes; i += 1) {
-    // ⚠ **不许出现 NUL（0x00）**：这一族把体当**字符串**交给宿主，
-    //   而"字符串里的 NUL 能不能原样过到线上"**没验过** —— 真机验的时候
-    //   就是因为体里有 NUL 才吃了一个 **403**（预签名覆盖了 `content-length`，
-    //   而 NUL 在传输路径上被截断 ⇒ 长度与签名不符）。
-    //   内容对"触发备份"这件事没有意义，所以取**可打印范围**（0x21–0x7E）。
+    // 注意：**不许出现 NUL（0x00）**：该协议族把体当**字符串**交给宿主，
+    // 而"字符串里的 NUL 能不能原样过到线上"**没验过** —— 实际环境验的时候
+    // 就是因为体里有 NUL 才吃了一个 **403**（预签名覆盖了 `content-length`，
+    // 而 NUL 在传输路径上被截断 ⇒ 长度与签名不符）。
+    // 内容对"触发备份"这件事没有意义，所以取**可打印范围**（0x21–0x7E）。
     out[i] = 0x21 + (((base[i % base.length]! ^ (i & 0x7f)) - 0x21 + 94) % 94);
   }
   return out;

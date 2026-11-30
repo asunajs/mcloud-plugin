@@ -26,16 +26,7 @@ import { loadAccounts } from '../accounts.ts';
 import type { Store } from '../../store/types.ts';
 import type { TaskDeps, TaskOutcome } from './base.ts';
 
-export type TaskSwitchId =
-  | 'signin'
-  | 'expansion'
-  | 'appTask'
-  | 'redpack'
-  | 'tokenpk'
-  | 'playAI'
-  /** 趣玩AI 的**抽奖**子开关。与 `playAI`（做任务）分开：做任务与抽奖是两件事，
-   *  有人只想攒次数、自己去 App 里抽。 */
-  | 'playAIDraw';
+export type TaskSwitchId = 'signin' | 'expansion' | 'appTask' | 'redpack' | 'tokenpk' | 'playAI';
 
 export interface TaskSwitchSpec {
   id: TaskSwitchId;
@@ -82,15 +73,7 @@ export const TASK_SWITCHES: readonly TaskSwitchSpec[] = [
     id: 'playAI',
     // 注意：名字要让用户认得出：活动页上写的是「趣玩AI赢好礼」
     label: '趣玩AI',
-    help: '做 AI 任务攒抽奖次数（每件任务抽奖次数 +1）',
-    defaultOn: true,
-  },
-  {
-    id: 'playAIDraw',
-    // 缺省**开**：攒到次数就抽掉，这是用户装这个插件想要的效果。
-    // 关掉它就只攒不抽（有人愿意自己去 App 里抽，抽奖动画和领奖都在那边）。
-    label: '趣玩AI 抽奖',
-    help: '攒到次数后自动抽掉（每次之间隔 2~4 秒）。关着就只攒不抽',
+    help: '做 AI 任务攒次数，攒到就抽（每件任务 +1 次；抽奖是这个任务里的一步）',
     defaultOn: true,
   },
 ];

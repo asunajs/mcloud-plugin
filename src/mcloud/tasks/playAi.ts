@@ -374,8 +374,9 @@ function dayKey(deps: TaskDeps): string {
  * ③ 当天还没抽满本次运行的上限；④ 本次运行还没抽过（`drawn` 按天记）。
  */
 function shouldDraw(deps: TaskDeps, modules: readonly PlayAiModule[], drawnSoFar = 0): boolean {
-  // 抽奖走独立的一格开关（`playAIDraw`，缺省**开**）：与 `playAI`（做任务）分开，
-  // 有人只想攒次数、自己去 App 里抽。
+  // 抽奖是「趣玩AI」这个任务里的一步，**不是独立的开关**：攒次数和抽掉是同一件事的
+  // 两半，拆成两格会让用户以为可以只攒不抽（而整族关掉时两格都不跑）。
+  // 所以这里只判这一族开不开。
   //
   // ⚠ **验证状态如实记在这里**：中奖记录全部来自**之前被浏览器打开过活动页**的号 ——
   // 服务端可能记着那次访问，而"插件自己发请求能不能中"在**从未访问过活动页的号**上
@@ -383,7 +384,7 @@ function shouldDraw(deps: TaskDeps, modules: readonly PlayAiModule[], drawnSoFar
   // 真出现"程序抽一直空、手动抽就中"，第一个要查的就是这条链有没有缺页面访问那一步。
   //
   // 注意：`PLAYAI_DRAW_GAP_MS` 的 2~4 秒间隔是**节奏**，与"开不开"无关，别混进来。
-  if (!taskOn(deps.store, 'playAIDraw')) return false;
+  if (!taskOn(deps.store, 'playAI')) return false;
   const page = pageModule(modules);
   if (page === undefined) return false;
   if (page.drawTimes === null || page.drawTimes <= 0) return false;

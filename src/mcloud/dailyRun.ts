@@ -183,6 +183,12 @@ export async function runDaily(
     }
     // 一行一个用户认得的任务（`userLine` 里定了口径：成了 / 没成+原因 / 跳过）。
     // 注意：管道步骤（换票）成功时不出现；「走到第 N 步」这种内部机制也不出现。
+    //
+    // **没轮到它的一族不进日志**：调试只点了一族时，其余每一族都会产出
+    // 「这次不跑（调试只点了别的）」—— 十来个族就是十来行，而用户要看的是
+    // "谁跑了、结果如何"，不是"谁没跑"。`skipped` 的步骤只留在 `steps` 里
+    // （运行记录按它画灰色），不上屏。
+    if (one.skipped === true) return one;
     const line = userLine(one);
     if (line !== null) {
       detail.push(line);

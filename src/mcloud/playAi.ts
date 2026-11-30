@@ -563,9 +563,20 @@ export interface PlayAiReading {
   done: number;
   runnable: number;
   manual: number;
-  /** 页面模块的 `todayGetLotteryCount`（还没挣到的次数） */
+  /**
+   * **今日获得**（`todayGetLotteryCount`）= `drawTimes + drawsUsed`。
+   *
+   * 三个数各归一位（抓包 11 个时刻闭环，见 `mcloud-capture` 的
+   * `app-play-ai-samples.txt` §7.10）：
+   * · `drawTimes`  —— **可抽奖**（余额）。完成任务 +1，抽一次 -1；
+   * · `drawsUsed`  —— **已使用**。抽一次 +1；
+   * · `todayGetLotteryCount` —— **今日获得**。完成任务 +1，**抽奖不动**。
+   *
+   * 所以它不会因为抽奖变小：判"今天攒够没有"用它，判"现在能不能抽"用 `canDraw`。
+   * 拿 `drawTimes - drawsUsed` 当余额是**重复扣**（`drawTimes` 本身就已经是余额）。
+   */
   todayGot: number | null;
-  /** 现在**可抽**几次：`drawTimes`（它本身已经是余额，别再减 `drawsUsed`） */
+  /** **可抽奖**次数（`drawTimes`）。它本身已经是余额，别再减 `drawsUsed`。 */
   canDraw: number | null;
 }
 

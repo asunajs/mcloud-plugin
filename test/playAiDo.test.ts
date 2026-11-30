@@ -255,34 +255,33 @@ test('一趟做几件是**有上限**的（不是"全做"，也不是 1）', () 
 
 // 抽奖（step ③）──────────────────────────────────────────────────
 
-test('⚠ 抽奖是**独立一格**开关（`playAIDraw`，缺省开）：关掉就只攒不抽', async () => {
-  // 做任务与抽奖是两件事：有人只想攒次数、自己去 App 里抽（抽奖动画和领奖都在那边）。
-  // 缺省**开** —— 攒到次数就抽掉是用户装这个插件想要的效果。
+test('⚠ 抽奖是「趣玩AI」任务里的**一步**，不是独立开关：族关着就一发不抽', async () => {
+  // 攒次数和抽掉是同一件事的两半。拆成两格会让用户以为可以"只攒不抽"，
+  // 而整族关掉时两格都不跑 —— 那两格的状态就成了纯噪声。
   const { taskOn, setTaskOn } = await import('../src/mcloud/tasks/taskSwitches.ts');
   const { memStore } = await import('../src/store/memory.ts');
   const probe = memStore();
   probe.ensureSchema();
-  assert.equal(taskOn(probe, 'playAIDraw'), true, '没设过 ⇒ 开');
-  assert.equal(taskOn(probe, 'playAI'), true, '做任务那格也开');
+  assert.equal(taskOn(probe, 'playAI'), true, '趣玩AI 缺省开');
 
-  // 关掉那一格 ⇒ 有次数也一发都不抽
+  // 族关掉 ⇒ 有次数也一发都不抽
   const a = harness({ flip: true, drawTimes: 3, isWin: 0 });
-  setTaskOn(a.store, 'playAIDraw', false, NOW);
+  setTaskOn(a.store, 'playAI', false, NOW);
   await drainAll(a.deps);
   assert.equal(
     a.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
     0,
-    '关着时一发都不抽',
+    '族关着时一发都不抽',
   );
 
-  // 打开 ⇒ 照余额抽
+  // 族开着 ⇒ 照余额抽
   const b = harness({ flip: true, drawTimes: 2, isWin: 0 });
-  setTaskOn(b.store, 'playAIDraw', true, NOW);
+  setTaskOn(b.store, 'playAI', true, NOW);
   await drainAll(b.deps);
   assert.equal(
     b.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
     2,
-    '开着时按余额抽',
+    '族开着时按余额抽',
   );
 });
 
