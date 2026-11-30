@@ -1923,3 +1923,41 @@ test('⚠ 数据页只放"看一眼的读数"：不许出现操作开关或按�
   assert.equal(/<p-switch/.test(dataBlock), false, '数据页里不许有开关');
   assert.equal(/wish-exchange|wish-line/.test(dataBlock), false, '许愿码那张卡已删，别再加回来');
 });
+
+test('⚠ 待领取列表支持折叠「叠加包」：只改显示，不改能不能领', async () => {
+  const h = stripComments(html);
+  const from = h.indexOf('id="block-prizes"');
+  const to = h.indexOf('id="block-data"');
+  const block = h.slice(from, to);
+  assert.ok(block.includes('id="prize-hide"'), '领奖卡要有折叠开关');
+
+  // 关键词是"名字里包含"，因为上游那批叫「移动云盘50万tokens叠加包」「…10万…」各不相同，
+  // 只有「叠加包」是共同的。
+  assert.ok(/const PRIZE_HIDE_WORDS = \['叠加包'\]/.test(js), '折叠关键词要只认「叠加包」');
+  assert.ok(/name\.includes\(w\)/.test(js), '要按"包含"匹配，不是精确相等');
+
+  // 折叠只影响显示：真实清单 `r.items` 不动，画出来的才是过滤后的。
+  assert.ok(/const items = all\.filter\(\(x\) => !prizeHidden\(x\)\)/.test(js), '列表要过一遍折叠判据');
+  // 领奖按钮的回查用**完整**清单，被折叠的那件展开后照样能领
+  assert.ok(
+    /\(\(prizesNow && prizesNow\.items\) \|\| \[\]\)\.find/.test(js),
+    '点领取时要在完整清单里找，不能用过滤后的',
+  );
+
+  // 折叠了几件必须说出来 —— 不然「待领取 47 件」和屏幕上 9 行对不上，像漏读了
+  assert.ok(/已折叠 \$\{hiddenCount\} 件/.test(js), '要把折叠件数写出来');
+  // 全被折叠时不能说"没有待领取的东西"
+  assert.ok(/件都被折叠了（点「显示全部」）/.test(js), '全折叠要说清是被藏起来了');
+
+  // 纯本地开关：不发请求
+  const hideHandler = js.slice(js.indexOf("$('prize-hide').addEventListener"));
+  assert.ok(
+    hideHandler.slice(0, 200).includes('paintPrizeAll()'),
+    '切换折叠只重画，不重新拉清单',
+  );
+  assert.equal(
+    hideHandler.slice(0, 200).includes('loadPrizes'),
+    false,
+    '折叠不该触发一次网络往返',
+  );
+});

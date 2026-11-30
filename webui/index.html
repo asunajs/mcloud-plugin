@@ -798,6 +798,9 @@
             </div>
             <div class="card-actions">
               <p-select id="prize-account" aria-label="看哪个账号的待领取商品"></p-select>
+              <!-- 「tokens 叠加包」这类一次几十件，会把真正值钱的挤下去。
+                   默认折叠，点一下展开。折叠只影响**显示**，不影响能不能领。 -->
+              <button class="btn" id="prize-hide" type="button" aria-pressed="true">隐藏叠加包</button>
               <button class="btn" id="prize-refresh" type="button">刷新</button>
             </div>
           </div>
