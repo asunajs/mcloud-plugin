@@ -3,11 +3,14 @@
 > 一句话：**下载 `mcloud-plugin-<版本>-panel08.zip` → 面板「插件管理」→ 上传 → 选中那个 zip。**
 > 面板会自己解压、重启插件、把三条任务挂上调度。
 >
-> 注意：面向 **panel-llrt 0.8.3 起**（清单里 `min_panel: 0.8.3`）。
+> 面向 **panel-llrt 0.8.3 起**（清单里 `min_panel: 0.8.3`；当前面板 0.9.8）。
 > 发布包是**单文件平铺**：`<name>.js` + `<name>.panel.json` + `mcloud.webui/` 都在 zip 根
 > —— 面板只扫 `plugins/*.js`，塞进 `js/` 子目录等于「装了但面板看不见」。
-> （面板也认目录式 `plugins/<name>/index.js`，那是 `npm run deploy:panel` 往本机实例装时的形状；
-> 发布包保持平铺是为了兼容线更宽。）
+> 面板也认目录式 `plugins/<name>/index.js`，那是 `npm run deploy:panel` 往本机实例装时的形状；
+> 发布包保持平铺是为了兼容线更宽。
+>
+> zip 文件名示例里的 `panel08` 来自清单 `min_panel: 0.8.3`，不是对旧面板 0.8 的功能描述。
+> 计数括号里若出现 `panel04`，是历史留下的文案，以这里的 `panel08` 和清单版本为准。
 
 ## 一、用 Release 里的 zip（推荐）
 

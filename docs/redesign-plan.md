@@ -1,12 +1,11 @@
 # 历史界面重做决策
 
-> 这份文件现在是**历史**（2026-11-26 标注）。它记录上一版界面重做的规格、决定与理由，
-> 不代表当前界面或任务状态。
+> 这份文件现在是**历史**。它记录上一版界面重做的规格、决定与理由，不代表当前界面、任务状态或面板能力口径。
 >
-> 当前结构见 [`architecture.md`](architecture.md)；故障现场见
-> [`findings.md`](findings.md)；使用方式见 [`README.md`](../README.md) 与
-> [`acceptance-real.md`](acceptance-real.md)。历史规格中的推送、设置与“一账号一任务”等设计
-> 已被后续决定取代。
+> 当前结构见 [`architecture.md`](architecture.md)；当前面板能力见
+> [`panel-capabilities.md`](panel-capabilities.md)；故障现场见 [`findings.md`](findings.md)；
+> 使用方式见 [`README.md`](../README.md) 与 [`acceptance-real.md`](acceptance-real.md)。
+> 历史规格中的推送、设置与“一账号一任务”等设计已被后续决定取代；> 旧面板预算、worker_hint 与 register_nav 等说法只在这里保留为历史。
 
 ## 1. 重构动因
 
