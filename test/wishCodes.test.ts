@@ -275,3 +275,47 @@ test('「心愿记录不存在，请先许愿」不算失败 —— 那是用户
   assert.equal(r.idle, true);
   assert.match(r.note, /还没参加许愿活动/);
 });
+
+test('「攒码截止时间已过」也不算失败 —— 那是上游终态，不是插件坏了', async () => {
+  // 上游在说"这个时间窗过去了"，而不是"你这个请求有问题"。
+  // 标成 fail 会让人以为要修什么，而它下一趟还是这句 —— 天天红的东西等于没有信号。
+  // 与 liveDraw 同口径：「本场已结束」不等于「口令无效」。
+  const { deps } = harness((url) => {
+    if (url.includes('task/list')) {
+      return {
+        code: 0,
+        result: {
+          tasks: [
+            { taskId: 1017, taskCode: 'CLOUD_SIGN_IN', taskState: 'WAIT', autoAdvanceable: false, clickAdvance: true, button: { action: 'popjump' } },
+          ],
+        },
+      };
+    }
+    return { code: 500, msg: '攒码截止时间已过' };
+  });
+  const r = await runWishCodes(deps);
+  assert.equal(r.ok, true, '上游终态不该标成失败');
+  assert.equal(r.idle, true);
+  assert.match(r.note, /攒码时间已过/, `要说清是时间窗过去了：${r.note}`);
+  // 上游原话要留着（排查要看得出是哪一条被拒）
+  assert.match(r.note, /截止时间已过/);
+});
+
+test('真失败仍然标 fail（别把闸门一并松掉）', async () => {
+  const { deps } = harness((url) => {
+    if (url.includes('task/list')) {
+      return {
+        code: 0,
+        result: {
+          tasks: [
+            { taskId: 1017, taskCode: 'CLOUD_SIGN_IN', taskState: 'WAIT', autoAdvanceable: false, clickAdvance: true, button: { action: 'popjump' } },
+          ],
+        },
+      };
+    }
+    return { code: 500, msg: '系统繁忙' };
+  });
+  const r = await runWishCodes(deps);
+  assert.equal(r.ok, false, '「系统繁忙」是真失败，照旧红');
+  assert.match(r.note, /系统繁忙/);
+});

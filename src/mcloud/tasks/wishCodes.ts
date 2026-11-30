@@ -292,6 +292,22 @@ async function runWishCodesInner(deps: TaskDeps): Promise<TaskOutcome> {
     };
   }
   if (got.length === 0) {
+    // 「攒码截止时间已过」是**上游终态**，不是插件坏了。
+    //
+    // 这跟上面 `notJoined` 是同一类：上游在说"这个时间窗过去了"，
+    // 而不是"你这个请求有问题"。标成 fail 会让人以为要修什么，
+    // 而它下一趟还是这句 —— 天天红的东西等于没有信号。
+    // 与 liveDraw 那条先例同口径（「本场已结束」不等于「口令无效」）。
+    const closed =
+      bad.length > 0 &&
+      bad.every((x) => /截止时间已过|活动已结束|本场已结束|不在活动时间|活动结束/.test(x));
+    if (closed) {
+      return {
+        ok: true,
+        idle: true,
+        note: `攒码时间已过（这期结束了，等下一期）—— ${bad.join('，')}`,
+      };
+    }
     const why =
       bad.length > 0
         ? `；${bad.join('，')}`
