@@ -122,8 +122,10 @@ export function playAiConclusion(r: { ok: boolean; note: string; idle?: boolean 
   // 只说结果：不用做。
   if (/攒够/.test(r.note)) return '不用做';
   if (/没有我会做的可做任务/.test(r.note)) return '没有能自动做的任务了';
-  if (/抽中|中了/.test(r.note)) return r.note;
-  if (/抽了一次，没中/.test(r.note)) return '抽了一次，没中';
+  // 抽奖那三种结局本身就是结论，原样用（不再加工，否则会与过程句撞车）
+  if (/抽中了：/.test(r.note)) return r.note;
+  if (/抽了一次，没中|抽了 \d+ 发，都没中/.test(r.note)) return r.note;
+  if (/判不出/.test(r.note)) return r.note;
   if (/做满/.test(r.note)) return '做满了，收工';
   if (/已上报/.test(r.note)) return '上报了，服务端还没认';
   if (r.note === '') return '跑完了';
@@ -561,7 +563,7 @@ export async function runDaily(
   // ⑧ 收尾读数
   // 收尾几发都是**只读**：它们回答"现在有什么"，不是"本次运行做成了什么"。
   if (tailSkip !== '') {
-    push({ name: '待领取奖品', ok: true, note: tailSkip, idle: true });
+    push({ name: '待领取奖品', ok: true, note: tailSkip, idle: true, skipped: true });
   } else {
     const prizeStep = await once('待领取奖品', runPrizes, deps);
     push({ ...prizeStep, idle: true });
@@ -589,7 +591,7 @@ export async function runDaily(
   // 理由与真跑读数见 `tasks/todayCloud.ts` 文件头。
   // 走 `push` ⇒ 面板日志、CLI 日志、运行结束推送三处都会带上这一行。
   if (tailSkip !== '') {
-    push({ name: '今日云朵', ok: true, note: tailSkip, idle: true });
+    push({ name: '今日云朵', ok: true, note: tailSkip, idle: true, skipped: true });
   } else {
     push(await once('今日云朵', runTodayCloud, deps));
   }
@@ -598,7 +600,7 @@ export async function runDaily(
   // 5 个端点全 GET，没有写口。从 cmcc-plugin 迁来。
   // 与「今日云朵」一样是**读数**，失败不染红整趟。
   if (tailSkip !== '') {
-    push({ name: '云盘活动', ok: true, note: tailSkip, idle: true });
+    push({ name: '云盘活动', ok: true, note: tailSkip, idle: true, skipped: true });
   } else {
     push(await once('云盘活动', runCloudActs, deps));
   }

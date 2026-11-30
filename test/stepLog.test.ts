@@ -1,4 +1,4 @@
-// 日志着色：不是"这一趟做成了什么"的行，不许涂成 success。
+// 日志着色：不是"该测试做成了什么"的行，不许涂成 success。
 // 参考 mcloud-sign：info 是普通信息、debug 是过程、success 只给真正的成功。
 
 import { test } from 'node:test';
@@ -30,9 +30,10 @@ test('lineLevel：普通读数/状态是 info，不是 success', async () => {
   assert.equal(lineLevel('AI豆快照：流水 0 条'), 'info');
   assert.equal(lineLevel('App 任务：这一趟做完了'), 'debug');
   assert.equal(lineLevel('任务拓展：这一趟已经走完'), 'debug');
+  // 要用户在 App 里动手 ⇒ info（正常收尾，不是异常）
   assert.equal(
     lineLevel('消息推送奖励（问状态）：通知已被关闭，需要你在 App 里手动打开（这一步我们做不了）'),
-    'warn',
+    'info',
   );
 });
 
@@ -60,13 +61,19 @@ test('等服务端确认不是失败：日志不许写没成、段尾不许算�
   assert.deepEqual(stepTally([{ ok: true, pending: true, note: line! }]), { bad: 0, hard: 0 });
 });
 
-test('lineLevel：没成是 fail，要用户动手是 warn', async () => {
+test('lineLevel：没成是 fail，要用户动手是 info（不是 warn）', async () => {
   assert.equal(lineLevel('复活卡：没成 —— 服务端说：2025年无云朵记录'), 'fail');
+  // 带「没成」的仍是 fail —— 失败优先于"要动手"
   assert.equal(lineLevel('App 任务：没成 —— 请前往移动云盘手动完成'), 'fail');
-  assert.equal(lineLevel('请前往移动云盘手动完成：447'), 'warn');
+  // 纯"要用户动手"是**正常收尾**：那一族本来就做不了，每次都这样 ⇒ info，别天天黄
+  assert.equal(lineLevel('请前往移动云盘手动完成：447'), 'info');
+  assert.equal(
+    lineLevel('算力大作战：执行任务1项；需手动：分享活动给好友（inviteFriend）；1项待服务端确认'),
+    'info',
+  );
   assert.equal(lineLevel('签到：没成 —— 还没有网页会话'), 'debug');
 });
-// 用户口径 2026-11-19：「已经领取过不是错误；没有口令、口令错误才是错误」。
+// 「已经领取过不是错误；没有口令、口令错误才是错误」。
 test('idleReason：已经领过 ≠ 错误；没有口令 / 口令无效 才是', async () => {
   assert.equal(
     idleReason('这一轮已跑完（1 条口令领到 1 条 · 进账 10 朵）；口令没变，不重复领（池里 1 条）'),
@@ -87,7 +94,7 @@ test('idleReason：已经领过 ≠ 错误；没有口令 / 口令无效 才是'
 });
 
 test('lineLevel：「本次没发请求」按原因上色（已领过灰、没口令/坏口令黄）', async () => {
-  // ⚠ 这行里带着上一轮的「领到 1 条 · 进账 10 朵」—— 不许因此涂成绿色（「上次成功关你屁事啊」）。
+  // 注意：这行里带着此前的「领到 1 条 · 进账 10 朵」—— 不许因此涂成绿色（「上次成功关调用方屁事啊」）。
   assert.equal(
     lineLevel('领小红花：本次没发请求 —— 这一轮已跑完（1 条口令领到 1 条 · 进账 10 朵）'),
     'debug',

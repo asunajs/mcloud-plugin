@@ -1399,3 +1399,31 @@ test('⚠ 一件都没做成时不写"没做"那一行（没做就是没做，�
     `没认要如实说：${lines.join(' | ')}`,
   );
 });
+
+test('⚠ 抽奖只出**一条**结论：不重复「抽了第 N 次」和「抽奖 N 发中 M 个」', async () => {
+  // 同一件事印三遍比只印一遍糟：`lines` 一条、`note` 一条、结论再一条，
+  // 用户看到的是三行说同一个奖品。
+  const { deps, store } = harness({ flip: true, drawTimes: 1, isWin: 1 });
+  const { notes } = await drainAll(deps);
+  const { takePlayAiLines } = await import('../src/mcloud/playAiState.ts');
+  const lines = takePlayAiLines(store, NOW);
+
+  // `lines` 里不许有抽奖的过程句（那是 note 的活）
+  assert.equal(
+    lines.some((l) => /抽了第 \d+ 次|抽奖 \d+ 发/.test(l)),
+    false,
+    `lines 不该有抽奖过程句：${lines.join(' | ')}`,
+  );
+  // 结论只出现一次
+  const hit = notes.filter((n) => /抽中了：/.test(n));
+  assert.equal(hit.length, 1, `抽奖结论要且只要一条：${notes.join(' | ')}`);
+});
+
+test('⚠ 抽了几发都没中：结论说清次数，不让人以为只抽了一次', async () => {
+  const { deps } = harness({ flip: true, drawTimes: 2, isWin: 0 });
+  const { notes } = await drainAll(deps);
+  assert.ok(
+    notes.some((n) => /抽了 2 发，都没中/.test(n)),
+    `要说清抽了几发：${notes.join(' | ')}`,
+  );
+});

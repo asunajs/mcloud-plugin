@@ -873,10 +873,8 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       // `page.drawTimes` 是**读模块时**的余额，抽了 `drawn` 次后剩这么多：
       const left = (page.drawTimes ?? 0) - drawn;
       const what = d.win === true ? `中了「${d.prizeName || '没给名字'}」` : d.win === false ? '没中' : '判不出中没中';
-      // 注意：只有**中奖**才进 `lines`（那一栏是 info 级，用户会看见）。
-      // "抽了第 N 次、没中"是**过程**，走 `note` → `drain` 的 `onStep` → debug。
-      // 五次未中会产生五行 info，形成噪声并盖住结论。
-      if (d.win === true) st.lines = [...(st.lines ?? []), `抽了第 ${drawn} 次（${what}）`];
+      // 逐次**只走 `note`**（→ `onStep` → debug）：那是过程，不是结论。
+      // 不进 `lines` —— 进了就会与末尾那条结论重复（同一件事被印两遍）。
       if (left > 0 && drawn < PLAYAI_DRAWS_PER_RUN) {
         // 照人手节奏：2~4 秒随机。放在**返回之前**等 —— 状态机下一拍进来才发下一发，
         // 所以等在这里等于"两发之间隔这么久"。
@@ -886,11 +884,12 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         save(deps, st);
         return { ok: true, note: `抽了第 ${drawn} 次（${what}）—— 还剩 ${left} 次，${Math.round(gap / 1000)} 秒后接着抽` };
       }
-      // 本次运行的**汇总**（只一条，不管中没中都写，便于核对抽奖次数与中奖次数）。
-      // 逐次的过程在上面那条 `note` 里（debug），别在 info 里刷屏。
-      const won = (loadDrawDay(deps.store, day.day)?.wins ?? 0);
-      // 汇总一条，但**只有抽了才写**；没中就不占一行。
-      if (won > 0) st.lines = [...(st.lines ?? []), `抽奖 ${drawn} 发，中 ${won} 个`];
+      // 本次运行**只出一条结论**（info）。三种结局：
+      //   中奖 ⇒ `抽中了：<奖品名>`（几发几次由 note 里的过程说，不在这里重复）
+      //   全没中 ⇒ `抽了一次，没中` / `抽了 N 发，都没中`
+      //   判不出 ⇒ 单独一句，去活动页看
+      // 不再另写"抽了第 N 次"和"抽奖 N 发中 M 个"—— 那两句与结论重复，
+      // 同一件事印三遍比只印一遍糟。
       st.phase = 'done';
       if (d.win === null) {
         // 判不出来 ⇒ 既不写"中了"也不写"没中"
@@ -898,9 +897,14 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         save(deps, st);
         return { ok: true, idle: true, note: '抽了一次，但回执判不出中没中' };
       }
-      // 中了才写一行（用户要看的是"拿到了什么"）；没中不占 info。
       save(deps, st);
-      return { ok: true, idle: true, note: d.win ? `抽中了：${d.prizeName || '（没给名字）'}` : '抽了一次，没中' };
+      if (d.win === true) return { ok: true, idle: true, note: `抽中了：${d.prizeName || '（没给名字）'}` };
+      // 没中：说清抽了几发（`drawn` 是本趟的次数），别让用户以为只抽了一次。
+      return {
+        ok: true,
+        idle: true,
+        note: drawn > 1 ? `抽了 ${drawn} 发，都没中` : '抽了一次，没中',
+      };
     }
 
     default: {

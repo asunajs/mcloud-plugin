@@ -31,7 +31,7 @@ function deps(store: Store = memStore()): TaskDeps {
 
 const OPTS = { label: '测试', maxSteps: 10, deadlineMs: 60_000 };
 
-// ── 三个出口 ──────────────────────────────────────────────────────────
+// 三个出口
 
 test('出口 ①：`idle` ⇒ 停下，步数记对', async () => {
   let n = 0;
@@ -113,7 +113,7 @@ test('`more()` 一直在 true 时由 `maxSteps` 兜住（上游可能一直冒�
   assert.ok(r.note.length > 0, '停下时也要有一句结论');
 });
 
-// ── 失败与上限 ────────────────────────────────────────────────────────
+// 失败与上限
 
 test('某一步报错 ⇒ **立刻停**，说清是第几步', async () => {
   let n = 0;
@@ -153,7 +153,7 @@ test('某一步抛异常 ⇒ 也停，而且异常信息带得上步骤', async 
 });
 
 test('没有时间闸：步数跑满就停，不存在「走到时间上限」这一档', async () => {
-  // 2026-11-16：`deadlineMs`/`startedAt` 已删 —— 它们只会砍掉本来能做完的步骤，
+  // `deadlineMs`/`startedAt` 已删 —— 它们只会砍掉本来能做完的步骤，
   // 而且两个参数语义相反（"还剩多久" vs "已过多久"），一进循环就成立 ⇒ 0 步。
   const r = await drain(() => ({ ok: true, note: '一步' }), deps(), { ...OPTS, maxSteps: 5 });
   assert.equal(r.steps, 5, '该跑满步数上限');
@@ -183,7 +183,7 @@ test('走满 `maxSteps` 但 `more()` 说没有了 ⇒ 正常收尾', async () =>
   assert.equal(r.ok, true);
 });
 
-// ── 摘要的形状 ────────────────────────────────────────────────────────
+// 摘要的形状
 
 test('`notes` 收齐每一步的原话（出问题时「走到哪一步」最要紧）', async () => {
   const r = await drain(
@@ -202,9 +202,44 @@ test('`note` 是一行摘要 —— 进 runs 表，不该是一大段', async ()
     more: () => false,
   });
   assert.ok(r.note.length < 120, `摘要太长了（${r.note.length} 字）：${r.note}`);
-  // ⚠ 2026-11-01 改口径：超长 note **截短**，不再折成「<label>：好了」——
-  //   那句"好了"会把"没成"说成"成了"（任务拓展判 blocked 时就发生过）。
-  //   留下来的仍是**开头那截原话**，所以这里只钉"没被拼成一大段"。
+  // 注意： 改口径：超长 note **截短**，不再折成「<label>：好了」——
+  // 那句"好了"会把"没成"说成"成了"（任务拓展判 blocked 时就发生过）。
+  // 留下来的仍是**开头那截原始文本**，所以这里只钉"没被拼成一大段"。
   assert.ok(r.note.startsWith('很长的原话'), `摘要该留原话开头：${r.note}`);
   assert.ok(!r.note.includes('很长的原话'.repeat(8)), '摘要不该把每步原话整段拼进来');
+});
+
+test('⚠ 连续重复的同一句只回调一次（轮询不再刷屏）', async () => {
+  // aiTools 生成 / 3D 人偶这类轮询会一路回同一句「还在生成（status=2）—— 等下一轮」，
+  // 12 次就是 12 行，信息量为零还把整屏刷满。
+  const seen: string[] = [];
+  let n = 0;
+  const r = await drain(
+    async () => {
+      n += 1;
+      if (n <= 5) return { ok: true, note: '还在生成（status=2）—— 等下一轮' };
+      return { ok: true, idle: true, note: '生成好了（status=3）' };
+    },
+    deps(),
+    { label: '轮询', maxSteps: 10, onStep: (note) => seen.push(note) },
+  );
+  assert.equal(r.ok, true);
+  // 5 次重复只留 1 条，加上最后那条结论
+  assert.deepEqual(seen, ['还在生成（status=2）—— 等下一轮', '生成好了（status=3）']);
+});
+
+test('⚠ 中间隔了别的话就不算重复（状态真的变了要打出来）', async () => {
+  const seen: string[] = [];
+  const seq = ['A', 'A', 'B', 'A'];
+  let i = 0;
+  await drain(
+    async () => {
+      const note = seq[i] ?? 'done';
+      i += 1;
+      return i > seq.length ? { ok: true, idle: true, note: '完' } : { ok: true, note };
+    },
+    deps(),
+    { label: '交错', maxSteps: 10, onStep: (note) => seen.push(note) },
+  );
+  assert.deepEqual(seen, ['A', 'B', 'A', '完']);
 });

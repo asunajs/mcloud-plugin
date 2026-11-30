@@ -166,8 +166,13 @@ export function lineLevel(line: string): LineLevel {
     const why = idleReason(line);
     return why === 'none' || why === 'invalid' ? 'warn' : 'debug';
   }
-  // 需要用户动手的，黄一下（不是错误，但不该被当成"成了"）
-  if (/需手动|手动完成|需前往|需要你|手动打开|这一步我们做不了/.test(line)) return 'warn';
+  // 需要用户动手的：**info，不是 warn**。
+  //
+  // 「需手动：分享活动给好友」是这一族的**正常收尾**（那一步插件本来就做不了，
+  // 只能由人在 App 里点），不是异常。涂成黄色会让人以为出了岔子，
+  // 而它每次都这样 —— 天天黄的东西等于没有信号。
+  // warn 留给"这次没成、但下次可能成"的那种。
+  if (/需手动|手动完成|需前往|需要你|手动打开|这一步我们做不了/.test(line)) return 'info';
 
   // 读数 / 状态：这些不是"本次运行做成了什么"，别涂成 success。
   // mcloud-sign 的日志里这类行是 info 或 debug，不是 success。
