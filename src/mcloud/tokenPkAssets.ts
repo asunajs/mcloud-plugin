@@ -2,14 +2,14 @@ import { fromBase64 } from '../crypto/bytes.ts';
 
 // 算力大作战上传类任务（`uploadPhoto` / `backup`）用的那张示例图。
 //
-// 为什么是常量而不是现生成：本仓没有 JPEG **编码器**（只有解码器，见 `crypto/jpeg.ts`），
+// 为什么是常量而不是现生成：仓库没有 JPEG **编码器**（只有解码器，见 `crypto/jpeg.ts`），
 // 而这两条任务要的是"一张真的 JPEG"（参照实现用 `GenerateUniqueSampleJPEG(600, 800)`）。
 // 所以离线生成一次（Pillow，64×64、669 字节、`quality=60`），把字节固化在这里：
 // 形状稳定 ⇒ 夹具可复现、`contentHash` 可复现，也不用为这一件事再引一套编码器。
 //
-// ⚠ 改这张图 = 改所有上传任务的 `contentHash`。真要换图，用同一条命令重生成：
-//   `python3 -c "from PIL import Image,ImageDraw; ..."`（见 `docs/upload-chain.md`）
-//   —— 或者干脆别换：这张图对"触发一次上传/备份"没有任何业务含义。
+// 注意：改这张图 = 改所有上传任务的 `contentHash`。真要换图，用同一条命令重生成：
+// `python3 -c "from PIL import Image,ImageDraw; ..."`（见 `docs/upload-chain.md`）
+// —— 或者干脆别换：这张图对"触发一次上传/备份"没有任何业务含义。
 
 /** 64×64 的真 JPEG（`FF D8 FF … FF D9`），669 字节。 */
 export const SAMPLE_JPEG_B64 =

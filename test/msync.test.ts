@@ -3,21 +3,21 @@
 // # 判据来源（照项目的四级口径排序）
 //
 // ```text
-//   ① 抓包字面量   = mcloud-capture/har/live-room-raw-2026-09-23.json（记录 632，133 帧）
-//   ② Rust 的字节级用例 = mcloud/crates/mcloud-upstream/src/live_msync/tests.rs
-//   ③ 手算期望值   = 按抓包的文字小节（§3.1 / §3.2 / §4 / §五 / §5.5）自己拼字节
+// ① 抓包字面量 = mcloud-capture/har/live-room-raw-2026-09-23.json（记录 632，133 帧）
+// ② Rust 的字节级用例 = mcloud/crates/mcloud-upstream/src/live_msync/tests.rs
+// ③ 手算期望值 = 按抓包的文字小节（§3.1 / §3.2 / §4 / §五 / §5.5）自己拼字节
 // ```
 //
 // 本文件里的实拍字节**只把同长度的敏感值换掉**（换值不换形，见 `sanitize-guide.md`）：
 //
 // ```text
-//   手机号 13800138000 → 19900000000（都是 11 位）
-//   手机号 199***0001 → 19900000001（都是 11 位）
-//   cmliveAccount 的 32 位 hex → 32 个 '0'
-//   发信人 clientResource 的毫秒 → 与 GUID 那个毫秒对齐（19 字符）
+// 手机号已按同长度替换为占位号
+// 另一枚手机号同样替换为占位号
+// cmliveAccount 的 32 位 hex → 32 个 '0'
+// 发信人 clientResource 的毫秒 → 与 GUID 那个毫秒对齐（19 字符）
 // ```
 //
-// ⚠ 替换**只落在 bytes 字段的内容上**（见 `scrubValues` 的说明）——varint 里的值一个都没动，
+// 注意：替换**只落在 bytes 字段的内容上**（见 `scrubValues` 的说明）——varint 里的值一个都没动，
 // 否则 `msgId` 会被悄悄改掉，而那种改动只有逐字节比才看得出来。
 // 三处敏感值都在行尾注释里标了原值形态。
 //
@@ -54,32 +54,35 @@ import {
 } from '../src/mcloud/msync.ts';
 import { fromHex, toHex, utf8 } from '../src/crypto/bytes.ts';
 
-// ══════════════════════════════ 实拍字面量 ══════════════════════════════
+// 实拍字面量
 
-/** 抓包记录 632 的第 3 帧（C→S，**126 B**，`command=1`）：心跳的原始字节。
- *
- *  ⚠ 这一帧**一个敏感值都没有**（deviceInfo 是应用级常量、identification 是每连接值、
- *  timestamp 是时刻）⇒ **原样照抄**，是下面 `encodeHeartbeat` 的逐字节判据。
- *  抓包 §5.1 把它逐字段列了出来（`40 01 / 58 00 / 6a 60 … / 72 04 … / 7a 10 …`）。 */
+/**
+ * 抓包记录 632 的第 3 帧（C→S，**126 B**，`command=1`）：心跳的原始字节。
+ * 注意：这一帧**一个敏感值都没有**（deviceInfo 是应用级常量、identification 是每连接值、
+ * timestamp 是时刻）⇒ **原样照抄**，是下面 `encodeHeartbeat` 的逐字节判据。
+ * 抓包 §5.1 把它逐字段列了出来（`40 01 / 58 00 / 6a 60 … / 72 04 … / 7a 10 …`）。
+ */
 const CAPTURE_HEARTBEAT_126 =
   '400158006a603833303635323038346464613639623662393537653263336137' +
   '6264396231386462363539323265323930353162316233343263636631356265' +
   '6263306664626439633033343339626364386666663765613331363139323936' +
   '30363239663272046ab37cf77a10636d6f735f696d32a105dd9fd3d5c77a';
 
-/** 抓包记录 632 的第 9 帧（S→C，**94 B**，`command=0`）：服务端对我们 ack 的**回执**。
- *
- *  抓包 §3.2 的形状：`{1:0 2:GUID 8:0 9:{1:{1:0} 2:<msgId> 3:<msgId>}}`。
- *  ⚠ 手机号已按同长度替换（`13800138000` → `19900000000`）。 */
+/**
+ * 抓包记录 632 的第 9 帧（S→C，**94 B**，`command=0`）：服务端对插件 ack 的**回执**。
+ * 抓包 §3.2 的形状：`{1:0 2:GUID 8:0 9:{1:{1:0} 2:<msgId> 3:<msgId>}}`。
+ * 注意：手机号已按同长度替换（`13800013800` / `19900000000`）。
+ */
 const CAPTURE_ACK_RECEIPT_94 =
   '080012440a0b636d6f73236e67766c63731214636d6c6976655f635f31393930' +
   '303030303030301a0a636d6f73696d2e636f6d2213776562696d5f3137393031' +
   '343738333039383940004a120a02080010948890c0a40f18948890c0a40f';
 
-/** 抓包记录 632 的第 43 帧（S→C，**622 B**，`command=2`）：带口令文本的那条弹幕。
- *
- *  抓包 §3.1 把它的完整字段树列了出来，文本在 `MSync.9.2.6.4.2`。
- *  ⚠ 手机号 ×2 与 cmliveAccount 已按同长度替换。 */
+/**
+ * 抓包记录 632 的第 43 帧（S→C，**622 B**，`command=2`）：带口令文本的那条弹幕。
+ * 抓包 §3.1 把它的完整字段树列了出来，文本在 `MSync.9.2.6.4.2`。
+ * 注意：手机号 ×2 与 cmliveAccount 已按同长度替换。
+ */
 const CAPTURE_DANMAKU_622 =
   '080012440a0b636d6f73236e67766c63731214636d6c6976655f635f31393930' +
   '303030303030301a0a636d6f73696d2e636f6d2213776562696d5f3137393031' +
@@ -102,23 +105,27 @@ const CAPTURE_DANMAKU_622 =
   '6976654163636f756e7410073220303030303030303030303030303030303030' +
   '3030303030303030303030303030';
 
-/** 抓包两条连接（632 / 1127）**逐字相同**的 96 字符 deviceInfo（§5.2）。
- *
- *  ⚠ 它是 **ASCII 文本**（96 字节），而 Rust 的 `LIVE_DEVICE_INFO_HEX` 走
- *  `hex::decode` ⇒ 48 字节二进制 —— 长度差一倍。本文件用它当判据，不引用实现里的常量。 */
+/**
+ * 抓包两条连接（632 / 1127）**逐字相同**的 96 字符 deviceInfo（§5.2）。
+ * 注意：它是 **ASCII 文本**（96 字节），而 Rust 的 `LIVE_DEVICE_INFO_HEX` 走
+ * `hex::decode` ⇒ 48 字节二进制 —— 长度差一倍。本文件用它当判据，不引用实现里的常量。
+ */
 const DEVICE_INFO_ASCII_96 =
   '830652084dda69b6b957e2c3a7bd9b18db65922e29051b1b342ccf15bebc0fdbd9c03439bcd8fff7ea316192960629f2';
 
-/** 实拍那条 `identification` 的后 8 字节（§5.4：每连接重新起算、逐帧缓慢变化）。
- *
- *  ⚠ 前 8 字节是 `cmos_im2`、总长 **16** 字节。 */
+/**
+ * 实拍那条 `identification` 的后 8 字节（§5.4：每连接重新起算、逐帧缓慢变化）。
+ * 注意：前 8 字节是 `cmos_im2`、总长 **16** 字节。
+ */
 const CAPTURE_IDENT_TAIL_HEX = 'a105dd9fd3d5c77a';
 
 /** 抓包 `cmd=3` 那帧的时间（秒字段 = `6a b3 7c f7` = 1790147831）；identification 也取自它。 */
 const CAPTURE_NOW_MS = 1790147831000;
 
-/** 抓包 `cmd=3` 那帧的 GUID（68 B）：`cmos#ngvlcs` + `cmlive_c_<手机号>` + 域名 + `webim_<毫秒>`。
- *  ⚠ 手机号已同长度替换；毫秒取实拍值 `1790147830989`（resource 与它同值）。 */
+/**
+ * 抓包 `cmd=3` 那帧的 GUID（68 B）：`cmos#ngvlcs` + `cmlive_c_<手机号>` + 域名 + `webim_<毫秒>`。
+ * 注意：手机号已同长度替换；毫秒取实拍值 `1790147830989`（resource 与它同值）。
+ */
 const CAPTURE_GUID_HEX_SANITIZED =
   '0a0b636d6f73236e67766c63731214636d6c6976655f635f3139393030303030' +
   '3030301a0a636d6f73696d2e636f6d2213776562696d5f313739303134373833' +
@@ -138,7 +145,7 @@ const FAKE_TOKEN = 'T'.repeat(98);
 /** 实拍 `cmd=3` 的毫秒（GUID.clientResource / resource 都是它）。 */
 const PROVISION_NOW_MS = 1790147830989;
 
-// ══════════════════════════════ 测试自己的 wire 工具 ══════════════════════════════
+// 测试自己的 wire 工具
 //
 // **故意不复用被测模块的内部函数**：拿实现自己的扫描器去验证它的编码器，
 // 只能证明"两边一致"，证明不了"字节对"。
@@ -222,7 +229,7 @@ function commandOf(bytes: Uint8Array): bigint {
 
 // 造报文用的小工具（**独立于 msync.ts**，形状照抓包 §3.1）。
 //
-// ⚠ 走 `bigint`：msgId 是 19 位十进制，用 `>>>`（32 位）或 `number` 的除法会把它截断
+// 注意：走 `bigint`：msgId 是 19 位十进制，用 `>>>`（32 位）或 `number` 的除法会把它截断
 // —— 这一条本身就被下面那个 `1208222740` 教训过（`525194232852` 被 32 位截成它）。
 function varintBytes(n: number | bigint): number[] {
   const out: number[] = [];
@@ -248,15 +255,16 @@ function danmakuBytes(msgIdField: readonly number[], texts: readonly string[]): 
   return new Uint8Array([...varField(8, 2), ...lenField(9, lenField(2, message))]);
 }
 
-/** 一条 `cmd=0`（服务端**回执**形状，照抓包 §3.2）：`MSync.8=0` + `MSync.9 = {2: id 3: id}`。
- *
- *  ⚠ 那两条是 **varint（wire 0）**，不是长度前缀 —— 抓包的实拍是真 varint
- *  （`10948890c0a40f` = 525194232852），抄成 wire 2 就变成另一条报文了。 */
+/**
+ * 一条 `cmd=0`（服务端**回执**形状，照抓包 §3.2）：`MSync.8=0` + `MSync.9 = {2: id 3: id}`。
+ * 注意：那两条是 **varint（wire 0）**，不是长度前缀 —— 抓包的实拍是真 varint
+ * （`10948890c0a40f` = 525194232852），抄成 wire 2 就变成另一条报文了。
+ */
 function ackReceiptBytes(id: number): Uint8Array {
   return new Uint8Array([...varField(8, 0), ...lenField(9, [...varField(2, id), ...varField(3, id)])]);
 }
 
-// ══════════════════════════════ 一、实拍字面量自洽 ══════════════════════════════
+// 一、实拍字面量自洽
 
 test('实拍字面量的长度与字段集（先证字面量本身是那段字节）', async () => {
   const hb = fromHex(CAPTURE_HEARTBEAT_126);
@@ -290,7 +298,7 @@ test('deviceInfo(13) 是 **96 字节 ASCII**（不是 48 字节二进制）', as
   assert.notEqual(d13.length, 48, 'Rust 的 `hex::decode` 会给 48 B —— 长度差一倍');
 });
 
-// ══════════════════════════════ 二、encodeHeartbeat ══════════════════════════════
+// 二、encodeHeartbeat
 
 test('encodeHeartbeat 逐字节等于实拍那条 126 字节帧', async () => {
   const got = encodeHeartbeat(CAPTURE_NOW_MS, fromHex(CAPTURE_IDENT_TAIL_HEX));
@@ -343,7 +351,7 @@ test('identification(15) = ASCII `cmos_im2` + 8 字节；前缀与总长照实�
   );
 });
 
-// ══════════════════════════════ 三、encodeProvision ══════════════════════════════
+// 三、encodeProvision
 
 /** 实拍那一帧的入参（token 换成同长度的假值、deviceUuid 照实拍给空串）。 */
 const PROVISION_INPUT = {
@@ -358,7 +366,7 @@ test('encodeProvision 的字段集与总长（照实拍：2/3/8/9/10/11/13/14/15
   assert.deepEqual(fieldNums(got), [2, 3, 8, 9, 10, 11, 13, 14, 15], '升序，且**没有** 1(version) / 6(userAgent) / 7(pov)');
   assert.equal(got.length, 471, '抓包 §二：`cmd=3` 那帧是 471 B（98 字符 token / 13 字符 resource / 空 deviceUuid）');
   assert.equal(commandOf(got), BigInt(CMD_PROVISION));
-  // ⚠ 字段 10 `deviceId`：实拍**写 0**（Rust 不写）。
+  // 注意：字段 10 `deviceId`：实拍**写 0**（Rust 不写）。
   assert.equal(scan(got).find((f) => f.num === 10)!.wire, 0);
   assert.equal(fieldVarint(got, 10), 0n, '⚠ `50 00`：deviceId=0 也被写出去（protobufjs 的"字段在对象上"行为）');
   assert.equal(fieldVarint(got, 11), 0n, 'encryptType=0 也被写出去（wire 0）');
@@ -429,13 +437,13 @@ test('encodeProvision 的尾段：deviceId / encryptType / deviceInfo / 秒 / id
       '7a10' +
       toHex(utf8('cmos_im2')) +
       CAPTURE_IDENT_TAIL_HEX,
-    // ⚠ 实拍那一帧的秒是 `6ab37cf7`（1790147831），而它的 GUID.4 是 1790147830989 ——
-    // 客户端的这两个值取自两个瞬间，我们只有一个 `nowMs` ⇒ 取整（1790147830）。
+    // 注意：实拍那一帧的秒是 `6ab37cf7`（1790147831），而它的 GUID.4 是 1790147830989 ——
+    // 客户端的这两个值取自两个瞬间，插件只有一个 `nowMs` ⇒ 取整（1790147830）。
     '实拍尾部形状：deviceId=0 + encryptType=0 + 96 B deviceInfo + 4 B 秒 + 16 B identification',
   );
 });
 
-// ══════════════════════════════ 四、encodeAck ══════════════════════════════
+// 四、encodeAck
 
 test('encodeAck 逐字节等于手算期望（payload = {1:{1:msgId}}，19 位 id 走 BigInt）', async () => {
   const msgId = '1600232022104666041'; // 实拍 conn 632 帧 [43] 的 msgId（> 2^53）
@@ -474,7 +482,7 @@ test('encodeAck 的入参是开发期契约：非十进制串当场炸', async (
   assert.throws(() => encodeAck('cmos#ngvlcs', 0), /十进制串/);
 });
 
-// ══════════════════════════════ 五、decodeMsync ══════════════════════════════
+// 五、decodeMsync
 
 test('实拍 94 字节的 ack 回执：command=0、msgId 解得出、**没有文本**', async () => {
   const got = decodeMsync(fromHex(CAPTURE_ACK_RECEIPT_94));
@@ -504,7 +512,7 @@ test('msgId 是 19 位十进制 ⇒ 必须用 BigInt（`Number` 会悄悄改值�
 });
 
 test('认不出的字段被跳过（proto3 前向兼容）', async () => {
-  // 实拍那帧里就有一堆我们不读的字段（`payload.2.3` / `.4` / `.5`、`MessageBody.5` 的 ext…），
+  // 实拍那帧里就有一堆插件不读的字段（`payload.2.3` / `.4` / `.5`、`MessageBody.5` 的 ext…），
   // 解码照样拿到文本 ⇒ 这本身就是"跳过"的证据（上面那条已经覆盖）。
   // 再补一条**没有实拍**的：未知的高编号字段 + packed（wire 2）的 encryptType(11)。
   const known = [...varField(8, 2), ...lenField(9, lenField(2, [...lenField(1, utf8('42')), ...lenField(6, lenField(4, lenField(2, utf8('口令是AAA'))))]))];
@@ -512,7 +520,7 @@ test('认不出的字段被跳过（proto3 前向兼容）', async () => {
     ...varField(99, 7), // 未知字段（wire 0）
     ...lenField(100, utf8('whatever')), // 未知字段（wire 2）
     ...known,
-    ...lenField(11, new Uint8Array([0x00])), // ⚠ packed(wire 2) 的 encryptType —— Rust/Go 那侧的形状
+    ...lenField(11, new Uint8Array([0x00])), // 注意：packed(wire 2) 的 encryptType —— Rust/Go 那侧的形状
   ]);
   const got = decodeMsync(weird);
   assert.equal(got.command, CMD_DANMAKU);
@@ -531,7 +539,7 @@ test('`payload.2` 是 repeated：文本落在**哪一条** meta 都要拿得到�
   const emptyMeta = (id: string): number[] => [...lenField(1, utf8(id)), ...lenField(6, new Uint8Array(0))];
 
   // ① 文本在**后**一条 meta：实拍 conn 1127 的 [58]（2 条 meta，第 2 条带文本）
-  //    与 [8]（3 条 meta，第 3 条带 `中国移动云盘`）。
+  // 与 [8]（3 条 meta，第 3 条带 `中国移动云盘`）。
   const later = new Uint8Array([
     ...varField(8, 2),
     ...lenField(9, [...lenField(2, emptyMeta('1')), ...lenField(2, textMeta('2', '送了1个鲜花'))]),
@@ -540,7 +548,7 @@ test('`payload.2` 是 repeated：文本落在**哪一条** meta 都要拿得到�
   assert.equal(decodeMsync(later).msgId, '2', 'singular 语义：**最后一条** meta 覆盖前面（protobufjs 的实际行为）');
 
   // ② 文本在**前**一条 meta：实拍 conn 1127 的 [110]（文本在第 1 条，第 2 条没有）
-  //    ⇒ 只取最后一条的实现会**漏掉**这条。
+  // ⇒ 只取最后一条的实现会**漏掉**这条。
   const earlier = new Uint8Array([
     ...varField(8, 2),
     ...lenField(9, [...lenField(2, textMeta('7', '加入直播间')), ...lenField(2, emptyMeta('8'))]),
@@ -642,7 +650,7 @@ test('command 的命名按实拍：0=ack、2=弹幕（⚠ 与 Rust 的 CMD_SYNC/
   assert.equal(LIVE_AUTH_PREFIX, '$t$');
 });
 
-// ══════════════════════════════ 六、三条帧之间的互相印证 ══════════════════════════════
+// 六、三条帧之间的互相印证
 
 test('出站帧能被自己的解码器读回来（往返 —— 只作补充判据）', async () => {
   const identTail = fromHex(CAPTURE_IDENT_TAIL_HEX);

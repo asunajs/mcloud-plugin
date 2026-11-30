@@ -1,12 +1,12 @@
-// 「无感刷新」这一层（`tokenGate.ts`）—— 用户报的现场：两个账号在「今日AI豆」那行
-// 显示 `code=90001 msg=未登录`。这一层要做到"请求发出出错、刷新后拿到正确结果"，
+// 「无感刷新」这一层（`tokenGate.ts`）—— 两个账号曾在「今日AI豆」显示
+// `code=90001 msg=未登录`。这一层要做到"请求发出出错、刷新后拿到正确结果"，
 // 而不是把红字抛到界面上。
 //
 // 守的四条：
-//   · **到期主动换**（`jwtFresh` 假 ⇒ 先换一轮），票新鲜 ⇒ 一次换票都不发
-//   · **90001 被动换并重试**（换完拿**新会话**重读，成功结果返回给调用方）
-//   · **最多重置 2 次**：连着两次没救回来 ⇒ 判"账号问题"，不再无限重试
-//   · **非 90001 的失败不重试**（网络断了重试没意义）
+// · **到期主动换**（`jwtFresh` 假 ⇒ 先换一轮），票新鲜 ⇒ 一次换票都不发
+// · **90001 被动换并重试**（换完拿**新会话**重读，成功结果返回给调用方）
+// · **最多重置 2 次**：连着两次没救回来 ⇒ 判"账号问题"，不再无限重试
+// · **非 90001 的失败不重试**（网络断了重试没意义）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ function seedJwt(store: Store, atIso: string): void {
   store.setState(STATE_JWT, JSON.stringify({ at: atIso, jwt: 'X', referer: '', fingerprint: 'f' }), atIso);
 }
 
-// ══════════════ 控制流（注入 `refreshToken` 桩，不碰真四步）══════════════
+// 控制流（注入 `refreshToken` 桩，不碰真四步）══════════════
 
 test('被动：90001 ⇒ 换票 ⇒ 拿新票重读 ⇒ **返回正确结果**（不是把错误抛出去）', async () => {
   const store = memStore();
@@ -166,7 +166,7 @@ test('非 90001 的失败**不重试**（原样抛，一次换票都不发）', 
   assert.equal(refreshCalls, 0, '真失败不换票');
 });
 
-// ══════════════════════ 真换票那一支（默认 `exchangeOnce`）══════════════════
+// 真换票那一支（默认 `exchangeOnce`）══════════════════
 
 test('`exchangeOnce`：没有原生凭据 ⇒ 直接说不成（不硬打一枪）', async () => {
   const store = memStore();
@@ -176,7 +176,7 @@ test('`exchangeOnce`：没有原生凭据 ⇒ 直接说不成（不硬打一枪�
   assert.match(r.note, /凭据/);
 });
 
-// ══════════════════ 端到端：90001 → 真换票 → 新票重读拿到数 ══════════════════
+// 端到端：90001 → 真换票 → 新票重读拿到数
 
 test('⚠ 端到端（真 `exchangeOnce`）：第一枪 90001、换完票第二枪拿到正确读数', async () => {
   // 这一条钉"无感刷新"的**整条**链：不是只测控制流，而是让真的四步换票跑一遍，
@@ -222,7 +222,7 @@ test('⚠ 端到端（真 `exchangeOnce`）：第一枪 90001、换完票第二�
     return { status: 200, headers: {}, body: JSON.stringify({ code: 0, msg: 'ok', result: { token: 'JWT-NEW', mobile: '19900000000' } }) };
   }) as unknown as Transport;
 
-  const nowMs = Date.UTC(2026, 9, 17, 4, 0, 0); // 东八区 2026-10-17 12:00
+  const nowMs = Date.UTC(2026, 9, 17, 4, 0, 0); // 东八区
   const day = await readDayForAccount({ store, transport, nowIso: REAL_NOW_ISO }, nowMs);
 
   assert.equal(cloudCalls, 2, '第一枪 90001、换完票第二枪读到 —— 共两枪 `cloudRecordV2`');

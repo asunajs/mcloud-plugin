@@ -19,10 +19,10 @@
 //
 // # 三个必须守住的点（写错了在面板里会以「莫名其妙」的方式失败）
 //
-//   1. **`panel:host` 是外部依赖** —— 它由面板的引擎注入，不是 npm 包。
-//   2. **不许有 Node 内建依赖** —— 核心层在推理上要能跑在面板引擎里。
-//      `platform:'neutral'` + tsconfig 的 `types: []` 两头堵。
-//   3. **不 minify** —— 面板的「插件源码」页面会把产物显示给用户看（还能编辑）。
+// 1. **`panel:host` 是外部依赖** —— 它由面板的引擎注入，不是 npm 包。
+// 2. **不许有 Node 内建依赖** —— 核心层在推理上要能跑在面板引擎里。
+// `platform:'neutral'` + tsconfig 的 `types: []` 两头堵。
+// 3. **不 minify** —— 面板的「插件源码」页面会把产物显示给用户看（还能编辑）。
 
 import { build } from 'esbuild';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -30,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-// 产物写本仓的 dist/panel-llrt/，由 `npm run deploy:panel` 装进实例。
+// 产物写仓库的 dist/panel-llrt/，由 `npm run deploy:panel` 装进实例。
 // 要直连某个实例：PANEL_LLRT_PLUGINS=/path/to/plugins npm run build
 const OUTDIR = process.env.PANEL_LLRT_PLUGINS ?? join(ROOT, 'dist', 'panel-llrt');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -98,7 +98,7 @@ function copyWebui() {
 /**
  * 清单：面板读 plugins/<name>.panel.json 出配置表单、核对 min_panel。
  *
- * 源码位置（第 251 轮统一）：主清单在**仓库根** `mcloud.panel.json`；
+ * 源码位置：主清单在**仓库根** `mcloud.panel.json`；
  * 另外三份（daily / exchange / live）平铺在 `plugins/` 下。
  */
 function manifestSource(name) {

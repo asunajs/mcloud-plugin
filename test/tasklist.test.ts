@@ -1,14 +1,14 @@
-// task-list（taskListV3）这条链的测试，分三层：
+// task-list（taskListV3）该链路的测试，分三层：
 //
-//   ① 纯函数层：断言**发出去的字节**（body 逐字节、头、签名由发出去的值重算）
-//   ② 逻辑层：`runTaskList` 配桩 transport，断言结果、state 写入、错误路径
-//   ③ 线上层：起 mock 上游，**真发一次 HTTP**，断言两端对得上
+// ① 纯函数层：断言**发出去的字节**（body 逐字节、头、签名由发出去的值重算）
+// ② 逻辑层：`runTaskList` 配桩 transport，断言结果、state 写入、错误路径
+// ③ 线上层：起 mock 上游，**真发一次 HTTP**，断言两端对得上
 //
 // 为什么要分三层：插件的 transport 是**同步**的（对齐 `host.http_fetch` 的阻塞语义），
 // 而 Node 的 `fetch` 是异步的 —— 包不起来。既然如此就别硬凑：把「字节对不对」
 // 放在纯函数层断言（那里最精确），把「线上能不能通」单独发一次真 HTTP。
 //
-// ⚠️ 踩过的坑（写在这里免得后人重踩）：线上层**不能用 `execFileSync('curl', …)`**。
+// 注意：已知问题（写在这里免得后人重踩）：线上层**不能用 `execFileSync('curl', …)`**。
 // mock 服务器跑在**同一个进程**里，而 `execFileSync` 会阻塞这个进程的事件循环 ——
 // 父进程在等 curl 返回、curl 在等同进程里的 mock 应答，**直接死锁**（表现是测试一直挂着、
 // 只打出一行 `TAP version 13`）。线上层一律用异步 `fetch`；要用 curl 就得把 mock
@@ -51,7 +51,7 @@ function seededStore() {
 test('① body 逐字节：与实拍 content-length 62 一致', async () => {
   const body = taskListV3Body();
   assert.equal(body, '{"marketname":"sign_in_3","clientVersion":"12.6.0","group":""}');
-  // 上游实拍里这个请求的 content-length 就是 62 —— 独立于我们自己的第二个信源
+  // 上游实拍里这个请求的 content-length 就是 62 —— 独立于插件自身的第二个信源
   assert.equal(new TextEncoder().encode(body).length, 62);
 });
 
@@ -83,7 +83,7 @@ test('① 发出去的头：content-type 带 charset、activityid 跟 marketname
   assert.equal(req.headers['isdeviceid'], undefined, '这一口不带 isdeviceid');
 
   // **用发出去的那三个值重算签名**，必须等于发出去的 x-signature ——
-  // 这是端到端验签：不是「我算的对」，而是「线上那四个头自洽」
+  // 这是端到端验签：不是「插件算的对」，而是「线上那四个头自洽」
   const expected = generateSignature(
     req.headers['x-request-id']!,
     req.headers['x-timestamp']!,
@@ -136,7 +136,7 @@ test('② 逻辑层：成功时解析清单、写 state、把 cookie 并回去',
   assert.equal(saved.value.total, 3);
   assert.equal(saved.value.done, 2);
 
-  // 会话续期：上游顺手给的 cookie 要并进去，否则跑一阵就被登出
+  // 会话续期：上游同时给的 cookie 要并进去，否则跑一阵就被登出
   const sess = JSON.parse(store.getState(SESSION_KEY)!);
   assert.match(sess.cookie, /mockcookie=1/);
   assert.match(sess.cookie, /fresh=9/);

@@ -3,22 +3,22 @@
 // # 守的是哪几类错
 //
 // ① **id 对不上**。`app.js` 里到处是 `$('some-id')`（= `document.getElementById`）。
-//    一旦 id 写错（改名、复制粘贴、大小写），浏览器里**不报错、不白屏** ——
-//    只是那一段渲染静默不生效（例如「今天跑了吗」那行永远是空的）。
-//    这种错在仓库里没有任何测试看得见（面板只检查自己的 web 资产，插件界面归插件管）。
+// 一旦 id 写错（改名、复制粘贴、大小写），浏览器里**不报错、不白屏** ——
+// 只是那一段渲染静默不生效（例如「今天跑了吗」那行永远是空的）。
+// 这种错在仓库里没有任何测试看得见（面板只检查自己的 web 资产，插件界面归插件管）。
 //
 // ② **按钮没挂处理器**。挂错了点下去没反应 —— 而「点了没反应」正是用户
-//    抱怨过的现象之一（旧版二十几个按钮各写一遍，有的忘了绑）。
+// 抱怨过的现象之一（旧版二十几个按钮各写一遍，有的忘了绑）。
 //
 // ③ **样式里的孤儿 id 选择器**（改名留下的死规则）。
 //
 // ④ **界面又开始一个区块一个接口**。这一条是**设计约束**，不是卫生问题：
-//    旧版每块各有各的加载/错误状态，用户看到「有的块有数、有的块空着、
-//    有的块报错」，而没人知道该看哪个。读数必须**只走一个**聚合接口。
+// 旧版每块各有各的加载/错误状态，用户看到「有的块有数、有的块空着、
+// 有的块报错」，而没人知道该看哪个。读数必须**只走一个**聚合接口。
 //
 // ⑤ **菜单栏与区块一一对应**。七个词、七块、一次一块 —— 这是「极简界面」
-//    那条需求的结构本身。少一块就是有东西用户点不到；多一块就是有东西
-//    没进菜单（等于藏起来了，正是旧版「高级」开关的毛病）。
+// 那条需求的结构本身。少一块就是有东西用户点不到；多一块就是有东西
+// 没进菜单（等于藏起来了，正是旧版「高级」开关的毛病）。
 //
 // 语法/渲染本身**测不了**（要 DOM）—— 这一点如实写在这里，不假装覆盖到了。
 
@@ -42,11 +42,12 @@ const css = readFileSync(new URL('style.css', dir), 'utf8');
 /** 读一份 src 下的源码（日志/触发这些事发生在后端那侧）。 */
 const srcOf = (rel: string) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
 
-/** 去掉注释后的 HTML。
- *
- *  ⚠ 必须去掉：这一版 index.html 的开头有一大段**解释旧版哪里难用**的注释，
- *  里面会提到「高级」开关、「推进一步」这些**被删掉的**词。
- *  不剥注释的话，那些断言会被自己的文档判红 —— 我第一版就是这样。 */
+/**
+ * 去掉注释后的 HTML。
+ * 必须去掉这一版 index.html 的开头有一大段**解释旧版哪里难用**的注释，
+ * 里面会提到「高级」开关、「推进一步」这些**被删掉的**词。
+ * 不剥注释的话，那些断言会被自己的文档判红 —— 早期实现曾因此出错。
+ */
 function stripComments(t: string): string {
   return t.replace(/<!--[\s\S]*?-->/g, '');
 }
@@ -66,7 +67,7 @@ function idsUsed(text: string): Set<string> {
   return out;
 }
 
-// ── ① id 对得上 ────────────────────────────────────────────────────────
+// ① id 对得上
 
 test('`app.js` 取用的每个 id 都真的存在（写错 = 那段渲染静默不生效）', async () => {
   const declared = idsIn(html);
@@ -81,7 +82,7 @@ test('`app.js` 取用的每个 id 都真的存在（写错 = 那段渲染静默�
   );
 });
 
-// ── ② 按钮都挂了处理器 ────────────────────────────────────────────────
+// ② 按钮都挂了处理器
 
 test('界面里挂的按钮都有对应的处理器（挂错 = 点了没反应）', async () => {
   const buttons = [...html.matchAll(/<(button|input|textarea)[^>]*id="([A-Za-z0-9_-]+)"/g)].map(
@@ -114,34 +115,34 @@ test('⚠ 每个动作都走 `act(...)`（统一提示 + 失败可见 + 之后�
   // 旧版每个按钮各写一遍 try/catch + 提示 + 刷新，于是有的忘了刷新
   // （点了没反应）、有的错误只 console.log（用户看不见）。
   // `act()` 是那个统一包装 —— 绕开它的按钮会重新长出那些毛病。
-  // ⚠ 要容忍换行：多数写法是 `(e) =>\n  act(...)`，用 `=> act(` 会只数到 1 个
+  // 注意：要容忍换行：多数写法是 `(e) =>\n  act(...)`，用 `=> act(` 会只数到 1 个
   const viaAct = (js.match(/=>\s*act\(/g) ?? []).length;
   const listeners = (js.match(/\.addEventListener\('click'/g) ?? []).length;
   assert.ok(viaAct >= 12, `只有 ${viaAct} 个按钮走了 act()（共 ${listeners} 个 click 监听）`);
   // `act` 本身要保证"失败看得见"：catch 里必须 toast 且标红
   const body = js.slice(js.indexOf('async function act('), js.indexOf('async function act(') + 700);
   assert.ok(/catch \(e\)/.test(body), 'act 里没有 catch ⇒ 失败会静默');
-  // ⚠ 别用 `toast\([^)]*true\)`：`toast(String(...), true)` 里那个 `)`
-  //   会先把 `[^)]*` 截断，于是明明标红了也判成没标红。
+  // 注意：别用 `toast\([^)]*true\)`：`toast(String(...), true)` 里那个 `)`
+  // 会先把 `[^)]*` 截断，于是明明标红了也判成没标红。
   assert.ok(/, true\)/.test(body), 'act 的 catch 没标红 ⇒ 用户以为成功了');
   assert.ok(/await load\(\)/.test(body), 'act 之后没重画 ⇒ 用户看不到变化');
 });
 
-// ── ③ 样式没有孤儿 id ─────────────────────────────────────────────────
+// ③ 样式没有孤儿 id
 
 test('⚠ 页面用到的每个类都有定义（面板那份或自己那份）—— 删规则不留死角', (t) => {
-  // 这条是第二十九轮（界面改用主面板的设计体系）补的。
+  // 该断言覆盖界面采用主面板设计体系后的行为。
   //
   // 为什么必须有一条：**删掉一条类规则比删掉一条 id 规则更危险**。
   // id 写错上面那条测试会红；类名写错/规则被删，浏览器**不报错、不白屏**，
-  // 只是那一段变成"没有样式的裸内容" —— 而"界面看着乱七八糟"正是用户的原话。
+  // 只是那一段变成"没有样式的裸内容" —— 并出现样式缺失。
   // 交接时最容易发生的正是这件事：别人把"和主面板重复的规则"清掉，
   // 而某个类面板**并没有**提供（比如面板只有 `.dialog`，没有 `.modal`）。
   //
   // 判据：页面上出现的每个类，要么在主面板的 `theme.css` / `components.css` 里，
-  //       要么在自己的 `style.css` 里。两份都找不到 = 这个类渲染出来是裸的。
-  // 2026-11-13：只认**新面板** panel-llrt 的 `/app.css`（token + 组件唯一来源）。
-  // 旧面板的 theme.css/components.css 已不再支持（用户口径「不需要老面板兼容」）。
+  // 要么在自己的 `style.css` 里。两份都找不到 = 这个类渲染出来是裸的。
+  // 只认**新面板** panel-llrt 的 `/app.css`（token + 组件唯一来源）。
+  // 旧面板的 theme.css/components.css 已不再支持（「不需要老面板兼容」）。
   const panelFile = new URL('../../panel-llrt/web/app.css', import.meta.url);
   let panel = '';
   try {
@@ -154,15 +155,15 @@ test('⚠ 页面用到的每个类都有定义（面板那份或自己那份）�
   }
 
   const used = new Set<string>();
-  // ⚠ 只扫**完整的静态 class 属性**（`class="a b c"`）。带 `${…}` 或字符串拼接的
-  //   （`'<span class="ms-tag' + (cls ? …) + '">'`）会把 `+`、`cls` 这种碎片当成类名 ——
-  //   那是解析噪音，不是"用了却没定义"。（2026-11-13 在 llrt 面板上撞到的假红。）
+  // 注意：只扫**完整的静态 class 属性**（`class="a b c"`）。带 `${…}` 或字符串拼接的
+  // （`'<span class="ms-tag' + (cls ? …) + '">'`）会把 `+`、`cls` 这种碎片当成类名 ——
+  // 那是解析噪音，不是"用了却没定义"。
   /** 把一段 class 串拆成类名。 */
   const addClasses = (raw: string) => {
     for (const c of raw.split(/\s+/)) {
-      // ⚠ 模板串里的 `${…}` 要整个扔掉再拆：`class="card-title${x.disabled ? ' is-off' : ''}"`
-      //   直接按空白拆得到的是一堆 `':'` / `"is-off'"` 这种碎片
-      //   （第一次跑就是这么红的，五条"不存在的类"全是我自己的正则造出来的）。
+      // 注意：模板串里的 `${…}` 要整个扔掉再拆：`class="card-title${x.disabled ? ' is-off' : ''}"`
+      // 直接按空白拆得到的是一堆 `':'` / `"is-off'"` 这种碎片
+      // （第一次跑就是这么红的，五条"不存在的类"全是正则本身造出来的）。
       if (!c || c.includes('$') || /['"{}():]/.test(c)) continue;
       used.add(c);
     }
@@ -201,8 +202,8 @@ test('⚠ 页面用到的每个类都有定义（面板那份或自己那份）�
 test('样式表里没有指向不存在 id 的孤儿规则（改名留下的死规则）', async () => {
   const declared = idsIn(html);
   const dynamic = idsIn(js);
-  // ⚠ 必须把**十六进制色值**排掉：`#fff` / `#0969da` 与 id 选择器长得一样，
-  //   不排的话每一条颜色都会变成一条"孤儿 id"（第一版就是这样红的）。
+  // 注意：必须把**十六进制色值**排掉：`#fff` / `#0969da` 与 id 选择器长得一样，
+  // 不排的话每一条颜色都会变成一条"孤儿 id"（早期实现就是这样红的）。
   const isHex = (t: string) => /^[0-9a-fA-F]{3,8}$/.test(t) && /^[0-9a-fA-F]*[0-9a-fA-F]/.test(t);
   const idSelectors = [...css.matchAll(/#([A-Za-z0-9_-]+)/g)]
     .map((m) => m[1] as string)
@@ -211,7 +212,7 @@ test('样式表里没有指向不存在 id 的孤儿规则（改名留下的死�
   assert.deepEqual(orphan, [], `样式里引用了不存在的 id：${orphan.join(', ')}`);
 });
 
-// ── ④ 读数只走一个接口 ────────────────────────────────────────────────
+// ④ 读数只走一个接口
 
 test('⚠ 读数**只走一个**聚合接口（一个区块一个接口会让用户不知道看哪个）', async () => {
   assert.ok(js.includes("api('/readings')"), '读数的入口必须是 `/readings`');
@@ -230,23 +231,23 @@ test('动作接口都是**写**（带 `x-panel: 1`），否则会被面板挡成
   // 「写接口要求请求头 x-panel: 1」—— 不是静默失败，但用户看不懂。
   const posts = [...js.matchAll(/method: 'POST'/g)].length;
   assert.ok(posts >= 6, `写动作太少了（${posts} 个）—— 是不是有按钮没接上？`);
-  // 头本身由面板的 PanelUI.api 补（`write: true` → `x-panel: 1`，第 249 轮收口）。
-  // 本仓要保证的是：`call()` 把 write 原样透传过去 —— 丢了它，写动作就变 403。
+  // 头本身由面板的 PanelUI.api 补（`write: true` → `x-panel: 1`）。
+  // 仓库要保证的是：`call()` 把 write 原样透传过去 —— 丢了它，写动作就变 403。
   assert.ok(
     /PanelUI\.api\(url, \{ method, body, write/.test(js),
     '`call()` 要把 write 透传给 PanelUI.api（它负责补 `x-panel: 1`）',
   );
 });
 
-// ── ⑤ 菜单栏与区块一一对应 ────────────────────────────────────────────
+// ⑤ 菜单栏与区块一一对应
 
 test('⚠ 菜单栏七块，与七个区块一一对应（少一块 = 用户点不到）', async () => {
-  // 2026-11-13：导航改用面板的分段控件（`.seg-item` + `aria-pressed`），不再自造下划线 tabs
+  // 导航改用面板的分段控件（`.seg-item` + `aria-pressed`），不再自造下划线 tabs
   const items = [...html.matchAll(/class="seg-item[^"]*" (?:type="button" )?data-block="([a-z]+)"/g)].map(
     (m) => m[1] as string,
   );
-  // ⚠ 「设置」「推送」都按用户要求删掉了；2026-10-31 加了「领奖」（待领取奖品 → 点领取 →
-  //   短信验证码）；2026-11-26 加了「调试」（只跑某一族 · 单个账号，给测试用）。
+  // 注意：「设置」「推送」入口已删除；「领奖」覆盖待领取奖品 → 点击领取 → 短信验证码；
+  // 「调试」只运行某一任务族或单个账号，供测试使用。
   assert.deepEqual(
     items,
     ['account', 'daily', 'exchange', 'live', 'prizes', 'data', 'debug'],
@@ -263,16 +264,16 @@ test('⚠ 菜单栏七块，与七个区块一一对应（少一块 = 用户点�
 });
 
 test('⚠ 界面上没有「设置」页，也没有那六个地址口子（那是搭测试环境的东西）', async () => {
-  // 用户的原话：「彻底清空设置页面，这些 mock 内容压根不能交给用户使用，
+  // 验证：「彻底清空设置页面，这些 mock 内容压根不能交给用户使用，
   // 用户看不懂，还会导致一堆问题」。删的是**界面**；`/config` 那条路由还在
   // （e2e 靠它把基址指到 mock），只是不再从界面上暴露。
   const h = stripComments(html);
   for (const gone of ['block-settings', 'data-block="settings"']) {
     assert.ok(!h.includes(gone), `「${gone}」跟着设置页一起删了，别再加回来`);
   }
-  // ⚠ 用 `id="cfg-` 这个前缀而不是逐个 id：设置页那一整族的 id 都是 `cfg-*`，
-  //   漏一个就是漏一个口子。**别写成 `'cfg-save'`** —— 账号卡片那个弹窗里有
-  //   `acct-cfg-save`，子串会撞上（第一版就是这么误报的）。
+  // 注意：用 `id="cfg-` 这个前缀而不是逐个 id：设置页那一整族的 id 都是 `cfg-*`，
+  // 漏一个就是漏一个口子。**别写成 `'cfg-save'`** —— 账号卡片那个弹窗里有
+  // `acct-cfg-save`，子串会撞上（早期实现就是这么误报的）。
   assert.ok(!/id="cfg-/.test(h), '设置页那一族的 id（`cfg-*`）不该再出现在界面上');
   assert.ok(!/id="selftest-run"/.test(h), '「跑自检」是装机器的人看的，不该在用户界面上');
   // app.js 里也不许再引用那些 id（引用了 = 那段渲染静默不生效）
@@ -284,10 +285,10 @@ test('⚠ 界面上没有「设置」页，也没有那六个地址口子（那�
 
 test('⚠ 没有「高级」开关（藏东西让人怀疑"是不是有更重要的没显示"）', async () => {
   const h = stripComments(html);
-  // ⚠ 判据是「**有没有那个开关**」，不是「有没有那个词」：
-  //   （原来「设置」页里有一句用户可见的好句子——「所有口子都平铺在这里 ——
-  //   没有藏在「高级」里的东西」——断言"不许出现这个词"会把那句话也判红；
-  //   那一页现在整个删了，所以这里只剩"别让开关回来"这一半。）
+  // 注意：判据是「**有没有那个开关**」，不是「有没有那个词」：
+  // （原来「设置」页里有一句用户可见的好句子——「所有口子都平铺在这里 ——
+  // 没有藏在「高级」里的东西」——断言"不许出现这个词"会把那句话也判红；
+  // 那一页现在整个删了，所以这里只剩"别让开关回来"这一半。）
   const buttonTexts = [...h.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) =>
     (m[1] as string).trim(),
   );
@@ -317,9 +318,9 @@ test('⚠ 奖品清单旁边就有「读一次」（提示答应的事要在原�
     /<div class="row between">\s*<h3 class="h3">奖品清单<\/h3>\s*<button[^>]*id="ex-read"[^>]*>读一次<\/button>/s.test(h),
     '「奖品清单」那一行要带「读一次」',
   );
-  // ⚠ 2026-10-17 换了绑法：这一颗不再走干跑，改成与上面「刷新清单」**同一枪**（只读清单）。
-  //   原来绑 `tryExchange` 是因为那时**没有**只读清单的入口；现在有了（`/exchange/picks`），
-  //   而干跑会把余额 / 预热 / 取题一起打出去 —— "看一眼清单"不该惊动整条链。
+  // 注意： 换了绑法：这一颗不再走干跑，改成与上面「刷新清单」**同一枪**（只读清单）。
+  // 原来绑 `tryExchange` 是因为那时**没有**只读清单的入口；现在有了（`/exchange/picks`），
+  // 而干跑会把余额 / 预热 / 取题一起打出去 —— "看一眼清单"不该惊动整条链。
   assert.ok(
     /\$\('ex-read'\)\.addEventListener[\s\S]{0,160}refreshPicks/.test(js),
     'ex-read 要绑到 refreshPicks（只读清单那一枪）',
@@ -336,23 +337,23 @@ test('⚠ 奖品清单旁边就有「读一次」（提示答应的事要在原�
 test('打开页面就画一次；**读数不许自动刷**（不然"我点了一下"和"它自己变了"分不清）', async () => {
   assert.ok(/\nload\(\);\s*$/.test(js.trimEnd() + '\n'), '末尾要有一次 `load()`');
 
-  // ⚠ 这条原来写的是"**禁止** `setInterval`"。但参考实现的扫码登录**就是**
-  //   自动轮询的（`setInterval(pollOnce, 服务端给的 poll_interval_ms)`）——
-  //   它要求用户在浏览器里点"我扫完了"是**不一致**的（确认动作在**手机上**）。
-  //   所以真正的规则不是"不许有定时器"，而是这两条：
+  // 注意：这条原来写的是"**禁止** `setInterval`"。但参考实现的扫码登录**就是**
+  // 自动轮询的（`setInterval(pollOnce, 服务端给的 poll_interval_ms)`）——
+  // 它要求用户在浏览器里点"扫码完成"是**不一致**的（确认动作在**手机上**）。
+  // 所以真正的规则不是"不许有定时器"，而是这两条：
   //
-  //     ① 定时器**不许刷读数**（那才会让"我点了一下"和"它自己变了"分不清）
-  //     ② 定时器**必须能被清掉**（否则关掉弹窗之后它还在跑，一直打接口）
+  // ① 定时器**不许刷读数**（那才会让"插件点了一下"和"它自己变了"分不清）
+  // ② 定时器**必须能被清掉**（否则关掉弹窗之后它还在跑，一直打接口）
   //
-  //   把规则换成这两条，是因为原来那条会把"照参考实现做"判成错 —— 而一条
-  //   把正确做法判错的测试，最后只会被绕过。
-  // ⚠ 要先**剥注释**：注释里写 `setInterval(pollOnce, …)` 说明参考实现怎么做的，
-  //   那是文档不是代码 —— 不剥的话这条测试会被自己写的说明文案判红
-  //   （第一次跑就是这么红的：起了 2 个定时器但只清了 1 个）。
-  // ⚠ 用**按行**去注释，不用我上一版写的那个"逐字符、认字符串"的剥法 ——
-  //   那个在某个字符串上卡住了（进了"字符串态"再没出来），于是后面所有 `//`
-  //   注释都被当成代码，测试反而把注释里那句话算进了"定时器个数"。
-  //   这里只去 `//` 行注释就够（要看的是 `setInterval` 调用，不在块注释里）。
+  // 把规则换成这两条，是因为原来那条会把"照参考实现做"判成错 —— 而一条
+  // 把正确做法判错的测试，最后只会被绕过。
+  // 注意：要先**剥注释**：注释里写 `setInterval(pollOnce, …)` 说明参考实现怎么做的，
+  // 那是文档不是代码 —— 不剥的话这条测试会被自己写的说明文案判红
+  // （第一次跑就是这么红的：起了 2 个定时器但只清了 1 个）。
+  // 注意：用**按行**去注释，不用插件上一版写的那个"逐字符、认字符串"的剥法 ——
+  // 那个在某个字符串上卡住了（进了"字符串态"再没出来），于是后面所有 `//`
+  // 注释都被当成代码，测试反而把注释里那句话算进了"定时器个数"。
+  // 这里只去 `//` 行注释就够（要看的是 `setInterval` 调用，不在块注释里）。
   const code = js
     .split('\n')
     .filter((l) => !l.trim().startsWith('//'))
@@ -374,10 +375,10 @@ test('打开页面就画一次；**读数不许自动刷**（不然"我点了一
   );
 });
 
-// ── ⑥ 客户端形态只有**一个**入口，而且它是真的 ────────────────────────
+// ⑥ 客户端形态只有**一个**入口，而且它是真的
 
 test('⚠ 形态只有一个入口（设置页那个下拉框不许回来）', async () => {
-  // 这一条是用户报的：「点击这个不会切换二维码，是没必要吗」。
+  // 回归现象：点击二维码区域不切换图片。
   // 查下来是**两个控件**：设置页的「登录时冒充的客户端」（真在生效）与
   // 添加账号弹窗的「客户端形态」（没接上）。同一件事两个控件 = 用户改了
   // 一个以为生效了 —— 所以设置页那个删掉，只留弹窗这一处。
@@ -388,7 +389,7 @@ test('⚠ 形态只有一个入口（设置页那个下拉框不许回来）', a
   );
   // 弹窗那两个按钮还在，而且**两个都在**（少一个就是"只有 macOS 可选"）
   assert.ok(h.includes('id="add-win"') && h.includes('id="add-mac"'), '弹窗里的形态按钮缺了');
-  // ⚠ 设置页**保存**时也不许再带这一格（带了就等于它还活着，只是没画出来）
+  // 注意：设置页**保存**时也不许再带这一格（带了就等于它还活着，只是没画出来）
   assert.ok(
     !js.includes("loginPlatform: $('cfg-loginPlatform')"),
     '保存设置时不许再发 loginPlatform —— 那一格已经不在页面上了',
@@ -419,12 +420,12 @@ test('⚠ 形态真的进了请求（不是只改个高亮）', async () => {
   );
 });
 
-// ── ⑦ 出码之后**真的去问上游**（F-067：这条链从来没跑过）──────────────
+// ⑦ 出码之后**真的去问上游**（F-067：该链路从来没跑过）──────────────
 
 test('⚠ 出码之后必须开始轮询（`startQrPoll` 不许只定义不调用）', async () => {
-  // F-067 的现场：`startQrPoll` 定义了、注释里也写着"出码后 setInterval"，
+  // F-067 的故障现场：`startQrPoll` 定义了、注释里也写着"出码后 setInterval"，
   // 但**没有任何一处调用它** —— 于是出码之后面板从来不问上游，
-  // 手机扫了、在手机上点了确认，这边永远不知道。用户的原话是「这二维码扫不了」。
+  // 手机扫了、在手机上点了确认，这边永远不知道。验证：是「这二维码扫不了」。
   //
   // 这条测试的判据故意是**调用次数**而不是"有没有那个函数"：
   // 老代码里有函数、有注释、有一切，就是没有调用 —— 而那正是 bug 的全部。
@@ -454,7 +455,7 @@ test('⚠ 出码之后必须开始轮询（`startQrPoll` 不许只定义不调�
 });
 
 test('⚠ 轮询**没问成**要退一步（空响应不等于"码没了"）', async () => {
-  // F-070 现场：真机上移动云盘会连着回几个空体。2 秒一次地硬问，既把限流喂得更狠，
+  // F-070 故障现场：实际环境上移动云盘会连着回几个空体。2 秒一次地硬问，既把限流喂得更狠，
   // 也更容易错过"手机上确认成功"那一枪 —— 而那一枪只在一瞬间有效。
   assert.ok(/function backoffQrPoll\(base\)/.test(js), '缺退避');
   assert.ok(/function resetQrPoll\(base\)/.test(js), '缺"回到正常间隔"');
@@ -464,7 +465,7 @@ test('⚠ 轮询**没问成**要退一步（空响应不等于"码没了"）', a
   assert.ok(/if \(qrFailStreak === 1\) retryQrNow\(\)/.test(js), '第一次没问成要**立刻重问**（成功那一枪只有一次）');
   assert.ok(/else backoffQrPoll\(r\.pollMs\)/.test(js), '连着两次没问成才退一步');
   assert.ok(/qrFailStreak = 0;\n      resetQrPoll\(r\.pollMs\)/.test(js), '问成了要清零并回到服务端给的间隔');
-  // ⚠ 退避只在"没问到"时发生：`stop` 那一支要**先 return**，别把退避也跑一遍
+  // 注意：退避只在"没问到"时发生：`stop` 那一支要**先 return**，别把退避也跑一遍
   assert.ok(
     /if \(r\.stop\) \{[\s\S]{0,400}?await load\(\);\n      return;\n    \}/.test(js),
     '`stop` 那一支要提前 return（否则停掉的轮询还会被重新起一个定时器）',
@@ -485,7 +486,7 @@ test('⚠ 过期的码不许画得像还活着（"剩 0 秒"看起来完全像�
 
 test('调试页的标题/说明要有人填（HTML 里那两个占位符别留成省略号）', async () => {
   const js = srcOf('webui/app.js');
-  // 2026-11-26 重截截图时发现的：`#debug-hero` 一直显示 `…`，从来没人 setText
+  // 重截截图时发现的：`#debug-hero` 一直显示 `…`，从来没人 setText
   assert.match(js, /setText\('debug-hero',/, 'hero 要填');
   assert.match(js, /setText\(\s*'debug-sub',/, 'sub 要填');
 });
@@ -493,8 +494,8 @@ test('调试页的标题/说明要有人填（HTML 里那两个占位符别留�
 test('下拉浮层不许被容器裁掉（卡片/日志台/弹窗都有 overflow，展开时要放开）', async () => {
   // 注释里会提到那种错误写法（解释为什么不行），所以先剥注释再查
   const css = srcOf('webui/style.css').replace(/\/\*[\s\S]*?\*\//g, '');
-  // ⚠ 用**后代**选择器：面板那个组件的浮层父节点是内部 `div`，不是 `<p-select>` 本身
-  //   （第一版写成 `p-select > .select-panel` 恒假，改了等于没改）
+  // 注意：用**后代**选择器：面板那个组件的浮层父节点是内部 `div`，不是 `<p-select>` 本身
+  // （早期实现写成 `p-select > .select-panel` 恒假，改了等于没改）
   for (const box of ['.card', '.term', '.dialog-body']) {
     assert.match(
       css,
@@ -519,7 +520,7 @@ test('调试页：只跑某一族 · 单个账号（清单一屏、不看总开�
   assert.ok(html.includes('id="debug-tasks"'), '要有选族的开关容器');
   assert.ok(html.includes('id="debug-account"'), '要有选号的控件');
   assert.ok(html.includes('id="debug-run"'), '要有「只跑这个号」');
-  // ⚠ 选号必须是**单选**：`<p-select>`（多选是 `<p-multiselect>`）
+  // 注意：选号必须是**单选**：`<p-select>`（多选是 `<p-multiselect>`）
   assert.equal(/<p-multiselect[^>]*id="debug-account"/.test(html), false, '调试页不许用多选');
   // 点它会带 include + accounts + force
   assert.match(js, /runTaskAndWait\('daily',[^)]*\{[^}]*include[^}]*accounts[^}]*force:\s*true/, '要带 include/accounts/force');
@@ -528,13 +529,13 @@ test('调试页：只跑某一族 · 单个账号（清单一屏、不看总开�
 });
 
 test('⚠ 调试页的族开关**默认全关**（不跟着「日常」里开着的预勾）', async () => {
-  // 用户原话：「调试应该默认全关，要测试哪个开哪个，而不是按照其他地方给我一堆开
-  // 我还得手动关」。原来按 `t.on` 预勾 ⇒ 日常开着五族时，进调试页要关四个才能测一个。
+  // 「调试应该默认全关，要测试哪个开哪个，而不是其他页面默认启用多项
+  // 仍需手动关闭」。原来按 `t.on` 预勾 ⇒ 日常开着五族时，进调试页要关四个才能测一个。
   const js = srcOf('webui/app.js');
   const html = srcOf('webui/index.html');
   // 构建开关那一段里**不许**再读 `t.on` 去预勾
   const block = js.slice(js.indexOf('function renderDebug()'), js.indexOf('function debugPickedIds()'));
-  // ⚠ 只看**代码**不看注释：注释里会写着"这里故意不读 `t.on`"，那是说明、不是行为。
+  // 注意：只看**代码**不看注释：注释里会写着"这里故意不读 `t.on`"，那是说明、不是行为。
   const code = block
     .split('\n')
     .filter((l) => !/^\s*\/\//.test(l))
@@ -563,9 +564,9 @@ test('下拉一律用面板的 <p-select>（原生 select 的列表是系统画�
   assert.match(js, /const SELECT_HANDLERS = \{\};/, 'change 要登记在 SELECT_HANDLERS 里');
   assert.match(js, /document\.addEventListener\('change'/, '要有一个委派监听分发');
   // 那几个下拉的 change 不许再写成挂在元素上的形式
-  // ⚠ `prize-account` 是 2026-11-27 的现场事故：它原来挂在元素上，而 `pSelect()`
-  //   每次重画都换节点 ⇒ 切账号的监听早就失效，`prizesAccountId` 从来没变过，
-  //   于是「选 15****42、列表里 17 件全是 19****16」。
+  // 注意：`prize-account` 是一次故障现场问题：它原来挂在元素上，而 `pSelect()`
+  // 每次重画都换节点 ⇒ 切账号的监听早就失效，`prizesAccountId` 从来没变过，
+  // 于是「选 15****42、列表里 17 件全是 19****16」。
   for (const id of ['ex-account', 'ex-verdict', 'matrix-account', 'daily-term-level', 'prize-account']) {
     assert.equal(
       new RegExp(`\\$\\('${id}'\\)\\.addEventListener\\('change'`).test(js),
@@ -597,8 +598,8 @@ test('公共默认也在账号页：工具栏有入口、弹窗五个开关（�
   assert.ok(html.includes('id="common-dialog"'), '要有公共默认弹窗');
   assert.ok(html.includes('id="common-tasks"'), '弹窗里要有开关容器');
   assert.match(js, /set-common-tasks/, '保存要调公共默认那一条');
-  // ⚠ 清单里**不再**声明这五格：同一个功能不许有两个界面入口
-  //   （用户原话：「一个插件里面配置一个去面板配置，太割裂」）
+  // 注意：清单里**不再**声明这五格：同一个功能不许有两个界面入口
+  // （「一个插件里面配置一个去面板配置，太割裂」）
   const man = JSON.parse(srcOf('mcloud.panel.json')) as { config: { fields: { name: string }[] } };
   const names = man.config.fields.map((f) => f.name);
   assert.deepEqual(names.filter((n) => n.startsWith('task_')), [], '清单里不该再有 task_* 字段');
@@ -615,7 +616,7 @@ test('「导入旧配置」入口在账号工具栏，且只贴文本（不读�
 });
 
 test('⚠「手机短信」页签下不出现「客户端形态」（那一路没有 win/mac 之分）', async () => {
-  // 用户的原话：「手机端哪来的 macOS 和 Windows」。
+  // 验证：「手机端哪来的 macOS 和 Windows」。
   // 形态是弹窗级的（扫码 / 电脑短信 / 账密 / 凭据都按它来），但**手机短信那一路走
   // App 自己的身份**，摆着那两个按钮不是信息、是噪音 —— 所以按页签收起来。
   assert.ok(
@@ -636,7 +637,6 @@ test('⚠「手机短信」页签下不出现「客户端形态」（那一路�
 
 test('⚠ 轮询回来那一行要**带倒计时**（不然第一次轮询之后倒计时就没了）', async () => {
   // 画码时 `renderLogin` 拼的是「note · 剩 N 秒」，而轮询每 2 秒把那行重写一次 ——
-  // 轮询那一侧不带倒计时的话，用户第一次看到的就是一句没有倒计时的提示，
   // 而"这张码还活着吗"全靠那一行（F-068）。
   assert.ok(/function qrNoteText\(r\)/.test(js), '缺 `qrNoteText`');
   assert.ok(
@@ -647,15 +647,15 @@ test('⚠ 轮询回来那一行要**带倒计时**（不然第一次轮询之后
   assert.ok(/setText\('qr-note', qrNoteText\(r\)\)/.test(js), '轮询里要真的用它写那一行');
 });
 
-// ── ⑧ 手机号 / 验证码：**一屏**，排布照参考实现的登录页（F-069）────────
+// ⑧ 手机号 / 验证码：**一屏**，排布照参考实现的登录页（F-069）────────
 
 test('⚠ 一屏：手机号那格右端嵌着「获取验证码」，下面验证码，再下面整宽「登录」', async () => {
-  // 用户的原话：「设计下排布，可以搜索参考」——然后把**参考实现自己的登录页**
+  // 验证：「设计下排布，可以搜索参考」——然后把**参考实现自己的登录页**
   // 截图发过来。那一页是一屏：
-  //     手机号  [ 请输入手机号 | 获取验证码 ]
-  //     验证码  [ 请输入验证码                ]
-  //             [          登录              ]
-  // 第一版我做成了"两步"（下一步 → 登录），照参考改成一屏：别让用户先点一次
+  // 手机号 [ 请输入手机号 | 获取验证码 ]
+  // 验证码 [ 请输入验证码 ]
+  // [ 登录 ]
+  // 早期实现做成了"两步"（下一步 → 登录），照参考改成一屏：别让用户先点一次
   // 「下一步」才看到验证码那一格。
   for (const kind of ['sms', 'app']) {
     const from = html.indexOf(`data-pane="${kind}"`);
@@ -666,7 +666,7 @@ test('⚠ 一屏：手机号那格右端嵌着「获取验证码」，下面验�
     assert.ok(!pane.includes(`${kind}-step1`) && !pane.includes(`${kind}-step2`), `${kind} 不该再分两步`);
     assert.ok(!pane.includes(`${kind}-start`), `${kind} 不该再有「下一步」`);
     assert.ok(!pane.includes(`${kind}-change`), `${kind} 不该再有「改」（号码就在输入框里）`);
-    // 手机号那一格：<p-sms-code>（第 182 轮，面板共享控件）——「输入框 + 行内按钮
+    // 手机号那一格：<p-sms-code>（面板共享控件）——「输入框 + 行内按钮
     // 合成一格」是控件自己的事，这页只留一个元素，位数交给 length 属性
     assert.ok(
       new RegExp(`<p-sms-code id="${kind}-send" length="11"`).test(pane),
@@ -706,7 +706,7 @@ test('⚠ 「获取验证码」这一个按钮干两件事：先开会话再发�
   );
   assert.ok(/await requestCode\(kind\)/.test(js), 'sendCode 里要走它（开会话 → 发码）');
   assert.ok(/sendCode\('sms'\)/.test(js) && /sendCode\('app'\)/.test(js), '两条路都要走它（send 事件 → sendCode）');
-  // 每次点都重新 start：形态可能刚被改过，"界面上的选择"必须就是这一趟用的档案
+  // 每次点都重新 start：形态可能刚被改过，"界面上的选择"必须就是该测试用的档案
   assert.ok(/body: \{ phone, pcPlatform: addPc \}/.test(js), 'start 要带上当前形态');
 });
 
@@ -734,7 +734,7 @@ test('⚠ 两个主按钮按**位数**开关，不是点了才报错', async () 
 });
 
 test('⚠ 发码之后要进重发倒计时（连点只会喂限流）', async () => {
-  // 第 182 轮：倒计时本身搬进了面板的 <p-sms-code>（ui.js；ui-kit-check 在面板那侧
+  // 倒计时本身由面板的 <p-sms-code> 提供（ui.js；ui-kit-check 在面板那侧
   // 真点过：位数门禁、倒计时文案、stopResend 恢复）。这页要保证的是**接线**：
   assert.ok(
     /\$\('sms-send'\)\.addEventListener\('send', \(\) => sendCode\('sms'\)\)/.test(js) &&
@@ -749,11 +749,11 @@ test('⚠ 发码之后要进重发倒计时（连点只会喂限流）', async (
     /function sendCode\(kind\)[\s\S]{0,600}?ctl\.startResend\(\)/.test(js),
     '发码成功后要起倒计时（startResend 在控件里）',
   );
-  // ⚠ 本地的倒计时实现已经随控件搬走，不许再留一份 —— 同一套控件不留两份定义。
+  // 注意：本地的倒计时实现已经随控件搬走，不许再留一份 —— 同一套控件不留两份定义。
   assert.ok(!/function (start|stop)Resend\(/.test(js), '本地倒计时已搬进控件，不许再自己写一份');
   assert.ok(!/dataset\.resend/.test(js), '接管标记也没了');
-  // ⚠ `act` 不许再碰发码按钮：它直接改 textContent / disabled，会把「重新获取（N 秒）」
-  //   改回去、还会把它重新点亮。
+  // 注意：`act` 不许再碰发码按钮：它直接改 textContent / disabled，会把「重新获取（N 秒）」
+  // 改回去、还会把它重新点亮。
   assert.ok(!/\$\('sms-send'\)\.addEventListener\('click'/.test(js), '发码按钮按 send 事件接，不走 click');
   // 关弹窗要停掉两个倒计时（控件方法；弹窗看不见了它还在跑是最难查的一类问题）
   assert.ok(
@@ -782,7 +782,7 @@ test('⚠ 说明文字里的号码要打码（它会一直留在屏幕上）', a
   assert.ok(/\*\*\*\*/.test(js), '要打码成 `138****0000` 那种');
   assert.ok(/验证码已发到 \$\{maskPhone\(s\.phone\)\}/.test(js), '那一行说明要用它');
   // 两条路同构：短信与手机端同一套结构（它们本来就是同一条流程的两套身份）。
-  // `phone` 那格不在了：第 182 轮起手机号是共享控件 <p-sms-code id="…-send">，
+  // `phone` 那格不在了：手机号使用共享控件 <p-sms-code id="…-send">，
   // 输入框在控件内部 —— 两条路各一个元素，id 仍然成对。
   for (const suffix of ['code', 'send', 'submit', 'note']) {
     assert.ok(html.includes(`id="sms-${suffix}"`) && html.includes(`id="app-${suffix}"`), `两条路都要有 ${suffix}`);
@@ -790,7 +790,7 @@ test('⚠ 说明文字里的号码要打码（它会一直留在屏幕上）', a
 });
 
 test('⚠ 界面里**不许再有滑块图**（坐标是解出来的，摆图等于要人眼看像素）', async () => {
-  // 用户的原话：「手机号登录需要滑块，你这是让我肉眼看像素吗」。
+  // 验证：「手机号登录需要滑块，调用方这是让插件肉眼看像素吗」。
   // 参考实现是协议优先：自动取题 → 解坐标 → 带答案重发，人只负责等短信。
   for (const id of ['slider-box', 'slider-bg', 'slider-note', 'app-slider-box', 'app-slider-bg', 'app-slider-note']) {
     assert.ok(!html.includes(`id="${id}"`), `界面里还有 #${id}`);
@@ -801,7 +801,7 @@ test('⚠ 界面里**不许再有滑块图**（坐标是解出来的，摆图等
 });
 
 test('⚠ 登录成功之后弹窗要**自己关掉**（四条进账号的路都要）', async () => {
-  // 用户的原话：「登录成功弹窗不自动关闭」。原来只有扫码与贴凭据顺手关了，
+  // 验证：「登录成功弹窗不自动关闭」。原来只有扫码与贴凭据同时关了，
   // 短信与手机端登进去之后弹窗还杵在那儿 —— 用户只能自己点「关闭」。
   assert.ok(/function closeAddDialog\(\)/.test(js), '缺统一的收尾函数');
   // 四条路都走它：短信提交、手机端提交、贴凭据、扫码成功
@@ -809,7 +809,7 @@ test('⚠ 登录成功之后弹窗要**自己关掉**（四条进账号的路都
   assert.ok(calls.length >= 4, `只有 ${calls.length} 处收尾（四条进账号的路都要）`);
   // 短信那条：成功分支里必须有关弹窗
   assert.ok(
-    /if \(r\.account\) \{\n\s+\/\/ ⚠ 先关弹窗再提示[\s\S]{0,120}?closeAddDialog\(\);/.test(js),
+    /api\('\/login\/sms\/submit'[\s\S]{0,500}?if \(r\.account\) \{\n\s+(?:\/\/[^\n]*\n\s+)?closeAddDialog\(\);/.test(js),
     '短信登录成功要关弹窗',
   );
   // 手机端那条：同上
@@ -817,12 +817,11 @@ test('⚠ 登录成功之后弹窗要**自己关掉**（四条进账号的路都
     /if \(r\.account\) \{\n\s+closeAddDialog\(\);/.test(js),
     '手机端登录成功要关弹窗',
   );
-  // 收尾要**顺手停掉定时器**（弹窗看不见了还在问接口是最难查的一类问题）
+  // 收尾要**同时停掉定时器**（弹窗看不见了还在问接口是最难查的一类问题）
   assert.ok(
     /function closeAddDialog\(\)[\s\S]{0,400}?stopQrPoll\(\)[\s\S]{0,200}?\$\('sms-send'\)\.stopResend\(\)[\s\S]{0,200}?\$\('app-send'\)\.stopResend\(\)/.test(js),
     '收尾要停掉轮询与两个倒计时（控件方法）',
   );
-  // 验证码要清掉（它属于刚才那一趟会话）
   assert.ok(
     /function closeAddDialog\(\)[\s\S]{0,600}?\['sms-code', 'app-code'\]/.test(js),
     '收尾要清掉两个验证码框',
@@ -830,10 +829,10 @@ test('⚠ 登录成功之后弹窗要**自己关掉**（四条进账号的路都
 });
 
 test('⚠ 提示里不许有黑话（这是给用户看的）', async () => {
-  // 用户的原话：「不要提示黑话啊，这是给用户看的，一堆用户看不懂的话」。
+  // 验证：「不要提示黑话啊，这是给用户看的，一堆用户看不懂的话」。
   // 上一版那句是：「凭据已续期（旧尾 7eyts- → 新尾 OFDUM-；上游说还能用 2592000 秒
   // （这一枪没带用户域 —— 上游不要求），新过期还剩 30 天）—— 已重起一轮换票…」
-  // ⚠ 只看**用户能看到的字符串**：注释里写「上游」是给读代码的人看的，不算。
+  // 注意：只看**用户能看到的字符串**：注释里写「上游」是给读代码的人看的，不算。
   const code = js.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const jargon = ['旧尾', '新尾', '用户域', '换票', '上游', 'jwttoken', 'userDomainId', 'refreshToken'];
   for (const w of jargon) {
@@ -845,9 +844,8 @@ test('⚠ 提示里不许有黑话（这是给用户看的）', async () => {
 });
 
 test('⚠ 运行日志是**终端样式**，接的是面板的日志流（SSE）', async () => {
-  // 用户的原话：「先把日志接过来，终端样式的运行日志」。
+  // 验证：「先把日志接过来，终端样式的运行日志」。
   // 数据源是面板自己的 `/api/logs/stream`（插件里每句 log 都在那儿），
-  // 不是插件那套"一次一条"的运行记录 —— 那个适合列表，不适合"看着它跑"。
   for (const key of ['daily', 'exchange', 'live']) {
     assert.ok(html.includes(`id="${key}-term"`), `缺 ${key} 的终端面板`);
     assert.ok(html.includes(`id="${key}-term-body"`), `缺 ${key} 的终端输出区`);
@@ -876,7 +874,7 @@ test('⚠ 运行日志是**终端样式**，接的是面板的日志流（SSE）
 });
 
 test('⚠ 「最近几次」那一整块**没有了**（用户看不懂那串"未登录：state 里没有会话"）', async () => {
-  // 用户的原话：「这一块没必要了，用户看不懂」。它列的是每步的原始结果，
+  // 验证：「这一块没必要了，用户看不懂」。它列的是每步的原始结果，
   // 而那正是"看着它跑"该由**日志**回答的事。
   for (const id of ['daily-recent', 'daily-steps', 'daily-when', 'ex-recent', 'ex-steps', 'live-recent', 'live-steps']) {
     assert.ok(!html.includes(`id="${id}"`), `界面里还有 #${id}`);
@@ -887,7 +885,6 @@ test('⚠ 「最近几次」那一整块**没有了**（用户看不懂那串"�
 
 test('⚠ 第二行那句"它自己什么时候跑"来自**面板的任务表**，不是写死的文案', async () => {
   // 原来是写死的「白天每 30 分钟跑一次」，而排期早改成 `0 8,20 * * *` ——
-  // 用户看到的就是一句错话。
   assert.ok(/fetch\('\/api\/state'/.test(js), '要读面板的任务表');
   assert.ok(/function jobOf\(plugin, name\)/.test(js), '缺按插件+任务名找 job');
   assert.ok(/function scheduleText\(job\)/.test(js), '缺"排期说人话"');
@@ -897,7 +894,7 @@ test('⚠ 第二行那句"它自己什么时候跑"来自**面板的任务表**�
   assert.ok(/按面板里设的时间跑/.test(js), '认不出的排期要老实说');
   // 而且它要跟着读数一起拉 —— **串行**，不是 `Promise.all`：
   // 面板给一个插件只有一个 JS 执行位，同时发两个请求第二个会立刻 502「正忙」
-  // （第 141 轮现场），所以顺序必须是「先读数、再任务表」。
+  // 并发请求会触发 502「正忙」，所以顺序必须是「先读数、再任务表」。
   assert.ok(/await api\('\/readings'\);\s*await loadJobs\(\);/.test(js), 'loadJobs 要跟着读数一起拉（串行）');
   assert.ok(!/Promise\.all\(\[[^\]]*api\('\/readings'\)/.test(js), '不许再并行拉（会自己撞自己）');
 });
@@ -944,8 +941,8 @@ test('⚠ loadJobs 认**新面板**的字段名（tasks/cron/next_at/enabled）�
 });
 
 test('⚠ 界面上**没有**「连接」这种按钮（参考实现里换票是任务自己做的事）', async () => {
-  // 用户看到红字「未登录：state 里没有会话」时，我第一版在账号卡上加了个「连接」——
-  // 用户的原话：「这个连接是什么鬼，看看 mcloud」。参考实现里没有这一步：
+  // 用户看到红字「未登录：state 里没有会话」时，早期实现在账号卡上加了个「连接」——
+  // 验证：「这个连接是什么鬼，看看 mcloud」。参考实现里没有这一步：
   // 换票（拿网页会话）是**任务自己**在跑之前做的。
   assert.ok(!/data-acc-connect/.test(js), '账号卡上不许有「连接」');
   assert.ok(!/点「连接」/.test(js), '文案里不许让人去点一个不存在的按钮');
@@ -954,13 +951,13 @@ test('⚠ 界面上**没有**「连接」这种按钮（参考实现里换票是
 
 test('⚠ 任务自己**开一轮**换票（`runExchangeStep` 只接着走，不会开始）', async () => {
   const daily = dailySource() + srcOf('src/mcloud/dailyRun.ts');
-  // ⚠ 两种情况都要开新的：没有那一轮（`null`）、上一轮已经 `done`（票过期要再换）
-  // ⚠ 必须用**这一趟这个账号**的 store（多账号下模块级那份会读到别的号的票 —— F-095）
+  // 注意：两种情况都要开新的：没有那一轮（`null`）、此前已经 `done`（票过期要再换）
+  // 注意：必须用**该测试这个账号**的 store（多账号下模块级那份会读到别的号的票 —— F-095）
   assert.ok(/const st = loadExchange\(deps\.store, page\);/.test(daily), '先看那一轮的状态（按账号）');
   assert.ok(/startExchange\(deps\.store, loadAuthRaw\(deps\.store\)/.test(daily), '开新一轮也要按账号');
   assert.ok(/if \(needExchange\(deps\.store, Date\.now\(\), page\)\)/.test(daily), '判据也按账号');
 test('⚠ 「今天跑过几趟」按**趟**算，不是按账号条数（2026-11-19 现场）', () => {
-  // 现场：三个账号跑了一趟，卡片写「今天跑过 3 趟」，而排期是
+  // 故障现场：三个账号跑了一趟，卡片写「今天跑过 3 趟」，而排期是
   // 「每天 08:00、20:00 各跑一次」—— 一眼就自相矛盾。
   // 根因：一次触发给**每个账号各写一条**运行记录（几条共用一个 `at`），
   // 而界面数的是**条数**。按 `at` 去重才是趟数。
@@ -983,7 +980,7 @@ test('⚠ 「今天跑过几趟」按**趟**算，不是按账号条数（2026-1
   const twenty = at(20);
   const yest = at(20, -1);
 
-  // ① 3 个账号、1 趟 ⇒ **1 趟**（这正是现场那条 3 趟的错）
+  // ① 3 个账号、1 趟 ⇒ **1 趟**（这正是故障现场那条 3 趟的错）
   assert.equal(fn.runsToday([{ at: eight }, { at: eight }, { at: eight }], todayKey), 1);
   // ② 一天两趟 × 3 个账号 ⇒ 2 趟
   assert.equal(
@@ -1018,7 +1015,7 @@ test('⚠ 日志一行一步，形状照参考实现（成功 / 跳过 / 失败 
   // 两个小工具在共享模块里（三块任务页都用同一套，别各写一份）
   const stepLog = srcOf('src/mcloud/tasks/stepLog.ts');
   assert.ok(/export function stepCap\(note: string\): boolean/.test(stepLog), '「走到第 N 步就停了」不是成功');
-  // ⚠ 三种写法都认：改文案那天起只认一种的话，「还有没做完的」会静默变回「成了」
+  // 注意：三种写法都认：改文案那天起只认一种的话，「还有没做完的」会静默变回「成了」
   assert.ok(/note\.includes\('步数上限'\)/.test(stepLog), '旧记录写法一');
   assert.ok(/走到第 \\d\+ 步就停了/.test(stepLog), '旧记录写法二');
   assert.ok(/note\.includes\('还有没做完的'\)/.test(stepLog), '现在的写法');
@@ -1043,7 +1040,6 @@ test('⚠ 日志一行一步，形状照参考实现（成功 / 跳过 / 失败 
 test('⚠ 「跑一次」要**等它真跑完**再说结果（面板那个接口只是"交给它了"）', async () => {
   // 原来的写法是 `act(btn, () => runTask('daily'), '跑完了 —— 看下面的每一步')`：
   // 触发接口是异步的，它回 `{ok:true}` 只表示"收下了"，任务还要跑几十秒 ——
-  // 于是用户看到"跑完了"、读数却还是上一次的。
   assert.ok(/async function runTaskAndWait\(key, btn, params\)/.test(js), '缺"触发并等完"（第三个参数是这一次的 params）');
   assert.ok(/async function waitRun\(/.test(js), '缺"等这一次跑完"');
   // 判据①：按面板回的 `run_id` 取那一条 —— 不用比时间，也不会挑错记录
@@ -1076,7 +1072,7 @@ test('⚠ 「跑一次」要**等它真跑完**再说结果（面板那个接口
 });
 
 test('⚠ 面板的运行记录两种形状都要认（2026-11-16「跑完了不停止」）', () => {
-  // 现场：任务 22:45:44 就正常结束了，按钮还写着「跑着呢 76s」，一直等到 180 秒超时。
+  // 故障现场：任务 22:45:44 就正常结束了，按钮还写着「跑着呢 76s」，一直等到 180 秒超时。
   // 根因是判据只认 `finished_at`，而新面板（panel-llrt）给的是
   // `ended_at` / `status`，`started_at` 还是**毫秒数** —— 三个字段全对不上。
   //
@@ -1133,9 +1129,9 @@ test('⚠ 跑的时候有「停止」，且触发请求不能挡住按钮状态'
     assert.ok(js.includes(`$('${id}').addEventListener`), `${id} 没挂处理器`);
   }
   assert.ok(/async function stopRunning\(/.test(js), '缺 stopRunning');
-  // ⚠ 面板的打断口子是**插件级**的 `/api/plugins/{name}/stop` —— 任务级路由没有
-  //   `/stop`（调了就是 404，任务根本停不下来，findings F-145）。
-  //   这条以前钉的是任务级 `/stop`，正好把 bug 锁住了 —— F-144 的教训再犯一次。
+  // 注意：面板的打断口子是**插件级**的 `/api/plugins/{name}/stop` —— 任务级路由没有
+  // `/stop`（调了就是 404，任务根本停不下来，findings F-145）。
+  // 这条以前钉的是任务级 `/stop`，正好把 bug 锁住了 —— F-144 的教训再犯一次。
   assert.ok(
     /\/api\/plugins\/\$\{encodeURIComponent\(pair\[0\]\)\}\/stop`/.test(js),
     '停止要调面板的**插件级** stop 路由',
@@ -1148,16 +1144,15 @@ test('⚠ 跑的时候有「停止」，且触发请求不能挡住按钮状态'
 });
 
 test('⚠ 每个号一个 chip，点开看那一次的每一步（日常 / 兑换两块有；直播那块 2026-11-17 去掉了）', async () => {
-  // 用户要的是"哪个号成了"一眼看到 —— 而不是去翻日志或那一长串步骤表。
-  // ⚠ 直播那块**故意没有**：它的 chip 和口令池那行说的是同一件事，而且 chip 上没有时间，
-  //   用户原话「作用不明显，反而会误导，因为连时间都没有」—— 见下面那条负向用例。
+  // 注意：直播那块**故意没有**：它的 chip 和口令池那行说的是同一件事，而且 chip 上没有时间，
+  // 「作用不明显，反而会误导，因为连时间都没有」—— 见下面那条负向用例。
   for (const [box, detail, when] of [
     ['daily-accounts', 'daily-account-detail', 'daily-accounts-when'],
     ['exchange-accounts', 'exchange-account-detail', 'exchange-accounts-when'],
   ]) {
     assert.ok(html.includes(`id="${box}"`), `缺 #${box}`);
     assert.ok(html.includes(`id="${detail}"`), `缺 #${detail}`);
-    // ⚠ 每块都要能回答「这是**什么时候**的」（用户原话：说上一轮，也没人知道上一轮是什么时候）
+    // 注意：每块都要能回答「这是**什么时候**的」（说此前，也没人知道此前是什么时候）
     assert.ok(html.includes(`id="${when}"`), `缺 #${when}（上一轮的时间）`);
   }
   assert.ok(/上一轮（\$\{stamp\(ms\)\}）/.test(js), 'chips 上面那行要写清是上一轮什么时候');
@@ -1174,7 +1169,7 @@ test('⚠ 每个号一个 chip，点开看那一次的每一步（日常 / 兑�
   assert.ok(/function stepLine\(step\)/.test(js), '缺 stepLine');
   assert.ok(/if \(!step\.ok\) return `\$\{name\}：没成/.test(js), '没成要带原因');
   assert.ok(/return `\$\{name\}：\$\{why === '' \? '好了' : why\}`;/.test(js), '成了也说"发生了什么"');
-  // ⚠ 到步数上限也报「成了」：那是内部预算，而且"刚好做完"和"到上限"在这一步分不出
+  // 注意：到步数上限也报「成了」：那是内部预算，而且"刚好做完"和"到上限"在这一步分不出
   assert.ok(!/还有没做完的/.test(js), '不许对用户说"还有没做完的"（可能是假话）');
   assert.ok(!/步数上限/.test(js), '不许把步数漏到界面上');
   // 管道步骤由后端标 `plumb`（界面不许自己维护名字表 —— 那本身就是黑话漏进界面）
@@ -1208,7 +1203,7 @@ test('⚠ 定时抢兑由弹窗负责，页面上不再铺一块定时设置', a
 });
 
 test('⚠ 运行日志重启后还在（面板的内存环重启就空，插件自己留一份）', async () => {
-  // 用户的原话：「你每次重启后运行日志里的旧记录就没了」。
+  // 验证：「调用方每次重启后运行日志里的旧记录就没了」。
   // 面板的 SSE 底子是内存环；插件这一侧把同样的行写进 state（SQLite），重启照旧在。
   assert.ok(/path: `\$\{base\}\/log\/tail`/.test(routesSource()), '缺 /log/tail');
   assert.ok(/export function appendRing\(/.test(srcOf('src/mcloud/logRing.ts')), '缺环形副本');
@@ -1225,7 +1220,7 @@ test('⚠ 运行日志重启后还在（面板的内存环重启就空，插件�
   assert.ok(/connect\(q\);\s*void seed\(\);/.test(js), '顺序必须是先实时后历史');
   assert.ok(/if \(shown > 0\) return;/.test(js), '历史回来时实时已有行就不许清屏');
   assert.ok(/上面是上次留下的，下面是新的/.test(js), '要标出"这里是分界"');
-  // ⚠ 分界线不能用 `.term-empty`：`paint()` 每画一行都会把它删掉
+  // 注意：分界线不能用 `.term-empty`：`paint()` 每画一行都会把它删掉
   assert.ok(/gap\.className = 'term-gap';/.test(js), '分界线要自己的类');
   // 环里存 ISO，面板给的是本地时间 —— 两边都要能显示对
   assert.ok(/\^\\d\{4\}-\\d\{2\}-\\d\{2\}/.test(js), '两种时间形状都要吃');
@@ -1249,7 +1244,7 @@ test('⚠ 级别下拉对**历史**也生效（原来只管实时流：选「只
   assert.ok(/LEVEL_RANK\[lv\] \?\? 0/.test(js), '未知级别要按最低档');
 });
 
-test('⚠ 页头那个数报**屏上摆了几行**，不再报服务端环（用户：「按筛选结果更新缓冲数一起改了吧」）', async () => {
+test('⚠ 页头那个数报**屏上摆了几行**，不再报服务端环', async () => {
   // 原来那句是 `mcloud-live · 缓冲 15 行 · 只显示「只看错误」` —— 筛到屏上只剩 6 行，
   // 页头还报环里的全量。同一句话里"只显示 X"和"缓冲 15"自己打自己。
   assert.ok(/function setMeta\(tail\)/.test(js), '页头那句要有一个统一的出处');
@@ -1273,7 +1268,7 @@ test('⚠ 页头那个数报**屏上摆了几行**，不再报服务端环（用
 });
 
 test('⚠ 直播页第一行说"在听什么"，不是"池子里有几条口令"', async () => {
-  // 用户的原话：这两件事接不上。顺序必须是：正在听 > 下一场几点 > 还没探到。
+  // 验证：这两件事接不上。顺序必须是：正在听 > 下一场几点 > 还没探到。
   assert.ok(/const listening = !!\s*\(/.test(js), '先判在不在听');
   assert.ok(/lr\.step === 'listen'/.test(js) && /windowStartMs/.test(js), '用窗口起点判活，不拿过期状态');
   assert.ok(/listening[\s\S]{0,40}\? `正在听/.test(js), '在听就说在听');
@@ -1318,8 +1313,8 @@ test('⚠ 听弹幕那行只说人关心的：几条弹幕、几条口令', asyn
 test('⚠ 兑换页那一行不许把"翻译表"当字符串印出来（`[object Object]`）', async () => {
   // `e.verdictText` 是一张 `verdict → 中文` 的表；`setText` 会 `String(表)`。
   assert.ok(!/setText\('ex-note', r \? e\.verdictText/.test(js), '不许把整张表塞进这一行');
-  // ⚠ 2026-10-17：数据源的名字从 `rows` 换成 `exPicks`（全量清单那份缓存）。
-  //   "先数出几件能换"这件事**不许丢**，所以判据跟着换名，不是删掉。
+  // 注意：：数据源的名字从 `rows` 换成 `exPicks`（全量清单那份缓存）。
+  // "先数出几件能换"这件事**不许丢**，所以判据跟着换名，不是删掉。
   assert.ok(/const can = exPicks\.filter\(\(p\) => p\.verdict === 'ok'\)\.length;/.test(js), '要先数出几件能换');
   assert.ok(/件，其中 \$\{can\} 件现在能换/.test(js), '结论要具体');
   // 表格里的"能不能换"要走那张表翻成人话，不许直接印 ok / tomorrow 这种码
@@ -1351,7 +1346,7 @@ test('⚠ 老记录里的旧说法就地翻掉（冷却十几小时，不能等�
 
 test('⚠ 直播：口令只收**一次**（一个账号听到，所有账号都能用）', async () => {
   const live = liveSource();
-  // 用户口径 2026-10-17：「一个听到其他人就能用了」
+  // 「一个听到其他人就能用了」
   assert.ok(/function collectOnce\(/.test(live), '收口令要独立成一支');
   assert.ok(/function drawOnce\(/.test(live), '领取才是按账号的那一支');
   // 第 4 个参数是账号档位（auto/manual），要和 `forEachTaskAccount` 同一档，
@@ -1367,10 +1362,10 @@ test('⚠ 直播：口令只收**一次**（一个账号听到，所有账号都
     /const drawReserveMs =[\s\S]{0,200}ctx\.budgetMs - drawReserveMs/.test(live),
     '截止按整趟算（扣除按账号数预留的领取余量）',
   );
-  // 收口令那一段的日志不挂在某个账号名下
+  // 获取口令阶段的日志不挂在某个账号名下
   assert.ok(/logBoth\(store, 'start', '口令', at\)/.test(live), '收口令要单独一段');
-  // ⚠ 直播要顺手刷新「自动定时」（下一场 + 1 小时）。丢了调用点不会报错，
-  // 只会让「睡到下一场」永远不生效 —— 2026-11-16 的 e2e ⑨ 逮到过一次。
+  // 注意：直播要同时刷新「自动定时」（下一场 + 1 小时）。丢了调用点不会报错，
+  // 只会让「睡到下一场」永远不生效 —— 的 e2e ⑨ 逮到过一次。
   assert.ok(/runLiveAuto\(/.test(live), '直播要顺手刷新自动定时');
 });
 
@@ -1428,7 +1423,6 @@ test('⚠ 先验开播再决定要不要听（参考 mcloud `live_room.rs:1603`�
   assert.ok(/if \(gate === null \|\| gate\.active !== true\) \{/.test(live), '没开播要早退');
   assert.ok(/今天没有直播（谁都没在播）/.test(live), '一间都没播');
   assert.ok(/间在播，但没有一间是「\$\{KOULING_ANCHOR\}」的/.test(live), '别人在播');
-  // 早退发生在小红书之前
   const atGate = live.indexOf('if (gate === null || gate.active !== true) {');
   const atRoom = live.indexOf("step('小红书主页口令'");
   assert.ok(atGate > 0 && atRoom > atGate, '小红书必须在开播之后');
@@ -1459,7 +1453,7 @@ test('⚠ 保存账号选择校验的是**排期任务名**，不是内部步骤
     ['src/entries/live.ts', '直播'],
   ];
   for (const [f, name] of pairs) {
-    // 注册走 registerTask（P5 收口）：名字是对象里的键
+    // 注册走 registerTask（P5 整合）：名字是对象里的键
     assert.ok(
       new RegExp(`registerTask\\(\\s*\\{\\s*plugin: '[^']+',\\s*name: '${name}'`).test(taskSource(f)),
       `${f} 注册的名字要是 ${name}`,
@@ -1470,7 +1464,7 @@ test('⚠ 保存账号选择校验的是**排期任务名**，不是内部步骤
 test('⚠ 账号选择：取消一格 = 剩下那些（不能反成"只留这一格"）', async () => {
   // `all:true` 时每一格都是勾着的；按"勾了它"去推会得到 ids:['移动'] —— 正好反了
   // 允许中间夹一个类型 cast（checkJs 需要 NodeListOf<PanelEl>）—— 判据是「从 DOM 读」，
-  // 不是「这一行必须一字不差」（第 247 轮加 checkJs 时踩过）。
+  // 不是「这一行必须一字不差」（checkJs 需要类型转换）。
   assert.ok(
     /const ids = \[\.\.\.(?:\/\*\* @type \{[^}]*\} \*\/ \()?panel\.querySelectorAll\('input\[data-pick\]'\)\)?\]/.test(js),
     '要以 DOM 为准',
@@ -1478,7 +1472,7 @@ test('⚠ 账号选择：取消一格 = 剩下那些（不能反成"只留这一
   assert.ok(!/const has = \(cur\.picked \|\| \[\]\)\.includes\(id\);/.test(js), '别再自己推');
 });
 
-test('⚠ 日志筛在「提醒以上」时必须自己解释（用户：「没看到任何日志」）', async () => {
+test('⚠ 日志筛在「提醒以上」时必须自己解释', async () => {
   assert.ok(/function levelNote\(\)/.test(js), '要有个"当前筛选叫什么"的小函数');
   assert.ok(/只显示「\$\{only\}」/.test(js), '空态要说清筛选');
   assert.ok(/切回「全部」/.test(js), '要给出怎么看到');
@@ -1502,10 +1496,10 @@ test('⚠ 级别下拉每次进页面都回「全部」（浏览器会恢复上�
 test('⚠ 自检要探「宿主有没有 native TLS」——直播那条链全靠它', async () => {
   const st = srcOf('src/selftest.ts');
   // 面板被重编成不带 `--features legacy-tls` 时，直播第一步就 warn「没成」，
-  // 而自检那时候是绿的 —— 2026-10-17 真撞到过。
+  // 而自检那时候是绿的 —— 真撞到过。
   assert.ok(/宿主支持 native TLS（直播那条链要它）/.test(st), '要有一条检查');
   assert.ok(/tls: 'native'/.test(st), '探法要真的用 native');
-  // ⚠ http_fetch 失败是**返回 {error}**，不是抛 —— 只写 catch 会永远判 false
+  // 注意：http_fetch 失败是**返回 {error}**，不是抛 —— 只写 catch 会永远判 false
   assert.ok(/\{ error\?: string \}\)\.error/.test(st), '要读 {error} 字段');
   assert.ok(/!\/legacy-tls\/\.test\(err\)/.test(st), '判据是"错误里没有 legacy-tls 那句"');
 });
@@ -1532,14 +1526,14 @@ test('⚠ 三个号同一句话时合成一枚 chip（三枚一模一样的是�
   assert.ok(/const sameRun = list\.filter\(\(x\) => x\.at === runAt\);/.test(js), '只比同一趟');
 });
 
-test('⚠ 直播那块不再画账号 chip（2026-11-17 用户要求去掉：重复且没有时间）', async () => {
+test('⚠ 直播那块不再画账号 chip（重复且没有时间信息）', async () => {
   const js = srcOf('webui/app.js');
   const html = srcOf('webui/index.html');
   // 负向钉住：谁想加回来，先看 app.js 里那段注释（要加就带时间、并说清是哪一轮）。
   assert.ok(!/renderAcctChips\('live-accounts'/.test(js), '直播不许再画账号 chip');
   assert.ok(!html.includes('id="live-accounts"'), '直播的 chip 容器要删干净');
   assert.ok(!html.includes('id="live-account-detail"'), '直播的明细容器要删干净');
-  // 上一轮到底领到没有，由口令池那行说（别整块信息一起消失）
+  // 此前到底领到没有，由口令池那行说（别整块信息一起消失）
   assert.ok(/setText\('live-pool-line'/.test(js), '口令池那行要留着');
 });
 
@@ -1564,7 +1558,7 @@ test('明细清单在弹窗里必须自己滚（用户报「详情不能滑动�
   const rule = m[0];
   // 真因：`.list` 自己写着 `overflow: hidden`（为了圆角切边），**非 visible 的 overflow
   // 会让 flex item 的自动最小尺寸变成 0** ⇒ 它在纵向 flex 的 `.dialog-body` 里被压到
-  // 剩余高度，超出部分直接裁掉（实测 12 笔：内容 714px 压成 352px，只看得见 6 行，
+  // 剩余高度，超出部分直接裁掉（验证 12 笔：内容 714px 压成 352px，只看得见 6 行，
   // 滚动条和滚轮都无处可滚）。所以这两条不是"可选的优化"，删了就复发。
   assert.match(rule, /overflow-y:\s*auto/, '清单要自己滚');
   assert.match(rule, /min-height:\s*0/, '清单要允许在 flex 里收缩（缩了才有得滚）');
@@ -1604,7 +1598,7 @@ test('⚠ 「数据」页第一格是主动请求的：开这一页自己取，�
   const js = srcOf('webui/app.js');
   const html = srcOf('webui/index.html');
   // 切到「数据」就自动取一次
-  // ⚠ 2026-11-26：这一句外面加了 `{ }`（同一处还要画趣玩AI 那张卡，而那张卡**不发请求**）
+  // 注意：：这一句外面加了 `{ }`（同一处还要画趣玩AI 那张卡，而那张卡**不发请求**）
   assert.ok(/if \(name === 'data'\) \{[\s\S]{0,80}?autoFetchBeansOnce\(\);/.test(js), '开这一页要自己取');
   // 只取一次（切回来不重打 —— 那是按账号一枪的请求）
   assert.ok(/let beansAutoFetched = false;/.test(js), '要有"只自动取一次"的闸');
@@ -1646,9 +1640,9 @@ test('⚠ 日常**不设"今天跑过就跳过"**：一天两趟都跑，第二�
   // 那道闸必须没了 —— 插件没法证明所有小任务都到了预期，跳过就等于放弃兜底
   assert.ok(!/doneToday && !manual/.test(d), '不许再有"今天跑过就跳过"');
   assert.ok(/forEachTaskAccount\(store, '日常', p, transport, (?:async )?\(deps, acctId\) =>/.test(d), '每个账号都照跑');
-  // 允许在 `onPhase` 前面夹别的选项（2026-11-03 起先是 `deadlineAt`，整趟硬截止）
+  // 允许在 `onPhase` 前面夹别的选项（起先是 `deadlineAt`，整趟硬截止）
   assert.ok(/runDaily\(deps, \{[\s\S]{0,120}onPhase/.test(d), '步骤/阶段要边跑边打');
-  assert.ok(/第二次跑是容错/.test(d), '理由要写在代码里（下次别又加回去）');
+  assert.ok(/`DONE_KEY` 仍然要写[\s\S]{0,160}它现在是\*\*读数\*\*/.test(d), '完成标记只能作读数，不能重新变成跳过闸');
   // 面板侧那一格 `manual` 仍然有用（别的地方要判"谁触发的"）
   const t = srcOf('src/ports/panel.ts');
   assert.ok(/manual\?: boolean;/.test(t), '载荷类型要有 manual');
@@ -1682,7 +1676,7 @@ test('任务状态可切账号；每条带 taskId 和未完成时的步进', asy
   assert.ok(/taskId/.test(js) && /第 \$\{typeof it\.currStep === 'number' \? it\.currStep : 0\} 步/.test(js), '每条任务要带 id 和步号');
   assert.ok(/完成进度/.test(js) && /buttonOutDay/.test(js), '通知任务要显示完成进度');
   // 「攒够 N 个」那类（522）的进度在 `process` 里 —— 界面上必须能看见
-  // （真机 2026-11-02：`process:67`，而按钮话一直是「去完成」，一点进度都没有）
+  // （实际环境：`process:67`，而按钮话一直是「去完成」，一点进度都没有）
   assert.ok(/已累计/.test(js) && /it\.process/.test(js), '累计进度（process）要显示出来');
   assert.ok(/本月备份/.test(js) && /BACKUP_STEP_TEXT/.test(js), '备份进度要显示出来');
   assert.ok(/只读本地缓存，不发新请求/.test(js), '默认不请求上游要说清');
@@ -1692,10 +1686,10 @@ test('任务状态可切账号；每条带 taskId 和未完成时的步进', asy
 test('⚠「本次运行」按钮上的账号要真的更新（manual 那两个 id 不是按 key 拼的）', async () => {
   const js = srcOf('webui/app.js');
   const html = srcOf('webui/index.html');
-  // 现场 2026-11-01 截图：按钮写「本次运行：跟随自动」，展开面板里只有「测试」打勾。
+  // 故障现场 截图：按钮写「本次运行：跟随自动」，展开面板里只有「测试」打勾。
   // 根因：`setText(`${cfg.key}-acct-label`, …)` 拼出来是 `daily-manual-acct-label`，
   // 而 HTML 里的元素叫 `daily-manual-label` ⇒ `setText` 找不到就静默不写，
-  // 按钮永远停在 HTML 的默认文案，用户看不出这一趟到底要跑谁。
+  // 按钮永远停在 HTML 的默认文案，用户看不出该测试到底要跑谁。
   assert.ok(!/\$\{cfg\.key\}-acct-label/.test(js), '不许再按 key 拼 label 的 id');
   for (const id of ['daily-manual-label', 'live-manual-label']) {
     assert.ok(js.includes(`'${id}'`), `PICKERS 里要写死 ${id}`);
@@ -1705,7 +1699,7 @@ test('⚠「本次运行」按钮上的账号要真的更新（manual 那两个 
 
 test('⚠ 备份那一行不许自相矛盾：没成要写「没成」并带上原因', async () => {
   const js = srcOf('webui/app.js');
-  // 现场 2026-11-01：「本月备份：未开启（任务拓展：已完成）」—— 两句互相打脸。
+  // 故障现场：「本月备份：未开启（任务拓展：已完成）」—— 两句互相打脸。
   // 现在 done 只在复查读到备份已开启时成立；没成/判不了各有自己的词。
   assert.ok(/blocked: '没成'/.test(js), 'blocked 那档要显示「没成」');
   assert.ok(/unknown: '判不了'/.test(js), '读不到那一档要显示「判不了」');
@@ -1715,7 +1709,7 @@ test('⚠ 备份那一行不许自相矛盾：没成要写「没成」并带上�
 
 test('⚠ App 任务徽章**照抄上游那句**，不许一刀切印成「待做」（mcloud 的同一个错：`694e35f`）', async () => {
   const js = srcOf('webui/app.js');
-  // 一刀切那个词不许回来（用户原话：「这个待做容易误导，请与原接口文案一致」）
+  // 一刀切那个词不许回来（「这个待做容易误导，请与原接口文案一致」）
   assert.ok(!/'待做'/.test(js), '界面上还有写死的「待做」标签');
   assert.ok(!/待做 \$\{/.test(js), '计数那行还在写「待做 N」');
   // 徽章的词来自上游那三档 + 阶段线索，读不出才回落状态词
@@ -1842,8 +1836,8 @@ test('⚠ 领奖块与弹窗里不许出现滑块图 / 偏移量 / 像素输入�
   const dlg = h.slice(dFrom, dTo);
   assert.ok(dlg.includes('id="prize-code"'), '领奖弹窗要能填短信验证码');
 
-  // ⚠ 判据是**用户能看见/能操作**的东西：图片、画布、拖动条、偏移/像素输入。
-  //   滑块是后端自己解的 —— 这里出现任何一张图都说明"又想让人肉眼对齐"。
+  // 注意：判据是**用户能看见/能操作**的东西：图片、画布、拖动条、偏移/像素输入。
+  // 滑块是后端自己解的 —— 这里出现任何一张图都说明"又想让人肉眼对齐"。
   const banned = ['<img', '<canvas', 'type="range"', 'pixel', 'offset', '偏移', '像素'];
   for (const [name, text] of [['领奖块', block], ['领奖弹窗', dlg]] as const) {
     const low = text.toLowerCase();
@@ -1876,7 +1870,7 @@ test('account picker 的 legacy 说明也写死 id（拼出来在 manual 上不�
   assert.match(js, /legacy: 'live-acct-legacy'/, 'live 那条要有 legacy');
 });
 
-// ── ⑧ 日志流：新面板（panel-llrt）的帧形状 ─────────────────────────────
+// ⑧ 日志流：新面板（panel-llrt）的帧形状
 
 test('日志：新面板的帧走默认 message 事件，按插件过滤、从前缀还原级别、时间戳吃 epoch 毫秒', async () => {
   const js = srcOf('webui/app.js');
@@ -1896,7 +1890,7 @@ test('日志：新面板的帧走默认 message 事件，按插件过滤、从�
 });
 
 test('⚠ `app.js` 里 `$()` 取过的 id，`index.html` 里必须真的有（否则运行到那行才炸）', async () => {
-  // 2026-11-26 加：删按钮时最容易漏掉"JS 还在取它"（「上游状态」那次就差点留下）。
+  // 加：删按钮时最容易漏掉"JS 还在取它"（「上游状态」那次就差点留下）。
   // 这类错**测试全绿、界面打开就红**，而且只在走到那一行时才炸。
   const js = srcOf('webui/app.js');
   const html = srcOf('webui/index.html');
@@ -1909,7 +1903,7 @@ test('⚠ `app.js` 里 `$()` 取过的 id，`index.html` 里必须真的有（�
 });
 
 test('⚠ 清单里的 `config.fields` 必须都能落到绑定表（写错一个名字 = 用户改的那格永远不生效）', async () => {
-  // 2026-11-26 核了一遍：现在两格（`daily_budget_s` / `exchange_enabled`）都对得上。
+  // 核了一遍：现在两格（`daily_budget_s` / `exchange_enabled`）都对得上。
   // 这条防的是以后：清单里写一个绑定表里没有的名字，面板照样画出来、用户照样能改，
   // 但值**写不进去**（`assertNotConfigKey` 只拦裸 store 写配置键，不拦清单）。
   const { CONFIG_BINDINGS } = await import('../src/store/userConfigKeys.ts');
@@ -1919,17 +1913,13 @@ test('⚠ 清单里的 `config.fields` 必须都能落到绑定表（写错一�
   assert.deepEqual(missing, [], `清单里这些字段在绑定表里没有：${missing.join(', ')}`);
 });
 
-test('⚠ 许愿码那一格在数据页：读数 + 豆换码开关都要有（功能做了却没人看得到 = 没做）', async () => {
-  // 2026-11-27：许愿码那一族做完了，但**界面上一个字都没有** ——
-  // 用户既看不到领了几张，也打不开「豆换码」那个开关（它缺省关，没入口等于永远关着）。
+test('⚠ 数据页只放"看一眼的读数"：不许出现操作开关或按账号配置', async () => {
+  // 数据页是只读预览。放可点的开关、放"选哪个账号"的下拉，等于在预览页里做配置 ——
+  // 配置有它自己的地方（账号页）。这条钉住数据页只读。
   const html = srcOf('webui/index.html');
-  const js = srcOf('webui/app.js');
-  assert.ok(html.includes('id="wish-line"'), '要有读数那一行');
-  assert.ok(html.includes('id="wish-meta"'), '要有"跑到于"那一行');
-  assert.ok(html.includes('id="wish-exchange"'), '要有豆换码开关');
-  assert.match(js, /function renderWish\(/, '要有渲染函数');
-  assert.match(js, /renderWish\(\)/, '要真的被调用');
-  assert.match(js, /\/wish\/exchange/, '开关要调插件自己的路由');
-  // 「还没跑过」与「上次没领成」要分开（与趣玩AI 同一条教训）
-  assert.match(js, /w\.at === ''[\s\S]{0,120}还没领过/, '没跑过时说"还没领过"，不说"上次没领成"');
+  const m = /<section class="block" id="block-data">([\s\S]*?)<\/section>/.exec(html);
+  assert.ok(m !== null, '要有数据页');
+  const dataBlock = m[1]!;
+  assert.equal(/<p-switch/.test(dataBlock), false, '数据页里不许有开关');
+  assert.equal(/wish-exchange|wish-line/.test(dataBlock), false, '许愿码那张卡已删，别再加回来');
 });

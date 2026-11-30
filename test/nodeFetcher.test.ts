@@ -2,7 +2,7 @@
 //
 // 这一层原来有「worker + Atomics 同步桥 + 临时文件交换」，P3 把端口改成 Promise 之后
 // 全删了。删掉之后**必须证明它真能用**：CLI 一条命令要打十几次上游，编码错一次就是
-// "上传的文件坏了"这种最难查的现场。所以这里对着一个真 http server 打：
+// "上传的文件坏了"这种最难查的故障现场。所以这里对着一个真 http server 打：
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

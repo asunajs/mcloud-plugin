@@ -1,19 +1,19 @@
-// 听弹幕口令（`live-listen`）—— **只读**长连接那条链。
+// 听弹幕口令（`live-listen`）—— **只读**长连接该链路。
 //
 // 这一组要守住的判据（都是"看不见就会写错"的那种）：
 //
-//   ① **门关着时一发请求都不发**：它每 10 秒被触发一次，而门一查就是三发。
-//      没有冷却 ⇒ 一天两万多发"换票"打上游。
-//   ② **没有 `chatRoomId` 就不开 WS**：那是抓包 §5.2 的判据（未开播时它是 null），
-//      硬开只会得到一个"连上了但没弹幕"的假象。
-//   ③ **`o` 之后才发 PROVISION，而且只发一次**：帧序来自抓包 §二（第 0 帧 `o`、
-//      第 1 帧就是 PROVISION）。
-//   ④ **弹幕文本进池时来源写 `danmaku`**：池里这一档与 `xiaohongshu` 必须分得开
-//      （"从弹幕听来的"与"从主页抓来的"后面的动作不一样）。
-//   ⑤ **句柄没了（面板重启过）⇒ 重新走一遍门**：静默当成"还在听"是最坏的处置。
+// ① **门关着时一发请求都不发**：它每 10 秒被触发一次，而门一查就是三发。
+// 没有冷却 ⇒ 一天两万多发"换票"打上游。
+// ② **没有 `chatRoomId` 就不开 WS**：那是抓包 §5.2 的判据（未开播时它是 null），
+// 硬开只会得到一个"连上了但没弹幕"的假象。
+// ③ **`o` 之后才发 PROVISION，而且只发一次**：帧序来自抓包 §二（第 0 帧 `o`、
+// 第 1 帧就是 PROVISION）。
+// ④ **弹幕文本进池时来源写 `danmaku`**：池里这一档与 `xiaohongshu` 必须分得开
+// （"从弹幕听来的"与"从主页抓来的"后面的动作不一样）。
+// ⑤ **句柄没了（面板重启过）⇒ 重新走一遍门**：静默当成"还在听"是最坏的处置。
 //
-// ⚠ 这个文件里的 msync 字节是**本地手拼**的（不复用 mock 的编码器）：
-//   两条独立构造撞同一个解码器，比"两边共用一份编码器"更能抓住形状写错。
+// 注意：这个文件里的 msync 字节是**本地手拼**的（不复用 mock 的编码器）：
+// 两条独立构造撞同一个解码器，比"两边共用一份编码器"更能抓住形状写错。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,9 +41,9 @@ import type { Transport } from '../src/mcloud/client.ts';
 
 const NOW = '2026-10-14T07:30:00.000Z'; // 东八区 15:30
 const LATER = '2026-10-14T07:31:00.000Z';
-const AUTH = 'Basic bW9iaWxlOjE5MTQyNDkyNzE2OnRva2Vu'; // mobile:13700137001:token
+const AUTH = 'Basic bW9iaWxlOjE5MTQyNDkyNzE2OnRva2Vu'; // mobile:13800013800:token
 
-// ── 本地手拼 msync（够 decoder 认出来就行；形状照抓包 §3.1）──────────────────
+// 本地手拼 msync（够 decoder 认出来就行；形状照抓包 §3.1）──────────────────
 
 function varint(n: number): number[] {
   const out: number[] = [];
@@ -60,11 +60,12 @@ const pbBytes = (num: number, body: number[]) => [...varint((num << 3) | 2), ...
 const utf8 = (s: string) => Array.from(new TextEncoder().encode(s));
 const toB64 = (bytes: number[]) => Buffer.from(Uint8Array.from(bytes)).toString('base64');
 
-/** `command=2`（弹幕）—— 文本在 MSync.9 → .2 → .6 → .4 → .2。
- *
- *  ⚠ `msgId` 用**19 位数字**（抓包里每条 cmd=2 都是这个形状）：那个字段的形状本身
- *  就是一条判据 —— 形如 `m-1` 的值会被解成"没有 msgId"，于是**不 ack**（不许编一个）。
- *  这条我在写测试时踩过：一开始用 `'m-1'`，assert 里那条 ack 就红了。 */
+/**
+ * `command=2`（弹幕）—— 文本在 MSync.9 → .2 → .6 → .4 → .2。
+ * 注意：`msgId` 用**19 位数字**（抓包里每条 cmd=2 都是这个形状）：那个字段的形状本身
+ * 就是一条判据 —— 形如 `m-1` 的值会被解成"没有 msgId"，于是**不 ack**（不许编一个）。
+ * 这条插件曾在写测试时已知问题：一开始用 `'m-1'`，assert 里那条 ack 就红了。
+ */
 function danmakuFrame(text: string, msgId = '1750000000000000001'): string {
   const content = pbBytes(4, pbBytes(2, utf8(text)));
   const message = [...pbBytes(1, utf8(msgId)), ...pbBytes(6, content)];
@@ -125,7 +126,7 @@ function commandOf(clientFrame: string): number {
   return -1;
 }
 
-// ── 夹具 ──────────────────────────────────────────────────────────────
+// 夹具
 
 interface SentWs {
   id: number;
@@ -136,17 +137,18 @@ interface OpenedWs {
   opts: { headers?: Record<string, string>; timeout_ms?: number; tls?: string };
 }
 
-/** 假的宿主长连接：按脚本吐帧。
- *
- *  `onEmpty`：
- *  * `'close'`（默认）—— 脚本演完就报 close。**让测试别在墙钟上等**，适合"脚本驱动"的用例。
- *  * `'timeout'` —— 一直回 timeout，让任务读满那一拍（**会真的等 ~1.6 秒**）。
- *    只有"窗口到点"那一条用它：用 close 收尾的话，断开原因会是 close 而不是窗口，
- *    那条断言就测不到"窗口到点**主动**断开"这件事了。 */
-let nextHandle = 7;   // ⚠ 必须**每个用例都不一样**：真宿主里句柄是每次 `ws_open` 递推的，
-                      //   而任务里"当前这条连接上的 listener"就是按 (句柄, 窗口起点) 认的
-                      //   —— 跨用例复用同一个号，会让第二个用例拿到上一个用例的状态机
-                      //   （表现为"PROVISION 没发出去"这种莫名其妙的现象）。
+/**
+ * 假的宿主长连接：按脚本吐帧。
+ * `onEmpty`：
+ * * `'close'`（默认）—— 脚本演完就报 close。**让测试别在墙钟上等**，适合"脚本驱动"的用例。
+ * * `'timeout'` —— 一直回 timeout，让任务读满那一拍（**会真的等 ~1.6 秒**）。
+ * 只有"窗口到点"那一条用它：用 close 收尾的话，断开原因会是 close 而不是窗口，
+ * 那条断言就测不到"窗口到点**主动**断开"这件事了。
+ */
+let nextHandle = 7;   // 注意：必须**每个用例都不一样**：真宿主里句柄是每次 `ws_open` 递推的，
+                      // 而任务里"当前这条连接上的 listener"就是按 (句柄, 窗口起点) 认的
+                      // —— 跨用例复用同一个号，会让第二个用例拿到上一个用例的状态机
+                      // （表现为"PROVISION 没发出去"这种莫名其妙的现象）。
 
 function fakeHost(
   script: readonly string[],
@@ -231,7 +233,7 @@ function fakeUpstream(over: { live?: boolean; chatRoomId?: string | null } = {})
           ];
       return { status: 200, headers: {}, body: JSON.stringify({ rtnCode: '0', rtnMsg: null, object: { dataList } }) };
     }
-    // ③ 取 WS 凭据（`userToken`）—— ⚠ 与门的 JWT **不是**同一枚
+    // ③ 取 WS 凭据（`userToken`）—— 注意：与门的 JWT **不是**同一枚
     if (req.url.includes('/api/user/customer/userToken')) {
       return {
         status: 200,
@@ -268,12 +270,13 @@ function deps(store: ReturnType<typeof memStore>, transport: Transport, host: Ho
   return { store, transport, host, nowIso, baseUrl: '', lateMs: 0 };
 }
 
-/** 把链推到"开始听"（每一步一次调用 —— 纪律在测试里也照做）。
- *
- *  ⚠ 步数**按状态推**而不是写死：链从 4 步长到 6 步（补了 `userToken` 与
- *  `member/apply`）时，写死 4 的写法会让所有用例一起红，而红的原因与它们要守的
- *  判据无关 —— 那种"改一处红一片"的测试很快就会被改成"随便多推几步"。
- *  这里按 `step` 判，`listen` / `done` 就停。 */
+/**
+ * 把链推到"开始听"（每一步一次调用 —— 纪律在测试里也照做）。
+ * 注意：步数**按状态推**而不是写死：链从 4 步长到 6 步（补了 `userToken` 与
+ * `member/apply`）时，写死 4 的写法会让所有用例一起红，而红的原因与它们要守的
+ * 判据无关 —— 那种"改一处红一片"的测试很快就会被改成"随便多推几步"。
+ * 这里按 `step` 判，`listen` / `done` 就停。
+ */
 async function advanceToListen(
   store: ReturnType<typeof memStore>,
   transport: Transport,
@@ -290,7 +293,7 @@ async function advanceToListen(
   return notes;
 }
 
-// ── ① 冷却：门关着时一发都不发 ──────────────────────────────────────────
+// ① 冷却：门关着时一发都不发
 
 test('门关着 ⇒ 记一次冷却，冷却期内**一发请求都不发**', async () => {
   const store = memStore();
@@ -332,7 +335,7 @@ test('冷却到点之后会重新检查（不是永远不看了）', async () =>
   assert.doesNotMatch(out.note, /之后再去看/);
 });
 
-// ── ② 没有聊天室就不开 WS ───────────────────────────────────────────────
+// ② 没有聊天室就不开 WS
 
 test('`chatRoomId` 是空/null ⇒ **不开 WS**，如实说"没有聊天室"', async () => {
   const store = memStore();
@@ -340,7 +343,7 @@ test('`chatRoomId` 是空/null ⇒ **不开 WS**，如实说"没有聊天室"', 
   const up = fakeUpstream({ live: true, chatRoomId: null });
   const f = fakeHost([]);
 
-  // ⚠ 推到有结论为止（链是 6 步：handshake/rooms/userToken/roomBeat/apply/open）
+  // 注意：推到有结论为止（链是 6 步：handshake/rooms/userToken/roomBeat/apply/open）
   let out = { ok: false, note: '' };
   for (let i = 0; i < 9; i += 1) {
     out = await runLiveListen(deps(store, up.transport, f.host));
@@ -366,7 +369,7 @@ test('roomBeat 是 **POST** 到 `/api/room/front/roomBeat`，房间号在 body �
   assert.match(beat.url, /\/api\/room\/front\/roomBeat$/);
 });
 
-// ── ③ `o` → PROVISION ──────────────────────────────────────────────────
+// ③ `o` → PROVISION
 
 test('收到 SockJS 的 `o` 之后才发 PROVISION（command=3），而且**只发一次**', async () => {
   const store = memStore();
@@ -384,12 +387,12 @@ test('收到 SockJS 的 `o` 之后才发 PROVISION（command=3），而且**只�
   const first = f.sent[0];
   assert.ok(first, '该发过东西');
   assert.equal(commandOf(first.text), 3, '第一帧必须是 PROVISION');
-  // ⚠ 只发一次：重复发会让服务端把同一条连接踢掉（mcloud 文件头那条注释）
+  // 注意：只发一次：重复发会让服务端把同一条连接踢掉（mcloud 文件头那条注释）
   const provisionCount = f.sent.filter((x) => commandOf(x.text) === 3).length;
   assert.equal(provisionCount, 1);
 });
 
-// ── ④ 弹幕文本进池 ─────────────────────────────────────────────────────
+// ④ 弹幕文本进池
 
 test('弹幕帧 ⇒ 文本解出来、**口令进池且来源是 `danmaku`**、并且回了 ack', async () => {
   const store = memStore();
@@ -428,7 +431,7 @@ test('观众在问「口令是什么」⇒ **不进池**（它是提问，不是
   assert.equal(pool.codes.length, 0, `提问不该进池：${JSON.stringify(pool.codes)}`);
 });
 
-// ── ⑤ 结束条件 ─────────────────────────────────────────────────────────
+// ⑤ 结束条件
 
 test('窗口到点 ⇒ **主动** `ws_close`，并把状态收尾成 done', async () => {
   const store = memStore();
@@ -453,7 +456,7 @@ test('窗口到点 ⇒ **主动** `ws_close`，并把状态收尾成 done', asyn
 });
 
 test('⚠ 连着但一帧都不来（90 秒零心跳）⇒ 不等满窗口，如实报听不到', async () => {
-  // 2026-11-24 现场：9 分钟只收到 1 帧（SockJS 的 `o`），连 `h` 心跳都没有 ——
+  // 故障现场：9 分钟只收到 1 帧（SockJS 的 `o`），连 `h` 心跳都没有 ——
   // 连接在、但服务端不喂数据（那一趟 HTTP 门同时 401，同一张票被拒）。
   const store = memStore();
   store.setState(STATE_AUTH, AUTH, NOW);
@@ -513,7 +516,7 @@ test('连上就断 ⇒ 只报"断了"，不把它当成"听完了"', async () =>
   assert.match(notes.join(' | '), /断/);
 });
 
-// ── 口子与常量 ─────────────────────────────────────────────────────────
+// 口子与常量
 
 test('WS 口子：默认是真主机，配了就换（拼出来的形状照抓包 §一）', async () => {
   const store = memStore();
@@ -545,8 +548,8 @@ test('一拍最多读 RECV_SLICE_MS 这么久（预算 2000ms 之内）', async 
 });
 
 test('链的顺序照 mcloud：换票 → **取 WS 凭据** → 问聊天室 → **进房间** → 才连 WS', async () => {
-  // ⚠ 这条是 2026-10-14 实机踩出来的次序：漏掉 userToken / member/apply 时
-  //   「连得上、心跳通、就是没有弹幕」—— 而 permille 顺序错了就是这个现象。
+  // 注意：该顺序来自实际环境验证：漏掉 userToken / member/apply 时
+  // 「连得上、心跳通、就是没有弹幕」—— 而 permille 顺序错了就是这个现象。
   const store = memStore();
   store.setState(STATE_AUTH, AUTH, NOW);
   const up = fakeUpstream({ live: true });
@@ -572,9 +575,9 @@ test('链的顺序照 mcloud：换票 → **取 WS 凭据** → 问聊天室 →
 });
 
 test('诊断口子：指定房间号 ⇒ **不走主播昵称那套判据**，直接听那一间', async () => {
-  // ⚠ 它存在的理由：`h`（SockJS 心跳）只在服务端静默满 25 秒后才发，正常那间房
-  //   一直有人说话 ⇒ 那个分支**走不到**（F-039 就这么"没复现"过一次）。
-  //   指定一间安静的房间就能把它逼出来 ⇒ 需要一个绕过"按昵称选房"的口子。
+  // 注意：它存在的理由：`h`（SockJS 心跳）只在服务端静默满 25 秒后才发，正常那间房
+  // 一直有人说话 ⇒ 那个分支**走不到**（F-039 就这么"没复现"过一次）。
+  // 指定一间安静的房间就能把它逼出来 ⇒ 需要一个绕过"按昵称选房"的口子。
   const store = memStore();
   store.setState(STATE_AUTH, AUTH, NOW);
   store.setState('mcloud.live.listen_room', '147849', NOW);
@@ -589,25 +592,25 @@ test('诊断口子：指定房间号 ⇒ **不走主播昵称那套判据**，�
 });
 
 test('收到 SockJS 心跳 `h` ⇒ **继续听**（不当收尾理由），并且记进读数', async () => {
-  // ⚠ 2026-10-14 实测：安静的房里 90 秒来 6 拍 `h`，我们一次不回，连接一直活着
-  //   ⇒ 原来那版"收到 h 就收尾"是白白丢掉听的时间。
+  // 注意： 验证：安静的房里 90 秒来 6 拍 `h`，插件一次不回，连接一直活着
+  // ⇒ 原来那版"收到 h 就收尾"是白白丢掉听的时间。
   const store = memStore();
   store.setState(STATE_AUTH, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   // 脚本：o → PROVISION 响应 → h → 再一条弹幕（证明 h 之后机器照常工作）
-  // ⚠ 用 `timeout` 档：脚本演完之后**不许 close** —— 否则"收尾原因 = 脚本演完了"会
-  //   盖住这条测试要守的东西（`h` 不会让窗口收尾）。代价是这一条要真的等满一拍（~1.6 秒）。
+  // 注意：用 `timeout` 档：脚本演完之后**不许 close** —— 否则"收尾原因 = 脚本演完了"会
+  // 盖住这条测试要守的东西（`h` 不会让窗口收尾）。代价是这一条要真的等满一拍（~1.6 秒）。
   const f = fakeHost(
     ['o', provisionAckFrame(), 'h', danmakuFrame('小红花口令：秋收万颗子')],
     'timeout',
   );
   const notes = await advanceToListen(store, up.transport, f.host);
-  // ⚠ `advanceToListen` 到 `listen` 就停（`h` 在它后面）⇒ 还要**再推一拍**
-  //   才会读到 `h` 与那条弹幕。
+  // 注意：`advanceToListen` 到 `listen` 就停（`h` 在它后面）⇒ 还要**再推一拍**
+  // 才会读到 `h` 与那条弹幕。
   notes.push((await runLiveListen(deps(store, up.transport, f.host))).note);
   const st = loadListenState(store);
-  // ⚠ 这一拍最后会因**窗口到点**收尾（测试里的窗口起点是写死的 `NOW`，早过期了）——
-  //   所以判据不是"还停在 listen"，而是"**收尾原因与 `h` 无关**"。
+  // 注意：这一拍最后会因**窗口到点**收尾（测试里的窗口起点是写死的 `NOW`，早过期了）——
+  // 所以判据不是"还停在 listen"，而是"**收尾原因与 `h` 无关**"。
   assert.ok(
     st?.closedReason === undefined || !st.closedReason.includes('心跳帧'),
     `不该因为 h 收尾：${String(st?.closedReason)} | ${notes.join(' | ')}`,
@@ -617,9 +620,9 @@ test('收到 SockJS 心跳 `h` ⇒ **继续听**（不当收尾理由），并�
 });
 
 test('门关着那条读数要带上"上次真探"的时刻（空闲日志去重之后，那一行必须能自证真探过）', async () => {
-  // ⚠ 2026-10-14 实机 soak：`live-listen` 每 10 秒醒一次，空闲时读数**一模一样**，
-  //   日志去重后一个 5 分钟窗口只剩一行 —— 如果那一行不带"真探时刻"，
-  //   "真探过"与"只是把旧读数重复一遍"在日志里**分不开**（我当时是靠数 ①/② 才分清的）。
+  // 注意： 实机 soak：`live-listen` 每 10 秒醒一次，空闲时读数**一模一样**，
+  // 日志去重后一个 5 分钟窗口只剩一行 —— 如果那一行不带"真探时刻"，
+  // "真探过"与"只是把旧读数重复一遍"在日志里**分不开**（当时是靠数 ①/② 才分清的）。
   const store = memStore();
   store.setState(STATE_AUTH, AUTH, NOW);
   const up = fakeUpstream({ live: false }); // 主播没在播 ⇒ 门关着那条分支

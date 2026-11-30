@@ -2,9 +2,9 @@
 //
 // # 三步（一次调用只走一步，状态落盘）
 //
-//   ① 问状态：`infoV3` → `receiveList`（待领清单）。空 → 收工（今天没得领）
-//   ② 清单有货、但本地队列是空的 → 把清单**抄进队列**（不取任何奖品）
-//   ③ 队列有货 → 取一条领（`receiveV3`），领完从队列里划掉
+// ① 问状态：`infoV3` → `receiveList`（待领清单）。空 → 收工（今天没得领）
+// ② 清单有货、但本地队列是空的 → 把清单**抄进队列**（不取任何奖品）
+// ③ 队列有货 → 取一条领（`receiveV3`），领完从队列里划掉
 //
 // 为什么"逐条独立"：原实现的注释写得清楚 —— `receiveList` 里每一条彼此无关，
 // 一条失败不该影响另一条（`tests.rs:1207` 附近还专门有个用例盯着这件事）。
@@ -13,14 +13,14 @@
 // # 两个必须照抄的细节
 //
 // * `cloudType` 缺省是**空串**（不是 0）：H5 写的是 `e.cloudType ?? ""`。
-//   0 是合法取值（当前可领取），缺省给 0 会被上游当成"要的是第 0 类"。
+// 0 是合法取值（当前可领取），缺省给 0 会被上游当成"要的是第 0 类"。
 // * `cloudType == 1` 是「延期领取」，走的是**另一口端点**：`receiveTaskExpansion`。
-//   它是 **GET**，而且 `h5(false, …)` → 不发 `isdeviceid`。
-//   ⚠️ 这一口最要紧的细节是 `acceptDate`：原实现查过原始响应，
-//   **两条真实账号的 `receiveList` 里都没有 `acceptDate` 这个字段**
-//   （只有 `cloudNum` / `cloudType`）⇒ 真实客户端发出去的是**裸 GET，一个参数都没有**。
-//   所以这里：没有 `acceptDate` 就什么都不带；**绝不能写成 `?acceptDate=`** ——
-//   原实现专门警告过「那是另一个请求」。
+// 它是 **GET**，而且 `h5(false, …)` → 不发 `isdeviceid`。
+// 注意：这一口最要紧的细节是 `acceptDate`：原实现查过原始响应，
+// **两条真实账号的 `receiveList` 里都没有 `acceptDate` 这个字段**
+// （只有 `cloudNum` / `cloudType`）⇒ 真实客户端发出去的是**裸 GET，一个参数都没有**。
+// 所以这里：没有 `acceptDate` 就什么都不带；**绝不能写成 `?acceptDate=`** ——
+// 原实现专门警告过「那是另一个请求」。
 //
 // 请求体逐字（`receive_v3_request`）：`{client:"app", cloudId, cloudType, deviceId}`，
 // 而且这一口是 `h5(true, …)` → **发 `isdeviceid`**。
@@ -34,12 +34,11 @@ import { loadSession } from '../../store/types.ts';
 
 /**
  * AI豆账目的三种类型 —— 抄自 `mcloud` 的 `app_signin::cloud_type`。
- *
- * ⚠ **这不是装饰**。`2`（下月可领取）在 H5 里只弹一句提示，**一个请求都不发**。
+ * 注意：**这不是装饰**。`2`（下月可领取）在 H5 里只弹一句提示，**一个请求都不发**。
  * 把它当"现在可领"去发 `receiveV3`，服务端会回 `{code:0, result:{receive:0}}`：
  * 看着是成功、实际一分没进账 —— 而旧代码还把队列里那条的 `cloudNum` 当成
  * "领到了"，于是每天日志都写「领取到 78 个云朵」，流水却一条没有
- * （用户 2026-10-19 报的就是这个）。
+ * （用户 报的就是这个）。
  */
 export const CLOUD_TYPE = {
   /** 当前可领取 ⇒ `receiveV3` */
@@ -50,10 +49,11 @@ export const CLOUD_TYPE = {
   NEXT_MONTH: 2,
 } as const;
 
-/** 领到几个 —— **只认响应里的 `result.receive`**，不从队列那一条猜。
- *
- *  参考实现（`mcloud` 的 `parse_receive_v3`）读的就是这个字段，
- *  缺了它算"解析失败"，而不是拿别的数顶上去。 */
+/**
+ * 领到几个 —— **只认响应里的 `result.receive`**，不从队列那一条猜。
+ * 参考实现（`mcloud` 的 `parse_receive_v3`）读的就是这个字段，
+ * 缺了它算"解析失败"，而不是拿别的数顶上去。
+ */
 export function receiveAmountOf(env: unknown): number | undefined {
   if (typeof env !== 'object' || env === null) return undefined;
   const r = (env as { result?: unknown }).result;
@@ -62,9 +62,10 @@ export function receiveAmountOf(env: unknown): number | undefined {
   return typeof n === 'number' ? n : undefined;
 }
 
-/** 队列项里的云朵数（没有就是 undefined）。
- *
- *  ⚠ 它只是**清单上标着多少**，不是"这一枪领到了多少" —— 两者别混用。 */
+/**
+ * 队列项里的云朵数（没有就是 undefined）。
+ * 注意：它只是**清单上标着多少**，不是"这一枪领到了多少" —— 两者别混用。
+ */
 function numOf(raw: unknown): number | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const n = (raw as { cloudNum?: unknown }).cloudNum;
@@ -101,43 +102,40 @@ function saveQueue(
   store.setState(STATE_QUEUE, JSON.stringify(q), nowIso);
 }
 
-/** 从清单项里取 `acceptDate`（**有才带**，没有就返回 undefined）。
- *
- *  实测的真实清单里没有这个字段 —— 所以缺省路径是"裸 GET"。
- *  写成空串会发出 `?acceptDate=`，那是**另一个请求**（原实现专门警告过）。 */
+/**
+ * 从清单项里取 `acceptDate`（**有才带**，没有就返回 undefined）。
+ * 验证的真实清单里没有这个字段 —— 所以缺省路径是"裸 GET"。
+ * 写成空串会发出 `?acceptDate=`，那是**另一个请求**（原实现专门警告过）。
+ */
 export function readAcceptDate(raw: unknown): string | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const v = (raw as Record<string, unknown>).acceptDate ?? (raw as Record<string, unknown>).accept_date;
   return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
 }
 
-/** ⚠ 614 / 615 **不是在限流**，是 `deviceId` 的问题 —— 别照着上游文案归类。
- *
- *  抓包实证（`mcloud-capture/docs/capture/app-signin-samples.txt` §4.2，2026-09-19
- *  账号 B，同一条请求只换 `deviceId` 一项）：
- *
- *  | `deviceId` | code | 上游 msg（**骗人的**） |
- *  |---|---|---|
- *  | 不带 | `615` | 活动太火爆啦，**兑换失败**，试试其他奖品吧 |
- *  | 长度对、只错一个字符 | `614` | 活动太火爆啦，**锁定失败**，试试其他奖品吧 |
- *  | 真实值（`B` + 88 字符 base64 ⇒ 64 字节） | `0` | 正常 |
- *
- *  而且那份**有效值不是登录时那个** `device_id`：mcloud 实测拿它去领回来的是 `614`
- *  （`signin.rs::h5_device_id` 的文档记了这次复现）—— 有效的那个要靠 **smid 指纹链**
- *  换回来，而本插件**没有实现那条链**。
- *
- *  ⇒ 这一族在"只有原生凭据 / 手工贴的会话"下**大概率就是领不了**，
- *  而界面看到的那句话（"活动太火爆"）会让人以为过会儿就好。
- *  翻出来，是为了让**参数问题**不再伪装成**稍后再试**。
- *
- *  2026-10-14 真机复现：换票建出来的会话没有 `deviceId` ⇒ 这一枪回的就是 `615`。 */
+/**
+ * 注意：614 / 615 **不是在限流**，是 `deviceId` 的问题 —— 别照着上游文案归类。
+ * 抓包实证（`mcloud-capture/docs/capture/app-signin-samples.txt` §4.2，2026-09-19
+ * 账号 B，同一条请求只换 `deviceId` 一项）：
+ * | `deviceId` | code | 上游 msg（**骗人的**） |
+ * | 不带 | `615` | 活动太火爆啦，**兑换失败**，试试其他奖品吧 |
+ * | 长度对、只错一个字符 | `614` | 活动太火爆啦，**锁定失败**，试试其他奖品吧 |
+ * | 真实值（`B` + 88 字符 base64 ⇒ 64 字节） | `0` | 正常 |
+ * 而且那份**有效值不是登录时那个** `device_id`：mcloud 验证拿它去领回来的是 `614`
+ * （`signin.rs::h5_device_id` 的文档记了这次复现）—— 有效的那个要靠 **smid 指纹链**
+ * 换回来，而本插件**没有实现该链路**。
+ * ⇒ 该协议族在"只有原生凭据 / 手工贴的会话"下**大概率就是领不了**，
+ * 而界面看到的那句话（"活动太火爆"）会让人以为过会儿就好。
+ * 翻出来，是为了让**参数问题**不再伪装成**稍后再试**。
+ * 2026-10-14 实际环境复现：换票建出来的会话没有 `deviceId` ⇒ 这一枪回的就是 `615`。
+ */
 export function explainReceiveFail(
   env: { code?: number | undefined } | undefined,
   raw: string,
 ): string | undefined {
-  // ⚠ 优先用信封里的数字码；**退路是从原话里抠** ——
-  // 真机上跑到这一枪时 `env` 往往是空的（`callOnce` 的失败形状只保证有字符串），
-  // 只认 `env.code` 的话这个钩子在真机上**一次都不会生效**（实测踩过）。
+  // 注意：优先用信封里的数字码；**退路是从原始文本里抠** ——
+  // 实际环境上跑到这一枪时 `env` 往往是空的（`callOnce` 的失败形状只保证有字符串），
+  // 只认 `env.code` 的话这个钩子在实际环境上**一次都不会生效**（验证已知问题）。
   let code = env?.code;
   if (typeof code !== 'number') {
     const m = /\bcode=(-?\d+)/.exec(raw);
@@ -176,9 +174,9 @@ export async function runReceive(deps: TaskDeps): Promise<TaskOutcome> {
   const hadQueue = queue.length > 0;
 
   // ①a 先把队头的「下月可领」摘掉，**不能让它把后面今天可领的挡住**。
-  //   现场（2026-10-20）：移动的队列是 `[下月 164, 今天可领 6]`，旧代码处理队头
-  //   直接返回 `skipped`，`drain` 见 `skipped` 就停 —— 后面那 6 个一个请求都没发，
-  //   日志却只说「下月可领取」。
+  // 故障现场：移动的队列是 `[下月 164, 今天可领 6]`，旧代码处理队头
+  // 直接返回 `skipped`，`drain` 见 `skipped` 就停 —— 后面那 6 个一个请求都没发，
+  // 日志却只说「下月可领取」。
   const nextMonth: ReceiveItem[] = [];
   while (queue.length > 0 && queue[0]!.cloudType === CLOUD_TYPE.NEXT_MONTH) {
     nextMonth.push(queue[0]!);
@@ -242,6 +240,7 @@ export async function runReceive(deps: TaskDeps): Promise<TaskOutcome> {
         // 原实现是 h5(false, …)：这一口不发 isdeviceid
         isDeviceId: false,
         stateKey: STATE_RECEIVE,
+        replayOnAuthError: true,
       },
       (env) => ({
         ok: true,
@@ -264,14 +263,18 @@ export async function runReceive(deps: TaskDeps): Promise<TaskOutcome> {
       method: 'POST',
       body: receiveV3Body(item.recordId, item.cloudType, session.deviceId ?? ''),
       stateKey: STATE_RECEIVE,
-      // 615/614 的原话是"活动太火爆啦"，而真相是 deviceId 的事 —— 翻成人话
+      replayOnAuthError: true,
+      retryRequest: (fresh) => ({
+        body: receiveV3Body(item.recordId, item.cloudType, fresh.deviceId ?? ''),
+      }),
+      // 615/614 的原始文本是"活动太火爆啦"，而真相是 deviceId 的事 —— 翻成人话
       explainFail: explainReceiveFail,
     },
     (env) => {
       const got = receiveAmountOf(env);
       const snapshot = { item: item.raw, result: env.result ?? null };
-      // ⚠ 数量**只认响应**。旧代码拿队列那一条的 `cloudNum` 顶上，于是
-      //   "清单上标着 78"被说成了"领到了 78"—— 而响应里其实是 `receive: 0`。
+      // 注意：数量**只认响应**。旧代码拿队列那一条的 `cloudNum` 顶上，于是
+      // "清单上标着 78"被说成了"领到了 78"—— 而响应里其实是 `receive: 0`。
       if (got === undefined) {
         return {
           ok: false,

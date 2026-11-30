@@ -1,6 +1,6 @@
 // 「许愿活动」领抽奖码（`src/mcloud/tasks/wishCodes.ts`）。
 //
-// 判据都来自真号实测（2026-11-27）：
+// 判据都来自真号验证：
 // - `task/list` 是 **GET**，且**必须**带 `platform/appVersion/channel`（少了回 404，不是 401）；
 // - 每条任务带 `autoAdvanceable` / `clickAdvance` 两个上游自己标的布尔；
 // - `task/auto-advance` 回 `{code:0,result:{advancedTasks:[{taskCode,…}]}}`。
@@ -209,9 +209,11 @@ test('没有会话 ⇒ 明说"票没换成"，不发请求', async () => {
   assert.equal(sent.length, 0);
 });
 
-// ── 豆换码（缺省关：花的是用户的豆）──────────────────────────────────
+// 豆换码（已整个移除）────────────────────────────────────────────
 
-test('豆换码**缺省关**：开关没开时，一发都不发（哪怕余额够）', async () => {
+test('豆换码那一路已删：**任何情况下都不发** `cloud-exchange` 请求', async () => {
+  // 它花的是用户自己的 AI豆，而界面上已经没有入口了 —— 留着后端就是"没有开关的花钱路径"。
+  // 这条钉住"删干净"：跑多少趟都不许再碰那一发。
   const { deps, sent } = harness((url) => {
     if (url.includes('task/list')) {
       return { code: 0, result: { tasks: [{ taskId: 1004, taskState: 'FINISH', autoAdvanceable: false, clickAdvance: false }] } };
@@ -219,46 +221,14 @@ test('豆换码**缺省关**：开关没开时，一发都不发（哪怕余额�
     return { code: 0, result: {} };
   });
   await runWishCodes(deps);
-  assert.equal(sent.filter((x) => /cloud-exchange/.test(String(x.url))).length, 0, '缺省关就别碰豆');
-});
-
-test('开了豆换码 + 余额够 ⇒ 换一张，并说清扣了多少豆', async () => {
-  const { deps, sent, store } = harness((url) => {
-    if (url.includes('task/list')) {
-      return { code: 0, result: { tasks: [{ taskId: 1004, taskState: 'FINISH', autoAdvanceable: false, clickAdvance: false }] } };
-    }
-    if (url.includes('cloud-exchange/info')) {
-      return { code: 0, result: { cost: 300, remaining: 9, balance: 10843, canExchange: true } };
-    }
-    if (url.includes('cloud-exchange')) return { code: 0, result: {} };
-    return { code: 0, result: {} };
-  });
-  const { setWishExchangeEnabled } = await import('../src/mcloud/tasks/wishCodes.ts');
-  setWishExchangeEnabled(store, true, NOW);
-  const r = await runWishCodes(deps);
-  assert.equal(r.ok, true);
-  assert.match(r.note, /豆换码\(-300豆\)/, r.note);
-  assert.equal(sent.filter((x) => String(x.url).endsWith('/cloud-exchange')).length, 1, '只换一张');
-});
-
-test('余额不够 / 不能换 ⇒ 如实说，不发写请求', async () => {
-  for (const [info, want] of [
-    [{ cost: 300, remaining: 9, balance: 100, canExchange: true }, /豆不够换码/],
-    [{ cost: 300, remaining: 0, balance: 10843, canExchange: false }, /换不了/],
-  ] as const) {
-    const { deps, sent, store } = harness((url) => {
-      if (url.includes('task/list')) {
-        return { code: 0, result: { tasks: [{ taskId: 1004, taskState: 'FINISH', autoAdvanceable: false, clickAdvance: false }] } };
-      }
-      if (url.includes('cloud-exchange/info')) return { code: 0, result: info };
-      return { code: 0, result: {} };
-    });
-    const { setWishExchangeEnabled } = await import('../src/mcloud/tasks/wishCodes.ts');
-    setWishExchangeEnabled(store, true, NOW);
-    const r = await runWishCodes(deps);
-    assert.match(r.note, want, r.note);
-    assert.equal(sent.filter((x) => String(x.url).endsWith('/cloud-exchange')).length, 0, '不该发写请求');
-  }
+  assert.equal(
+    sent.filter((x) => /cloud-exchange/.test(String(x.url))).length,
+    0,
+    '这个接口不该再被调用',
+  );
+  // 源码里也不许再出现（防"顺手加回来"）
+  const src = (await import('node:fs')).readFileSync('src/mcloud/tasks/wishCodes.ts', 'utf8');
+  assert.equal(/cloud-exchange/.test(src), false, '兑换的请求构造应该整段删掉');
 });
 
 test('快照：每趟都要落一份（界面读它，不发请求）', async () => {
@@ -285,7 +255,7 @@ test('跑完一趟后快照里就是那句结论（不是上一次的旧话）',
 });
 
 test('「心愿记录不存在，请先许愿」不算失败 —— 那是用户还没参加活动', async () => {
-  // 真号现场（2026-11-27，`19****16` 没许愿）：两条 page/click 都回这句，
+  // 真实账号故障现场（未许愿）：两条 page/click 都回这句，
   // 整趟被染成 `[fail]` —— 看起来像插件坏了。
   const { deps } = harness((url) => {
     if (url.includes('task/list')) {

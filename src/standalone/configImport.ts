@@ -2,16 +2,16 @@
 //
 // # 为什么要有它
 //
-// 用户口径（2026-11-19）：旧配置「可以使用命令/导出的函数调用，迁移到新的文件」。
+// 旧配置「可以使用命令/导出的函数调用，迁移到新的文件」。
 // 也就是说 CLI 不该长期同时认两种格式 —— 旧格式是**迁移源**，不是第二份真值。
 //
 // 搬什么、搬到哪：
 //
 // ```text
-//   caiyun[].auth / nickname / label / disabled   → shared.json 的 mcloud.accounts（账号表，契约不变）
-//   红包派对.开启 / 算力大作战                      → 账号状态（老语义，一行不改）
-//   standalone.http.{timeoutMs,insecure,followRedirects,proxy} → config.json 的 cli.http.*
-//   standalone.ws.{timeoutMs,insecure}                         → config.json 的 cli.ws.*
+// caiyun[].auth / nickname / label / disabled → shared.json 的 mcloud.accounts（账号表，契约不变）
+// 红包派对.开启 / 算力大作战 → 账号状态（老语义，一行不改）
+// standalone.http.{timeoutMs,insecure,followRedirects,proxy} → config.json 的 cli.http.*
+// standalone.ws.{timeoutMs,insecure} → config.json 的 cli.ws.*
 // ```
 //
 // # 幂等
@@ -63,7 +63,7 @@ export async function importLegacyConfig(opts: ImportOptions): Promise<ImportRes
   });
   raw.ensureSchema();
   // ① 先把用户配置统一一遍（空目录 ⇒ 写默认值；已有统一文件 ⇒ 空转）。
-  //    `--dry-run` **不写**：那一步本身就是一次落盘。
+  // `--dry-run` **不写**：那一步本身就是一次落盘。
   const uni = opts.dryRun === true
     ? { backupDir: '' }
     : migrateUserConfig(raw, new Date().toISOString());
@@ -71,12 +71,12 @@ export async function importLegacyConfig(opts: ImportOptions): Promise<ImportRes
   if (port === undefined) throw new Error('这个 store 没有 userConfig 端口');
 
   // ② 解析 + 落地都走**业务层那一份**（`mcloud/legacyImport.ts`）——
-  //    面板的「导入旧配置」用的是同一个 `parseLegacyAsign` / `applyLegacyImport`，
-  //    两端不许各写一份映射（R3）。
+  // 面板的「导入旧配置」用的是同一个 `parseLegacyAsign` / `applyLegacyImport`，
+  // 两端不许各写一份映射（R3）。
   const plan = planFromSeedableConfig(cfg);
   const settings: string[] = [];
-  // 账号级开关单独列出来：用户点「先看看会搬什么」时，最想确认的就是"我那几族开着的会不会丢"。
-  // （2026-11-26 实测：dry-run 只说"账号表 1 个"，开关一个字没提，而它们其实会写进账号袋。）
+  // 账号级开关单独列出来：用户点「先看看会搬什么」时，最想确认的就是"相关任务族开着的会不会丢"。
+  // （验证：dry-run 只说"账号表 1 个"，开关一个字没提，而它们其实会写进账号袋。）
   const switches: string[] = [];
   switches.push(...describePlanSwitches(plan));
   if (opts.dryRun !== true) {

@@ -3,7 +3,7 @@
 // 端点：`GET /ycloud/signin/public/record?marketname=…&type=…&pageNumber=…&pageSize=…`
 // 参数逐字抄自 `mcloud-tasks/src/signin.rs:723`：`prize_record_request(MARKET_NAME, 1, 1, 10)`
 // —— 也就是 **type=1、第 1 页、每页 10 条**。
-// （我一开始按「待领取」猜 `type=0` / 每页 100 ✗，查了调用点才发现是 1 / 10。）
+// （早期按「待领取」猜 `type=0` / 每页 100，查了调用点才发现是 1 / 10。）
 //
 // 只读、无需设备号、`isdeviceid` 不发（原实现是 `h5(false, …)`）。
 

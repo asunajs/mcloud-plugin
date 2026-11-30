@@ -1,9 +1,9 @@
 // 小红花协议层（`liveFlower.ts`）—— 逐条对着 `live_flower.rs` 的实拍表核。
 //
 // 这里守的是**最容易写歪**的三件事：
-//   · 四个请求的"请求体形态"**各不相同**（`draw`/`give` 是**无 body、无 content-type**）
-//   · 口令走 **query**，且是中文 ⇒ 必须百分号编码
-//   · 业务码**只判等**，而且 `200118`（本场已结束）**不是**"口令无效"
+// · 四个请求的"请求体形态"**各不相同**（`draw`/`give` 是**无 body、无 content-type**）
+// · 口令走 **query**，且是中文 ⇒ 必须百分号编码
+// · 业务码**只判等**，而且 `200118`（本场已结束）**不是**"口令无效"
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,8 +35,8 @@ test('请求体形态：四个端点**各不相同**（"POST 就该有 JSON body
   const ui = userInfoRequest();
   assert.equal(ui.method, 'POST');
   assert.equal(ui.body, '{}');
-  // ⚠ 真实现**没有** content-type（模块文档写着 application/json，但代码里没设）。
-  // 2026-10-13 用真实现自己的请求对象对拍出来的。
+  // 注意：真实现**没有** content-type（模块文档写着 application/json，但代码里没设）。
+  // 用真实现自己的请求对象对拍出来的。
   assert.equal(ui.headers['content-type'], undefined, 'user/info 不该带 content-type');
 
   const j = journalingRequest(JOURNALING_EVENTS[0]!);
@@ -48,7 +48,7 @@ test('请求体形态：四个端点**各不相同**（"POST 就该有 JSON body
   );
   assert.equal(j.body, `module=uservisit&optkeyword=National_LiveRoomFeedback_pv&sourceid=1007&marketName=National_LiveRoomFeedback`);
 
-  // ⚠ 这两个是**无 body**（实拍 content-length: 0、无 content-type）。
+  // 注意：这两个是**无 body**（实拍 content-length: 0、无 content-type）。
   // 带上 `{}` 会多出两个字节和一个 content-type —— 而"照抄原实现"恰好是对的。
   for (const [name, r] of [
     ['firstParticipate/give', firstParticipateGiveRequest()],
@@ -81,7 +81,7 @@ test('这一族共用的头：activityid 是**签到族那个**、UA 是小红�
   // Referer 是**小红花活动页**，带 targetSourceId=001005
   assert.ok(r.headers.Referer!.startsWith('https://m.mcloud.139.com/portal/yunClound/index.html?path=National_LiveRoomFeedback'));
   assert.ok(r.headers.Referer!.includes('targetSourceId=001005'), '直播侧那个是 017027，别混');
-  // ⚠ 这一族**不带**签到族那套签名头（见 liveDraw.ts 文件头）
+  // 注意：该协议族**不带**签到族那套签名头（见 liveDraw.ts 文件头）
   assert.equal(r.headers['x-signature'], undefined);
   assert.equal(r.headers.cookie, undefined);
 });
@@ -103,7 +103,7 @@ test('判定：成功要 `code===0` **且** result 在（只有 code 不算成�
   assert.equal(ok.result!.flowerNum, 10);
   assert.equal(ok.result!.prizeName, '小红花');
 
-  // ⚠ 只有 code 没有 result ⇒ 拿不到"换到几朵" ⇒ 不能记成一次成功
+  // 注意：只有 code 没有 result ⇒ 拿不到"换到几朵" ⇒ 不能记成一次成功
   assert.equal(classifyDraw(env(0, undefined)).kind, 'unparsable');
   assert.equal(classifyDraw(undefined).kind, 'unparsable');
 });
@@ -147,16 +147,16 @@ test('人话：没领到的一律带原因，不许只写"失败"', async () => 
 test('余额：`flowerCnt` **必须**在 —— 缺了是 undefined，不是 0', async () => {
   assert.equal(parseBalance(env(0, { flowerCnt: 235 })), 235);
   assert.equal(parseBalance(env(0, { flowerCnt: '235' })), 235, '字符串数字也认');
-  // ⚠ 静默成 0 会让"余额从 235 变成 0"看起来像一次正常读数
+  // 注意：静默成 0 会让"余额从 235 变成 0"看起来像一次正常读数
   assert.equal(parseBalance(env(0, {})), undefined);
   assert.equal(parseBalance(env(0, 0)), undefined);
   assert.equal(parseBalance(undefined), undefined);
 });
 
 test('⚠ baseUrl 必须能把这族的源**整个换掉**（否则"指到 mock"对它无效）', async () => {
-  // 这条是踩出来的：第一版把真上游写死在构造器里，于是本地 E2E 里那几步
+  // 这条是踩出来的：早期实现把真上游写死在构造器里，于是本地 E2E 里那几步
   // **真的打到了 m.mcloud.139.com**（拿假 jwt 被 90001 挡下，没碰到账号，
-  // 但"CI 全程只打 mock"这条纪律已经破了）。真机上出这种错就是污染真环境。
+  // 但"CI 全程只打 mock"这条纪律已经破了）。实际环境上出这种错就是污染真环境。
   const base = 'http://127.0.0.1:19040';
   assert.equal(userInfoRequest(base).url, `${base}/ycloud/liveRoomFeedback/user/info`);
   assert.equal(drawRequest('X', base).url, `${base}/ycloud/liveRoomFeedback/redFlower/draw?code=X`);

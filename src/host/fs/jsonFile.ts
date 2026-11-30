@@ -61,10 +61,10 @@ export class JsonFile<T> {
     const text = JSON.stringify(data);
     writeFileSync(tmp, text);
     try {
-      // ⚠ chmod 要在 **rename 之前**对 tmp 做：rename 之后那几百毫秒窗口里
-      //   文件里已经是凭据（会话 cookie / jwttoken），而 0644 的 tmp 谁都能读；
-      //   要是进程崩在 write 与 chmod 之间，tmp 会**永久**以 0644 留在目录里
-      //   （findings F-145）。
+      // 注意：chmod 要在 **rename 之前**对 tmp 做：rename 之后那几百毫秒窗口里
+      // 文件里已经是凭据（会话 cookie / jwttoken），而 0644 的 tmp 谁都能读；
+      // 要是进程崩在 write 与 chmod 之间，tmp 会**永久**以 0644 留在目录里
+      // （findings F-145）。
       chmodSync(tmp, 0o600);
     } catch {
       /* 某些文件系统不支持 chmod：不该因此写不进去 */
@@ -89,10 +89,11 @@ export class JsonFile<T> {
   }
 }
 
-/** 目录锁：mkdir 是原子的（存在就失败），比"读文件再写 pid"可靠。
- *
+/**
+ * 目录锁：mkdir 是原子的（存在就失败），比"读文件再写 pid"可靠。
  * 为什么不用文件锁：LLRT 没有 openSync(…, 'wx')，也就没有 O_EXCL。
- * 为什么要有超时：面板崩了/被 kill 之后锁目录会留下 —— 不设超时就是永久锁死。 */
+ * 为什么要有超时：面板崩了/被 kill 之后锁目录会留下 —— 不设超时就是永久锁死。
+ */
 export function withLock<T>(
   dir: string,
   fn: () => T,

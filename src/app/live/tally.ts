@@ -1,23 +1,23 @@
 // 一趟直播的**收尾统计** —— 按账号算，并且按「没领到」的原因分档。
 //
-// 用户口径 2026-11-19：「**已经领取过不是错误；没有口令、口令错误才是错误**」。
+// 「**已经领取过不是错误；没有口令、口令错误才是错误**」。
 //
 // 以前只有一个判据：`didWork === false` 就不算「好了」。于是：
-//   · 这个号今天已经领过了（正常收尾）⇒ 也被排除 ⇒ 「2/3 个账号好了」的 WARN；
-//   · 而「一步没做」（票坏了 / 状态机卡住）和「已经领过」在日志上长得一样。
+// · 这个号今天已经领过了（正常收尾）⇒ 也被排除 ⇒ 「2/3 个账号好了」的 WARN；
+// · 而「一步没做」（票坏了 / 状态机卡住）和「已经领过」在日志上长得一样。
 //
 // 现在分开：**已经领过算好了**，只有「没口令 / 口令无效 / 真没做成」才算没成。
-// ⚠ 别退回「一步没做也算 N/N 好了」：2026-11-16 现场就是三个号一步没做、日志写
-//   「3/3 个账号好了」—— 那种原因落在 `other`，仍然不算好。
+// 注意：别退回「一步没做也算 N/N 好了」： 故障现场就是三个号一步没做、日志写
+// 「3/3 个账号好了」—— 那种原因落在 `other`，仍然不算好。
 
 import { idleReason } from '../../mcloud/tasks/stepLog.ts';
 import type { LineLevel } from '../../mcloud/tasks/stepLog.ts';
 
-/** 一个账号这一趟的结论（与 `app/live/draw.ts::drawOnce` 同形）。 */
+/** 一个账号在本次运行的结论（与 `app/live/draw.ts::drawOnce` 同形）。 */
 export interface AcctResult {
   ok: boolean;
   note: string;
-  /** 这一趟有没有**真的发请求**（`false` = 状态机说没得做）。 */
+  /** 本次运行有没有**真的发请求**（`false` = 状态机说没得做）。 */
   didWork?: boolean;
 }
 
@@ -39,8 +39,8 @@ export function liveTally(results: readonly AcctResult[]): Tally {
   let bad = 0;
   const badNotes: string[] = [];
   for (const r of results) {
-    // ⚠ 先看 `ok`：真失败（上游 500 / 链断在半路）时 `didWork` 仍是 true
-    //   （确实发了请求），只看 `didWork` 会把它算成「好了」—— 假绿灯。
+    // 注意：先看 `ok`：真失败（上游 500 / 链断在半路）时 `didWork` 仍是 true
+    // （确实发了请求），只看 `didWork` 会把它算成「好了」—— 假绿灯。
     if (r.ok === false) {
       bad++;
       badNotes.push(r.note);

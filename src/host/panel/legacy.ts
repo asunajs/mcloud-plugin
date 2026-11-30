@@ -4,7 +4,7 @@
 // 之后所有读写都走文件（见 host/fs/fileStore.ts 文件头）。
 //
 // 为什么不能不做：老用户的账号、凭据、口令池、打卡记录都在那张表里；
-// 不做导入 = 让他们重新登录一遍。
+// 不导入旧配置时，用户必须重新登录。
 
 import { logTo } from '../../ports/log.ts';
 import { io } from '../../ports/io.ts';
@@ -12,16 +12,16 @@ import type { RunRecord } from '../../store/types.ts';
 import { importLegacyRows } from '../fs/importLegacy.ts';
 
 function rowsOf(v: unknown): Record<string, unknown>[] | null {
-  // ⚠ 面板的 `sqlite_query_sync` 回的是 **`{ rows, truncated }`**，不是裸数组
-  //   （见 panel 的 `db_query`）。2026-11-16 就是按裸数组写的 ⇒ 搬了 0 条、
-  //   而且因为它"看起来像没旧数据"，一声不响。
+  // 注意：面板的 `sqlite_query_sync` 回的是 **`{ rows, truncated }`**，不是裸数组
+  // （见 panel 的 `db_query`）。 就是按裸数组写的 ⇒ 搬了 0 条、
+  // 而且因为它"看起来像没旧数据"，一声不响。
   if (Array.isArray(v)) return v as Record<string, unknown>[];
   if (v !== null && typeof v === 'object' && Array.isArray((v as { rows?: unknown }).rows)) {
     return (v as { rows: Record<string, unknown>[] }).rows;
   }
-  // 宿主失败时是 `{error}`（不是抛）。⚠ 表不存在也是这一档，但**库被锁 / IO 错**
+  // 宿主失败时是 `{error}`（不是抛）。注意：表不存在也是这一档，但**库被锁 / IO 错**
   // 也是这一档 —— 静默当"没有旧数据"的话，失败会被 meta.json **永久化**（再也不
-  // 会重试）。至少把原话报出来，别"搬了 0 条、一声不响"（F-142 的教训差一个形状）。
+  // 会重试）。至少把原始文本报出来，别"搬了 0 条、一声不响"（F-142 的教训差一个形状）。
   // 待办（F-145）：只有认得出"no such table"这类才算真没旧数据；其余不该写 meta，
   // 留到下次启动重试。要认那种形状得先知道面板回的确切错误串。
   if (v !== null && typeof v === 'object' && 'error' in v) {

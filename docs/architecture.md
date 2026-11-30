@@ -1,7 +1,7 @@
 # 架构：一份异步核心，两个宿主
 
 > 这份是**现状的骨架**（不是业务规格）。业务口径看 `live-spec.md` / `prize-claim.md` /
-> `task-state.md`；历史与踩坑看 `findings.md`；这一轮为什么要重构看 `refactor-plan.md`。
+> `task-state.md`；历史与故障证据见 `findings.md`；重构动因见 `refactor-plan.md`。
 
 ## 1. 一句话
 
@@ -11,33 +11,29 @@
 
 ## 2. 分层与 import 规则
 
-    src/                         ← **现状**（下面 §2.1 是"最终想长成的样子"）
-      mcloud/      业务：协议（签名/信封/H5）、登录、口令池、每条任务的步骤与运行记录
-      app/routes/  路由：原来 mcloud/routes.ts 那 3400 行，按界面块拆成一堆组文件
-      app/live/    直播那条任务的一次运行：collect（收口令）/ draw（按账号领）/ run（编排+日志）
-      app/daily/   日常那条任务的一次运行：run（逐账号跑 + 日志 + 运行记录 + 推送）
-      app/exchange/ 兑换那条任务的一次运行：run（按计划分发 + 日志 + 记录 + 推送）
-      store/       状态语义：键的作用域（哪个键跟账号、哪个是全局）、账号袋
-      ports/       端口接口：io（fetch/sql/smtp/ws）/ log / panel / ws
-      host/
-        panel/    `panel:host` 的唯一使用者；四个插件的注册、路由分派、任务合成
-        fs/       FileStore —— 面板与 Node CLI 共用的 JSON 存储
-      entries/     四个薄入口（名字 + cron + budget，其余交给 mcloud/app）
-                   register.ts：三条任务共用的开场（建 store → 并配置 → 算预算 → 注册 → 写卡片）
-      standalone/  Node CLI（mcloud-sign 与那几个子命令）
-      types/       `panel:host` 的 `declare module`
+  src/ ← **当前布局**（§2.1 为目标形态）
+  mcloud/ 业务：协议（签名/信封/H5）、登录、口令池、每条任务的步骤与运行记录
+  app/routes/ 路由：原来 mcloud/routes.ts 那 3400 行，按界面块拆成一堆组文件
+  app/live/ 直播任务的一次运行：collect（监听口令）/ draw（按账号领取）/ run（编排与日志）
+  app/daily/ 日常那条任务的一次运行：run（逐账号跑 + 日志 + 运行记录 + 推送）
+  app/exchange/ 兑换那条任务的一次运行：run（按计划分发 + 日志 + 记录 + 推送）
+  store/ 状态语义：键的作用域（哪个键跟账号、哪个是全局）、账号袋
+  ports/ 端口接口：io（fetch/sql/smtp/ws）/ log / panel / ws
+  host/
+  panel/ `panel:host` 的唯一使用者；四个插件的注册、路由分派、任务合成
+  fs/ FileStore —— 面板与 Node CLI 共用的 JSON 存储
+  entries/ 四个薄入口（名字 + cron + budget，其余交给 mcloud/app）
+  register.ts：三条任务共用的开场（建 store → 并配置 → 算预算 → 注册 → 写卡片）
+  standalone/ Node CLI（mcloud-sign 与那几个子命令）
+  types/ `panel:host` 的 `declare module`
 
-### 2.1 最终形态（还没搬完，别照着找文件）
+### 2.1 历史目标形态（与当前布局不同）
 
-    src/
-      core/        现在的 src/mcloud/（协议 + 业务）
-      app/         现在的 src/app/routes/ 之外再加：runTask.ts（统一 runner）
-      present/     文案 / 级别 / 去重 / tally —— 现在散在 mcloud/ 各处的"人话"
-      host/cli/    现在叫 src/standalone/
-
-> 为什么现在不一次搬完：`mcloud/` 里 140 多个文件互相 import，改目录名一次就是几千行
-> diff，而 P3（同步 → 异步）本来就要把这些文件再动一遍。**先做 P3，再搬目录** ——
-> 否则同一批文件要改两次，中间还要重新验证。
+  src/
+  core/ 现在的 src/mcloud/（协议 + 业务）
+  app/ 现在的 src/app/routes/ 之外再加：runTask.ts（统一 runner）
+  present/ 用户可读文案 / 级别 / 去重 / tally —— 当前分布在 mcloud/ 各模块
+  host/cli/ 现在叫 src/standalone/
 
 | # | 规则 | 谁在守 |
 |---|---|---|
@@ -54,16 +50,16 @@
 
 ## 3. 存储：本地 JSON（含凭据）
 
-    <store>/
-      config.json                 ★**唯一用户配置文件**（见 §3.1）
-      meta.json                   schema 版本 / 插件版本 / 创建时间（存在 = 已初始化过）
-      shared.json                 运行时状态：账号表、口令池、环形日志、session…
-      state/<acct>.json           账号袋（一个号一个文件，里面的键名与实现无关）
-      runs/<plugin>.json          运行记录（写者唯一：四个插件各写各的）
-      backup/                     迁移前的一次性快照（config-migration-* / config-import-*）
+  <store>/
+  config.json ★**唯一用户配置文件**（见 §3.1）
+  meta.json schema 版本 / 插件版本 / 创建时间（存在 = 已初始化过）
+  shared.json 运行时状态：账号表、口令池、环形日志、session…
+  state/<acct>.json 账号袋（一个号一个文件，里面的键名与实现无关）
+  runs/<plugin>.json 运行记录（写者唯一：四个插件各写各的）
+  backup/ 迁移前的一次性快照（config-migration-* / config-import-*）
 
-- **账号袋为什么不按插件拆文件**：拆了要先有一张"每个键归谁"的 owner 表，
-  收益只是少几次短锁 —— 先把"别再每次一个线程"做掉，这件事留到真需要时。
+- **账号袋不按插件拆分文件**：拆分需要先维护“每个键归谁”的归属表，
+  收益仅是减少少量短锁。当前保持单文件，待并发证据表明确有必要时再调整。
 - **环形日志与全局键在 `shared.json`**：四个插件都会写（日志每行一次），
   所以写一律过目录锁；读不加锁（原子 rename 保证读到完整文件）。
 - **凭据也在这些文件里** ⇒ 每次写后 `chmodSync(0o600)`。
@@ -97,7 +93,7 @@
   "live": { "listen_seconds": 600 },
   "push": { "config": {}, "rules": [], "bindings": {} },
   "cli": { "http": { "timeout_ms": 20000 } },
-  "accounts": { "138***8000": { "listen_seconds": 300, "listen_room": 147606 } }
+  "accounts": { "1XX****": { "listen_seconds": 300, "listen_room": 147606 } }
 }
 ```
 
@@ -108,19 +104,19 @@
 * **哪些键归它**：`src/store/userConfigKeys.ts` 的 `CONFIG_BINDINGS` —— 一张表说了算。
   那些键**不在** `KEY_SCOPE` 里出现，`scopeOf()` 先查绑定表并返回 `'config'`。
 * **调用点不用改**：`scoped()` 的 `getState/setState` 照旧，物理位置由路由层决定。
-  裸 store 上写配置键**直接抛错**（`assertNotConfigKey`）—— 免得又造出第二个家。
+  裸 store 上写配置键**直接抛错**（`assertNotConfigKey`），避免产生第二份配置。
 * **不必重载插件**：`JsonFile` 按 `mtime+size` 失效缓存 ⇒ 面板保存之后，插件**下一次读**
   就是新值（以前要等面板重载那个插件）。
 * **子任务开关是"两层"的**：账号级那格在**账号袋**（`mcloud.task.<id>.on`，`'1'`/`'0'`，
   空串 = 没设过），公共默认在 `config.json`（`task_signin` … `task_tokenpk` / `task_play_ai`）。
   取值顺序 **账号 > 公共 > 缺省**（`src/mcloud/tasks/taskSwitches.ts`）。为什么不把账号级
-  也塞进 `config.json`：它是"这个号的属性"，与 `shared.json` 里其它按账号的东西同源；
+  也塞进 `config.json`：它是账号属性，与账号袋中的其它按账号状态同源；
   塞进配置就要为每个号开一个 `accounts.<id>.*` 分支，而账号是会删会加的。
   老键 `mcloud.redpack.enabled` / `mcloud.tokenpk.enabled` 在加载时**一次性**搬到
   `mcloud.task.<id>.on`（值归一、旧键置空、幂等），之后不再参与判定。
 * **面板清单**只有 `mcloud` 声明 `config.fields`（日常预算 / 定时抢兑）。六个子任务开关的
   公共默认**不在**清单里 —— 它们的入口与账号级那一半同在插件页的账号工具栏（「公共默认」），
-  一个功能不跨两个界面（2026-11-25 用户口径）；存储仍是这份 `config.json` 的 `task_*`。
+  同一功能只保留一个配置入口；存储仍是这份 `config.json` 的 `task_*`。
   `mcloud-daily` / `mcloud-exchange` / `mcloud-live` **不再有配置表单** —— 同一格设置
   不会再有四个入口。面板机制要求文件存在的话也无所谓：那三份 `config.json` 从此没人读。
 * **迁移**：第一次加载把旧来源合进来，然后**删掉**旧 state 键（`shared.json` / 账号袋），
@@ -140,13 +136,13 @@
 
 ## 4. 产物
 
-    dist/panel-llrt/            面板（4 个插件 + 4 份清单 + mcloud.webui/）
-      mcloud/                   （目录式插件时）唯一的共用核心
-    dist/standalone/            CLI（mcloud-sign）
+  dist/panel-llrt/ 面板（4 个插件 + 4 份清单 + mcloud.webui/）
+  mcloud/ （目录式插件时）唯一的共用核心
+  dist/standalone/ CLI（mcloud-sign）
 
-面板与 CLI 用的是**同一份 `src/core`**，只有 `src/host/*` 不同。
+面板与 CLI 使用同一份 `src/mcloud` 业务核心与 `src/app` 编排，只有 `src/host/*` 不同。
 
-## 5. 这一轮的基线（重构前，2026-11-16）
+## 5. 重构前基线（2026-11-16）
 
 | 项 | 读数 |
 |---|---|
@@ -162,14 +158,14 @@
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P0 | 基线、本文档 | ✅ |
-| P1 | 删老面板目标（产物 / 构建 / CI / 检查脚本） | ✅ |
-| P2 | 端口化 + `defineTask`，全局收口 | 进行中 |
-| P3 | HTTP 全 async（`Transport` / `Io.fetch` 是 Promise）；CLI 的同步桥已拆（直接 await `fetch`） | ✅ |
-| P4 | 存储换本地 JSON（含旧数据一次性导入） | ✅ |
-| P5 | 编排层 / 呈现层 / 路由拆分 | 🚧 路由拆完；三条任务的编排都搬出 entries（`app/daily`、`app/exchange`、`app/live`，入口 90/100/82 行）；`runTask` 统一 runner 与 `present` 未动 |
-| P6 | 直播收口成一个 invocation + trace | ✅ 入口 82 行只做注册；编排在 `src/app/live/{collect,draw,run}.ts`；`GET /live/trace` 真机验过 |
-| P7 | 目录式插件（共用核心）+ 界面分块 | ✅ 产物可用（见下） |
+| P0 | 基线、本文档 | 通过 |
+| P1 | 删老面板目标（产物 / 构建 / CI / 检查脚本） | 通过 |
+| P2 | 端口化 + `defineTask`，全局整合 | 完成 |
+| P3 | HTTP 全 async（`Transport` / `Io.fetch` 是 Promise）；CLI 的同步桥已拆（直接 await `fetch`） | 通过 |
+| P4 | 存储换本地 JSON（含旧数据一次性导入） | 通过 |
+| P5 | 编排层 / 呈现层 / 路由拆分 | 完成：路由位于 `app/routes/`，编排位于 `app/{daily,exchange,live}`，统一 runner 位于 `entries/register.ts`，呈现逻辑位于 `mcloud/tasks/stepLog.ts` |
+| P6 | 直播整合成一个 invocation + trace | 通过 入口 82 行只做注册；编排在 `src/app/live/{collect,draw,run}.ts`；`GET /live/trace` 实际环境验过 |
+| P7 | 目录式插件（共用核心）+ 界面分块 | 通过 产物可用（见下） |
 
 ### P7 的两种产物形状
 
@@ -182,12 +178,12 @@
 那句错误串（多文件插件是 commit `9af5403` 才进面板的，而 `panel version` 没变号）。
 要强制某一种：`MCLOUD_PKG=single|dir`。
 
-> ⚠ 目录式产物的构建方式必须是 **`bundle:true` + 把相对 import 全标 external**：
+> 注意：目录式产物的构建方式必须是 **`bundle:true` + 把相对 import 全标 external**：
 > 面板不解析 npm 包（裸包名 `fflate` 会在加载期 `Error resolving module`），
-> 而自己人要保持文件边界（四个插件共用、栈里是真实文件名）。`bundle:false` 两头都做不到。
+> 而共享核心必须保留文件边界（四个插件共用、栈中显示真实文件名）。`bundle:false` 无法同时满足。
 > 另外 esbuild 会把手脚瘦掉的类型 import 留成 `import "../x.ts";`（**副作用形式**），
-> 改写 `.ts → .js` 必须覆盖这种形状。两处都踩过（F-142）。
+> 改写 `.ts → .js` 必须覆盖这种形状。两处都出现过（F-142）。
 
-> 实测（隔离实例 + 临时插件）：目录式插件 + **跨目录** `import '../mcloud/lib/…'` 能加载；
+> 验证（隔离实例 + 临时插件）：目录式插件 + **跨目录** `import '../mcloud/lib/…'` 能加载；
 > 单文件插件做同样的相对 import 会失败（`Failed to resolve`）。所以"共用核心"只能走目录式。
 > 代价：四个插件是一套 —— 删掉 `mcloud/` 会让另外三个起不来（部署脚本整份拷贝、备份成对做）。

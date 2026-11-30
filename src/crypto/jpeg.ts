@@ -3,7 +3,7 @@
 //
 // # 为什么自己写而不是拉个库
 //
-// 面板的插件沙箱里没有 Node（没有 `Buffer` / `process` / `require`），本仓 `check-build`
+// 面板的插件沙箱里没有 Node（没有 `Buffer` / `process` / `require`），仓库 `check-build`
 // 会扫产物，`jpeg-js`、`sharp` 这一类要么直接碰 `Buffer`，要么带 wasm/原生依赖，
 // 都过不去。基线解码本身没有玄学：marker → Huffman → 反量化 → IDCT，
 // 每一步都能从字节和已知图片对上（`test/jpeg.test.ts` 拿 Pillow 生成的夹具对拍）。
@@ -66,20 +66,23 @@ function descale(x: number, n: number): number {
   return (x + (1 << (n - 1))) >> n;
 }
 
-/** 反量化后的系数可能超出 16-bit（坏的量化表会放大），IDCT 的 32 位中间量按 int16
- *  输入设计，这里夹一下，避免溢出把整块算成噪声。 */
+/**
+ * 反量化后的系数可能超出 16-bit（坏的量化表会放大），IDCT 的 32 位中间量按 int16
+ * 输入设计，这里夹一下，避免溢出把整块算成噪声。
+ */
 function clampCoeff(v: number): number {
   if (v > 32767) return 32767;
   if (v < -32767) return -32767;
   return v;
 }
 
-/** 一个 8×8 块的整数 IDCT，结果直接写进分量平面。
- *
- *  `block` 是反量化后的自然顺序系数，`ws` 是本解码器复用的 64 元素工作区；
- *  函数内不分配任何对象 —— 680×400 有 8500 个块，每块一个数组就是 8500 次 GC 压力。 */
+/**
+ * 一个 8×8 块的整数 IDCT，结果直接写进分量平面。
+ * `block` 是反量化后的自然顺序系数，`ws` 是本解码器复用的 64 元素工作区；
+ * 函数内不分配任何对象 —— 680×400 有 8500 个块，每块一个数组就是 8500 次 GC 压力。
+ */
 function idctBlock(block: Int32Array, ws: Int32Array, plane: Uint8Array, stride: number, off: number): void {
-  // ── 列变换：输入 block，输出 ws ──
+  // 列变换：输入 block，输出 ws ──
   for (let c = 0; c < 8; c += 1) {
     if (
       block[c + 8] === 0 &&
@@ -153,7 +156,7 @@ function idctBlock(block: Int32Array, ws: Int32Array, plane: Uint8Array, stride:
     ws[c + 32] = descale(t13 - q0, CONST_BITS - PASS1_BITS);
   }
 
-  // ── 行变换：输入 ws，结果 +128 后写进平面 ──
+  // 行变换：输入 ws，结果 +128 后写进平面 ──
   for (let r = 0; r < 8; r += 1) {
     const o = r * 8;
     const base = off + r * stride;
@@ -168,7 +171,7 @@ function idctBlock(block: Int32Array, ws: Int32Array, plane: Uint8Array, stride:
       ws[o + 7] === 0
     ) {
       // 行方向的 DC-only 快捷路径也要除 8（最终的 `+3` 就是 1/8）；
-      // 漏掉它会让整块亮度翻 8 倍 —— 这是我第一版踩过的坑。
+      // 漏掉它会让整块亮度翻 8 倍 —— 这是早期实现已知问题。
       let v = descale(ws[o]!, PASS1_BITS + 3) + 128;
       if (v < 0) v = 0;
       else if (v > 255) v = 255;
@@ -239,11 +242,12 @@ function clampByte(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : v;
 }
 
-/** Huffman 表：9-bit 快表 + 规范表的慢路径。
- *
- *  基线 JPEG 的码长最多 16；绝大多数符号落在 9 位内，所以一个 512 项的快表
- *  就能让热循环只做"取 9 位、查表、扣位数"三步，长的码再退回逐位。
- *  快表项 = `(码长 << 8) | 符号`，0 表示未命中。 */
+/**
+ * Huffman 表：9-bit 快表 + 规范表的慢路径。
+ * 基线 JPEG 的码长最多 16；绝大多数符号落在 9 位内，所以一个 512 项的快表
+ * 就能让热循环只做"取 9 位、查表、扣位数"三步，长的码再退回逐位。
+ * 快表项 = `(码长 << 8) | 符号`，0 表示未命中。
+ */
 interface HuffTable {
   readonly lookup: Uint16Array;
   /** 每个码长的最大码字（没有该长度的码时为 -1）。 */
@@ -313,12 +317,13 @@ interface AxisMap {
   readonly frac: Int32Array;
 }
 
-/** 按"像素中心对齐"生成一维映射。
- *
- *  2:1 用线性插值，权重就是 libjpeg fancy upsampling 的 3/4、1/4；
- *  其它倍率（4:1:1 的 4:1、8:1 之类）用最近邻 —— libjpeg 对非 2× 的扩展也是
- *  `int_upsample`（复制），线性插值反而会把色度从相邻块"拖"过边界，造成一像素宽的串色。
- *  4:1:1 的色度本来就只有 1/4 宽，再线性插值没有收益，不如与主流解码器保持一致。 */
+/**
+ * 按"像素中心对齐"生成一维映射。
+ * 2:1 用线性插值，权重就是 libjpeg fancy upsampling 的 3/4、1/4；
+ * 其它倍率（4:1:1 的 4:1、8:1 之类）用最近邻 —— libjpeg 对非 2× 的扩展也是
+ * `int_upsample`（复制），线性插值反而会把色度从相邻块"拖"过边界，造成一像素宽的串色。
+ * 4:1:1 的色度本来就只有 1/4 宽，再线性插值没有收益，不如与主流解码器保持一致。
+ */
 function buildAxis(comp: number, max: number, srcLen: number, dstLen: number): AxisMap {
   const i0 = new Int32Array(dstLen);
   const i1 = new Int32Array(dstLen);
@@ -376,7 +381,7 @@ export function decodeJpeg(bytes: Uint8Array): DecodedImage {
   let block = new Int32Array(64);
   let ws = new Int32Array(64);
 
-  // ── 熵编码段的位读取器（闭包变量：整个解码只有一份，避免每块建状态对象） ──
+  // 熵编码段的位读取器（闭包变量：整个解码只有一份，避免每块建状态对象） ──
   let entropyPos = 0;
   let bitBuf = 0;
   let bitCnt = 0;
@@ -580,7 +585,7 @@ export function decodeJpeg(bytes: Uint8Array): DecodedImage {
     return resyncToMarker();
   }
 
-  // ── marker 主循环 ──
+  // marker 主循环 ──
   while (pos < bytes.length) {
     if (bytes[pos] !== 0xff) {
       pos += 1;

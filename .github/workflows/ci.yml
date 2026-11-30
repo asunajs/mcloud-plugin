@@ -9,7 +9,7 @@ name: CI
 #
 # 真 ARM64 硬件（ubuntu-24.04-arm）：目标机是低配 ARM 盒子。
 #
-# ⚠ 只面向 panel-llrt（0.4/0.5 线）。旧面板（rust-plugin-panel / 0.3.x）的产物
+#  只面向 panel-llrt（0.4/0.5 线）。旧面板（rust-plugin-panel / 0.3.x）的产物
 #   本仓不再构建，那条 CI 分支也随 P1 删掉了（要取回看 tag legacy-0.4.2-sync）。
 
 on:
@@ -108,7 +108,7 @@ jobs:
           mkdir -p "$TMP/data"
           # panel-llrt：监听地址在 data/config.json 里（不是环境变量）
           printf '{"server":{"bind":"127.0.0.1:18795"}}' > "$TMP/data/config.json"
-          # ⚠ PANEL_ALLOW_PLAIN_TOKEN=1 不能省：面板默认拒绝明文口令，会**直接退出**。
+          #  PANEL_ALLOW_PLAIN_TOKEN=1 不能省：面板默认拒绝明文口令，会**直接退出**。
           #   少了它的症状是"等 30 秒没等到插件"，很容易被误判成"插件加载慢"。
           PANEL_DATA_DIR="$TMP/data" \
           PANEL_PLUGINS_DIR="$GITHUB_WORKSPACE/plugin/dist/panel-llrt" \

@@ -4,6 +4,7 @@
 
 import { STATE_BASE_URL, importSession, loadBaseUrl, parseSessionInput, sessionStatus } from '../../../mcloud/session.ts';
 import { STATE_LEAD_MS } from '../../../mcloud/tasks/exchangeOrder.ts';
+import { MAX_BUDGET_S, MIN_BUDGET_S } from '../../../mcloud/dailyBudget.ts';
 import { STATE_TARGET_HOUR } from '../../../mcloud/exchangeTiming.ts';
 import { loadLiveUrl, saveLiveUrl } from '../../../mcloud/tasks/liveRoom.ts';
 import { XIAOHONGSHU_KOULING_PROFILE_URL } from '../../../mcloud/liveKouling.ts';
@@ -14,7 +15,6 @@ import { STATE_LOGIN_BASE, STATE_LOGIN_PREF } from '../../../mcloud/loginSession
 import { buildReadings } from '../readings.ts';
 import { json, loginPlatform, readBody } from '../support.ts';
 import type { RouteDeps, RouteEntry } from '../support.ts';
-import { setWishExchangeEnabled } from '../../../mcloud/tasks/wishCodes.ts';
 
 /** settings 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
 export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
@@ -63,22 +63,6 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
     },
 
 {
-      // 许愿活动「用 AI豆换抽奖码」的开关。**缺省关** —— 花的是用户的豆。
-      path: `${base}/wish/exchange`,
-      method: 'POST',
-      handler: (req) => {
-        const body = readBody(req);
-        if (typeof body.on !== 'boolean') return json(400, { error: '需要 {"on": true|false}' });
-        setWishExchangeEnabled(deps.store, body.on, deps.now());
-        deps.log(`许愿码豆换码：${body.on ? '开' : '关'}`);
-        return json(200, {
-          exchangeEnabled: body.on,
-          note: body.on ? '豆换码已开：每趟最多换 1 张（300 豆/张）' : '豆换码已关',
-        });
-      },
-    },
-
-{
       path: `${base}/session/verify`,
       method: 'POST',
       handler: async () => {
@@ -107,7 +91,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           // 它是 `wss://` 且带端口，与上面那两台 http 主机不是同一族（混成一个会写出
           // "指到 mock 之后协议的 scheme/端口丢了"这种错）。
           wsBase: loadWsBase(deps.store),
-          // 收到 SockJS 心跳帧 `h` 回什么（空=不回）。默认 `h`（2026-10-14 真机验过）。
+          // 收到 SockJS 心跳帧 `h` 回什么（空=不回）。默认 `h`。
           wsHeartbeat: loadWsHeartbeat(deps.store) || '(不回)',
           // 听哪一间房的**诊断口子**（空 = 按主播昵称选）。见 liveListen.loadListenRoom 的注释。
           listenRoom: loadListenRoom(deps.store) ?? 0,
@@ -119,26 +103,30 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
     },
 
 {
-      // 日常这一趟的**单次预算**（秒）。默认 600（= 面板硬上限）；
-      // ⚠ 面板不允许声明超过 600000ms，超了会**抛异常、插件整个加载失败**
-      //   （2026-11-03 09:58 现场），所以这里把上限写死在同一处并说明白。
+      // 日常本次运行的**建议**预算（秒）。预算托管给面板：这里只是「注册时交给面板的建议」，
+      // 生效值由面板的 `tasks.budget_ms` 决定（人在「任务 → ⋯ → 计划 → 单次预算」里改，
+      // 存 `override_budget_ms`，插件重载和面板重启都不回退）。
+      //
+      // 上下限跟着面板走（`MIN_BUDGET_S` / `MAX_BUDGET_S`，后者是面板
+      // `run.budget_max_ms` 的最大值 12 小时），不在这里自己写更小的数 ——
+      // 写死过一次 600，用户填 900 被夹回 600，改了配置却不生效。
       path: `${base}/daily-budget`,
       method: 'POST',
       handler: (req) => {
         const body = readBody(req);
         const n = Number(body.seconds ?? body.budgetSeconds);
-        if (!Number.isInteger(n) || n < 60 || n > 600) {
+        if (!Number.isInteger(n) || n < MIN_BUDGET_S || n > MAX_BUDGET_S) {
           return json(400, {
-            error: '单次预算要给 60..600 之间的整数（秒）—— 面板对单任务有 10 分钟硬上限，超过它会拒绝加载插件',
+            error: `单次预算要给 ${MIN_BUDGET_S}..${MAX_BUDGET_S} 之间的整数（秒）；超过 ${MAX_BUDGET_S} 面板会拒绝`,
           });
         }
         deps.store.setState('mcloud.daily.budget_s', String(n), deps.now());
-        deps.log(`日常单次预算改为 ${n} 秒（下次加载插件时生效）`);
+        deps.log(`日常建议预算改为 ${n} 秒（重载插件后重新注册才生效）`);
         return json(200, {
           ok: true,
           budgetSeconds: n,
-          // 配置统一之后这一格在 `config.json` 里，**下一次运行就读到**（不再等重载）。
-          note: `已设为 ${n} 秒 —— 下次跑就用新值（存在唯一配置文件里，不用重载插件）`,
+          // 配置写进 `config.json` 是立刻的，但**生效**要等插件重新注册 —— 两件事，别混。
+          note: `已设为 ${n} 秒 —— 重载插件后生效（面板任务页也能直接改生效预算，改完不会被冲掉）`,
         });
       },
     },
@@ -169,7 +157,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         const body = readBody(req);
         const out: Record<string, string> = {};
 
-        // ⚠️ 只改**传了的**那个字段。
+        // 注意：只改**传了的**那个字段。
         // 早先这里无条件写 `baseUrl`（没传就当空串），于是"只想改口令主页"会把
         // 上游基址一起抹掉 —— 抹掉之后所有云盘任务都会打**真上游**（CI 里就是打公网）。
         // 这正是"看着只是多了个配置项、实际把另一个配置清了"的那类错。
@@ -183,12 +171,12 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           out.baseUrl = v || '(真主机)';
         }
 
-        // ── 兑换的两个时间参数（③-3）───────────────────────────────
+        // 兑换的两个时间参数（③-3）───────────────────────────────
         //
         // 两个都是"用户的网络/习惯决定的"，所以必须是可配的：
-        //   · `targetHour`：几点抢（参考实现是一天一次 10 点）
-        //   · `leadMs`：压着整点提前多少毫秒发 —— 它是**本地到云端的传输耗时补偿**，
-        //     所以**网络慢的人该调大**。默认 10。
+        // · `targetHour`：几点抢（参考实现是一天一次 10 点）
+        // · `leadMs`：压着整点提前多少毫秒发 —— 它是**本地到云端的传输耗时补偿**，
+        // 所以**网络慢的人该调大**。默认 10。
         if ('targetHour' in body) {
           const raw = body.targetHour;
           const v = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
@@ -256,8 +244,8 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
 
         if ('wsBase' in body) {
           const v = typeof body.wsBase === 'string' ? body.wsBase.trim() : '';
-          // ⚠ 判据是 **ws:// 或 wss://**，不是 http —— 写成 http 这条口子在 CI 里
-          //   连不上 mock，而现象是"WS 握手失败"，会让人去查协议而不是查配置。
+          // 注意：判据是 **ws:// 或 wss://**，不是 http —— 写成 http 这条口子在 CI 里
+          // 连不上 mock，而现象是"WS 握手失败"，会让人去查协议而不是查配置。
           if (v && !/^wss?:\/\//.test(v)) {
             return json(400, { error: 'wsBase 要以 ws:// 或 wss:// 开头（清空 = 用真主机）' });
           }
@@ -277,15 +265,15 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         }
 
         if ('wsHeartbeat' in body) {
-          // ⚠ 先把人话别名归一（`none` ⇒ 空串），再校验 —— 否则"校验里放行 none、
-          //   下面又比较 none"会被 TS 判成不可达分支（那一支真的是死的）。
+          // 注意：先把人话别名归一（`none` ⇒ 空串），再校验 —— 否则"校验里放行 none、
+          // 下面又比较 none"会被 TS 判成不可达分支（那一支真的是死的）。
           const given = typeof body.wsHeartbeat === 'string' ? body.wsHeartbeat.trim() : '';
           const raw = given === 'none' ? '' : given;
-          // ⚠ 只认这两档：`h`（默认，实测有效）与空（不回）。别让它变成"回任意字符串"——
-          //   那是往一条协议连接里写自由文本，出错时的现象是"服务端把我们踢了"，
-          //   而原因在日志里根本看不出来。
-          // 两档（2026-10-14 实测定下来）：`h`（回，默认）/ 空或 none（不回）。
-          // ⚠ 两档都**不**把 `h` 当收尾理由 —— 实测不回也活了 6 拍/90 秒。
+          // 注意：只认这两档：`h`（默认，验证有效）与空（不回）。别让它变成"回任意字符串"——
+          // 那是往一条协议连接里写自由文本，出错时的现象是"服务端把插件踢了"，
+          // 而原因在日志里根本看不出来。
+          // 两档：`h`（回，默认）/ 空或 none（不回）。
+          // 注意：两档都**不**把 `h` 当收尾理由 —— 验证不回也活了 6 拍/90 秒。
           if (raw !== '' && raw !== 'h') {
             return json(400, { error: 'wsHeartbeat 只能是 "h"（默认）或 "none"（不回）' });
           }

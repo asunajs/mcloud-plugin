@@ -7,8 +7,8 @@
 // 界面上是一堆红日志（更糟的是半配置下的错误运行）。
 //
 // 所以每条任务声明两类东西：
-//   - blockers：未就绪原因。非空 ⇒ 面板调度器**不触发**（手动“运行一次”仍可）；
-//   - summary：面板卡片上的一行人话（“3 个账号 · 目标：xxx”）。
+// - blockers：未就绪原因。非空 ⇒ 面板调度器**不触发**（手动“运行一次”仍可）；
+// - summary：面板卡片上的一行人话（“3 个账号 · 目标：xxx”）。
 //
 // # 为什么用 mcloud-xxx/任务名
 //
@@ -19,9 +19,9 @@
 // # 老面板
 //
 // 宿主能力走**端口访问器**（`panelAccess()`），不摸 `globalThis`：
-//   · 单测里没装宿主 ⇒ 返回 null ⇒ 这几条安静跳过（正是要的语义）
-//   · 面板/CLI 在组合根装一次
-//   · 业务代码里没有"某个全局对象可能有也可能没有"这种赌运气的地方
+// · 单测里没装宿主 ⇒ 返回 null ⇒ 这几条安静跳过（正是要的语义）
+// · 面板/CLI 在组合根装一次
+// · 业务代码里没有"某个全局对象可能有也可能没有"这种赌运气的地方
 
 import { logTo } from '../ports/log.ts';
 import { isNotLoadedYet, panelAccess } from '../ports/panel.ts';
@@ -79,9 +79,9 @@ export function blockersFor(store: Store, task: string): string[] {
       const a = accounts.find((x) => x.id === p.accountId);
       return !a || a.disabled === true;
     });
-    // ⚠ 只有**全部**计划的账号都不可用才把整条任务挡住。
-    //   部分不可用时不能让面板跳过整条任务 —— 其余计划的账号还是好的，
-    //   挡掉等于“一条坏计划拖死所有计划”。坏的那条由入口逐条跳过。
+    // 注意：只有**全部**计划的账号都不可用才把整条任务挡住。
+    // 部分不可用时不能让面板跳过整条任务 —— 其余计划的账号还是好的，
+    // 挡掉等于“一条坏计划拖死所有计划”。坏的那条由入口逐条跳过。
     if (bad.length === on.length) return ['计划里的账号都不可用'];
     return [];
   }
@@ -136,10 +136,11 @@ export function setTaskPaused(task: string, paused: boolean): void {
   call('setJobPaused', TASK_KEYS[task] ?? task, paused);
 }
 
-/** 老库一次性迁移：上一版兑换默认“全部账号”，且定时默认是启用的。
- *
+/**
+ * 老库一次性迁移：上一版兑换默认“全部账号”，且定时默认是启用的。
  * 判据用 `schedule.enabled` 这一格：它是这一版才有的，老库没有。
- * 新用户（从没设过定时目标）不会被迁移，仍从“空账号 + 暂停”开始。 */
+ * 新用户（从没设过定时目标）不会被迁移，仍从“空账号 + 暂停”开始。
+ */
 export function migrateLegacyExchange(store: Store & { setState(k: string, v: string, now: string): void }, nowIso: string): boolean {
   if (exchangePlanTarget(store) === '') return false;
   if ((store.getState('mcloud.exchange.schedule.enabled') ?? '').trim() !== '') return false;
@@ -163,22 +164,24 @@ export function syncTaskReadiness(store: Store, tasks: string[] = ['日常', '�
   }
 }
 
-/** 只同步**自己名下**那一条（在任务插件自己的进程里调）。
- *
- *  为什么要单独有这么个入口：面板的 `set_job_*` 跨插件写**要求对方插件已经加载**
- *  （`job_target` 解析完还要在任务表里找得到）。而 `mcloud`（服务插件）改账号、
- *  改计划的时候，另外三个插件很可能正处"按需加载、还没装"的状态 —— 那时候
- *  `syncTaskReadiness` 对它们是写不进去的（面板回"没有这个任务"）。
- *  所以"自己那一条"必须由**自己**在加载时补一次：那一刻任务刚注册，一定写得进。 */
+/**
+ * 只同步**自己名下**那一条（在任务插件自己的进程里调）。
+ * 为什么要单独有这么个入口：面板的 `set_job_*` 跨插件写**要求对方插件已经加载**
+ * （`job_target` 解析完还要在任务表里找得到）。而 `mcloud`（服务插件）改账号、
+ * 改计划的时候，另外三个插件很可能正处"按需加载、还没装"的状态 —— 那时候
+ * `syncTaskReadiness` 对它们是写不进去的（面板回"没有这个任务"）。
+ * 所以"自己那一条"必须由**自己**在加载时补一次：那一刻任务刚注册，一定写得进。
+ */
 export function syncOwnTask(store: Store, task: string): void {
   call('setJobBlockers', TASK_KEYS[task] ?? task, blockersFor(store, task));
   call('setJobSummary', TASK_KEYS[task] ?? task, summaryFor(store, task));
 }
 
-/** 把「兑换」计划表的变化同步给面板那一条任务：cron = 启用计划整点的并集。
- *
- *  ⚠ 判据全在 store 里（计划表），所以**谁调都算得一样** —— 界面插件改完计划调一次，
- *  兑换插件自己在加载时也调一次（防止前者遇到"对方还没加载"而写不进去）。 */
+/**
+ * 把「兑换」计划表的变化同步给面板那一条任务：cron = 启用计划整点的并集。
+ * 注意：判据全在 store 里（计划表），所以**谁调都算得一样** —— 界面插件改完计划调一次，
+ * 兑换插件自己在加载时也调一次（防止前者遇到"对方还没加载"而写不进去）。
+ */
 export function syncExchangeJob(store: Store): void {
   const plans = loadPlans(store as never);
   const on = plans.filter((p) => p.enabled);

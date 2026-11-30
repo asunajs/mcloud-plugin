@@ -128,7 +128,7 @@ test('独立运行时：代抽只在配置写了才落状态（账号 > common�
 
 test('⚠ CLI 契约：`--version` 只打版本号（脚本要读它），`--help` 要列全六族', async () => {
   // 契约（`panel-plugins/AGENTS.md` §2）：CLI 至少支持 `--help` / `--version` / `--config`。
-  // 2026-11-26 实测：`--version` **没实现** —— 落进了正常执行那条路，报
+  // 验证：`--version` **没实现** —— 落进了正常执行那条路，报
   // 「找不到配置文件，请确保当前目录有 asign.json」，退出码还是 2。
   const { execFileSync } = await import('node:child_process');
   const { existsSync } = await import('node:fs');
@@ -137,7 +137,7 @@ test('⚠ CLI 契约：`--version` 只打版本号（脚本要读它），`--hel
   const cli = 'dist/standalone/mcloud-sign.mjs';
 
   // ① 判定是纯函数：CI 里 `dist/` 是 gitignore 的（`npm test` 跑在 build 之前），
-  //    所以**契约本身**用这一半钉住，不依赖产物。
+  // 所以**契约本身**用这一半钉住，不依赖产物。
   assert.equal(cliAction(['--version']), 'version');
   assert.equal(cliAction(['-v']), 'version');
   assert.equal(cliAction(['--help']), 'help');

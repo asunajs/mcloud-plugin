@@ -11,7 +11,7 @@
 | `prize-puzzle.png.b64` | 拼图竖切片，**PNG** 96×400 RGBA；只有碎片本体不透明 |
 | 期望偏移 | **282** = 碎片在底图的 x（300）− 碎片在切片里的 x（18） |
 
-⚠ 改图必须同时改 `mock/upstream.mjs` 的 `PRIZE_SLIDE_OFFSET`，否则 mock 会开始
+ 改图必须同时改 `mock/upstream.mjs` 的 `PRIZE_SLIDE_OFFSET`，否则 mock 会开始
 拒绝**正确**的偏移（表现是"滑块怎么都过不去"，很容易查错方向）。
 
 ## 怎么重新生成
@@ -129,4 +129,4 @@ WS 连上并 PROVISION 后，mock 会**每隔 1.5~4 秒自动推一条弹幕**�
 
 **多账号语义**（`200112` 是按账号，不是按口令）：mock 的 `liveDrawClaims` 用 `"<jwttoken>|<口令>"` 记账 —— 口令是共享资源，jwt 才是账号标识。同一口令不同账号各领一次都成功；只有**同一账号**重复领才回 `200112`。为支撑这一点，`querySpecTokenV2` 会从 Basic 凭据里解出手机号回 `SSO-MOCK-<手机>`，`tyrzLogin` 再据此发 `JWT-MOCK-<手机>`，所以每个账号的 jwt 不同。`test/mock-live-contract.test.ts` 的两条多账号用例钉住了这套语义。
 
-⚠ 每段用例测完**务必复位** `live/behavior:normal` 与 `liveChatRoomId`，否则后续用例会在不知情的情况下走失败分支。`test/mock-live-contract.test.ts` 直接对着这些口做端到端契约断言。
+ 每段用例测完**务必复位** `live/behavior:normal` 与 `liveChatRoomId`，否则后续用例会在不知情的情况下走失败分支。`test/mock-live-contract.test.ts` 直接对着这些口做端到端契约断言。

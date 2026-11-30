@@ -1,9 +1,9 @@
 // 趣玩AI 的**读数层**：解析、汇总、那两行文案。
 //
 // 这一篇的重点不是"能不能解析"，而是**给用户看的那两行**：
-//   · 级别必须是 info（读数），不能因为「要手动」被涂成黄；
-//   · 不许出现 `moduleId`（`1-250730` 这种是我们对号用的，用户不认）；
-//   · 任务名要短名（上游给的是整句营销词「智能抠图，一键抠图超轻松」）。
+// · 级别必须是 info（读数），不能因为「要手动」被涂成黄；
+// · 不许出现 `moduleId`（`1-250730` 这种是插件对号用的，用户不认）；
+// · 任务名要短名（上游给的是整句营销词「智能抠图，一键抠图超轻松」）。
 //
 // 样本取自 `mcloud-capture/mcloud/capture/app-playai-2026-11-26-samples.txt`（真实响应裁剪）。
 
@@ -89,7 +89,7 @@ test('读数那一行：级别是 **info**，不是黄（"要手动"不是"要�
   assert.equal(lineLevel(`趣玩AI：${line}`), 'info', `读数不该被涂黄：${lineLevel(`趣玩AI：${line}`)}`);
 });
 
-test('读数那一行**不含** moduleId（`1-250730` 是我们对号用的，用户不认）', () => {
+test('读数那一行**不含** moduleId（`1-250730` 仅用于内部核对，界面不展示）', () => {
   const line = readingLine(summarize([...parseModules(PAGE), ...parseModules(TIMED)]));
   assert.equal(/\d-\d{6}/.test(line), false, line);
 });
@@ -105,9 +105,12 @@ test('请求形状：两口的 `showloading` 不一样（实拍 page=true / time
   const s = { jwt: 'JWT' };
   assert.equal(pageModuleRequest(s, 'https://m.example.com').headers['showloading'], 'true');
   assert.equal(timedModuleRequest(s, 'https://m.example.com').headers['showloading'], 'false');
-  // ⚠ `activityid` **不发**：两轮实拍撞出两个不同的值（`sign_in_3` / `National_TokenPK`），
-  //   同一批端点都 `code:0` ⇒ 上游不看它。编一个值就是猜（第一版硬编过 `sign_in_3`）。
-  assert.equal(pageModuleRequest(s).headers['activityid'], undefined);
+  // 注意：`activityid` **不是判据**。三条实拍证据：
+  // · App 内嵌 WebView 撞出两个不同值（`sign_in_3` / `National_TokenPK`），都 `code:0`；
+  // · **浏览器里中奖的那一发完全不带它**；
+  // ⇒ 上游不看它。发"最近实拍值"图的是形状与实拍一致，不编"通用值"也不空着。
+  // 别把它当"抽奖能不能中"的开关。
+  assert.equal(pageModuleRequest(s).headers['activityid'], 'National_Getprize');
   // 写口：两键 body + JSON 头 + origin（实拍逐字）
   const reg = registerRequest(s, '1-250730', '204', 'https://m.example.com');
   assert.equal(reg.method, 'POST');
@@ -121,7 +124,7 @@ test('规则里的日上限是个常量，写在模块里（别散在调用点�
   assert.equal(PLAYAI_DAILY_CHANCE_CAP, 5);
 });
 
-// ── 抽奖回执：四份**真样本**（2026-09-25 的 HAR，号码已按仓库口径换成合成掩码）──
+// 抽奖回执：四份**真样本**（2026-09-25 的 HAR，号码已按仓库口径换成合成掩码）──
 
 /** 中奖（云盘专属AI豆） */
 const WIN_AI_DOU = {
@@ -229,11 +232,11 @@ test('没有票那一条要能被"级联折叠"识别（否则会话坏了会刷
   assert.notEqual(lineLevel(lineText(raw)), 'fail');
 });
 
-// ── 真实响应（2026-11-26 实拍裁出来的判据字段）──────────────────────
+// 真实响应（2026-11-26 实拍裁出来的判据字段）──────────────────────
 //
-// 上面那些 fixture 是我手写的"最小形状"；这一份是**真实报文**裁出来的：
+// 上面那些 fixture 是插件手写的"最小形状"；这一份是**真实报文**裁出来的：
 // 页面模块 15 件任务、主题模块 3 个各 3 件，`drawTimes/drawsUsed/todayGetLotteryCount`
-// 在主题模块里是 `null`。手写的 fixture 永远可能"刚好合我的解析器"，真实报文不会。
+// 在主题模块里是 `null`。手写的 fixture 永远可能"刚好合解析器"，真实报文不会。
 
 test('真实报文（2026-11-26 实拍）：15 件 + 3 个主题模块，数字对得上', async () => {
   const fs = await import('node:fs');
@@ -265,7 +268,7 @@ test('真实报文（2026-11-26 实拍）：15 件 + 3 个主题模块，数字�
   assert.equal(all.canDraw, 0);
 });
 
-test('真实报文里"我们会做"的那三件都在（AI助手 / AI相机 / 扫描文档）', async () => {
+test('真实报文里"插件会做"的那三件都在（AI助手 / AI相机 / 扫描文档）', async () => {
   const fs = await import('node:fs');
   const raw = JSON.parse(
     fs.readFileSync('test/fixtures/playai-getmodule-20261126.json', 'utf8'),
@@ -276,7 +279,7 @@ test('真实报文里"我们会做"的那三件都在（AI助手 / AI相机 / �
   }
 });
 
-// ── 活动结束之后别再假装在干活（R9 同一条口径）──────────────────────
+// 活动结束之后别再假装在干活（R9 同一条口径）──────────────────────
 
 test('活动还没结束 ⇒ 活着；结束时间过了 / flag=0 / 没读到模块 ⇒ 停', async () => {
   const { activityState } = await import('../src/mcloud/playAi.ts');

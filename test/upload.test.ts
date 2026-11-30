@@ -1,7 +1,7 @@
 // 上传状态机（三枪）—— 这一层的测试重点不是"能不能传上去"，而是三条**不该发**的边界：
-//   ① 秒传命中 ⇒ **不发 PUT**（真机上 `uploadId: null` 那一支就是它）
-//   ② 这次调用没带字节 ⇒ **不发**（拿空体去 PUT 会真传一个 0 字节文件上去）
-//   ③ 预签名地址落在应带凭据的域里 ⇒ **不发**（凭据泄漏比这次失败严重得多）
+// ① 秒传命中 ⇒ **不发 PUT**（实际环境上 `uploadId: null` 那一支就是它）
+// ② 这次调用没带字节 ⇒ **不发**（拿空体去 PUT 会真传一个 0 字节文件上去）
+// ③ 预签名地址落在应带凭据的域里 ⇒ **不发**（凭据泄漏比这次失败严重得多）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -123,7 +123,7 @@ test('⚠ 秒传命中 ⇒ **不发 PUT**，直接完成', async () => {
   assert.equal(uploadDone(deps), true);
 });
 
-test('登记只认「明确是我们造的」：exist:true（用户的文件）绝不进名单', async () => {
+test('登记只认「明确是本插件生成的」：exist:true（用户的文件）绝不进名单', async () => {
   const rapidOurs = mkDeps({
     'file/create': { code: 0, data: { fileId: 'F1', rapidUpload: true, exist: false } },
   });

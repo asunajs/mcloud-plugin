@@ -1,12 +1,12 @@
-// RSA 加密（PKCS#1 v1.5）—— 只为 smid 那条链的 `ep` 一个用途。
+// RSA 加密（PKCS#1 v1.5）—— 只为 smid 该链路的 `ep` 一个用途。
 //
 // 权威源：`mcloud/crates/mcloud-crypto/src/rsa.rs`（`rsa_pkcs1v15_encrypt_base64_with_b64_key`）。
 //
-// ⚠ 为什么这里能用 `BigInt`：面板沙箱实测 `BigInt=function`（见 `GET /api/caps`）。
+// 注意：为什么这里能用 `BigInt`：面板沙箱验证 `BigInt=function`（见 `GET /api/caps`）。
 // 没有它就得手写大数模幂（几百行、极易写错）—— 那是另一件事，不是同一条路。
 // 而公钥是 **1024 位**（不是 2048），`BigInt` 完全够用。
 //
-// ⚠ 为什么 `rng` 是**入参**而不是内部直接调 `Math.random()`：
+// 注意：为什么 `rng` 是**入参**而不是内部直接调 `Math.random()`：
 // PKCS#1 v1.5 的填充含随机字节 ⇒ 输出**不可对拍**。把随机源变成入参之后，
 // 「给定同一份随机，输出逐字节可复现」就成了一个**可测的断言** ——
 // Rust 那边就是按这个可测性设计的（`smid.rs` 的 `ep(uid, rng)`）。
@@ -22,10 +22,11 @@ export interface RsaPublicKey {
 /** 取随机字节的函数（`n` 个）。生产传 `mcloud/rand.ts` 那个，测试传定值。 */
 export type RngBytes = (n: number) => Uint8Array;
 
-/** 读一个 DER 的 tag + length。
- *
- *  只实现 SPKI 里会出现的形态：单字节 tag、短长度、以及**长长度**（`0x82` 那种，
- *  1024 位模数必然用到 —— 长度超过 127 就得长形式）。 */
+/**
+ * 读一个 DER 的 tag + length。
+ * 只实现 SPKI 里会出现的形态：单字节 tag、短长度、以及**长长度**（`0x82` 那种，
+ * 1024 位模数必然用到 —— 长度超过 127 就得长形式）。
+ */
 function derRead(buf: Uint8Array, at: number): { tag: number; start: number; end: number } {
   const tag = buf[at]!;
   let p = at + 1;
@@ -43,13 +44,13 @@ function derRead(buf: Uint8Array, at: number): { tag: number; start: number; end
   return { tag, start: p, end: p + len };
 }
 
-/** 解析 base64 的 **SPKI** 公钥（`MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC…` 那个形状）。
- *
- *  结构：`SEQUENCE { SEQUENCE { OID, NULL }, BIT STRING { SEQUENCE { INTEGER n, INTEGER e } } }`
- *
- *  ⚠ 只认这一种形状，别的直接抛 —— 不要"尽力而为"地猜。
- *  猜错的表现是加密出一个**长度对但内容错**的串，而服务端只会回一句
- *  "参数错误"，看不出是解析错了。 */
+/**
+ * 解析 base64 的 **SPKI** 公钥（`MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC…` 那个形状）。
+ * 结构：`SEQUENCE { SEQUENCE { OID, NULL }, BIT STRING { SEQUENCE { INTEGER n, INTEGER e } } }`
+ * 注意：只认这一种形状，别的直接抛 —— 不要"尽力而为"地猜。
+ * 猜错的表现是加密出一个**长度对但内容错**的串，而服务端只会回一句
+ * "参数错误"，看不出是解析错了。
+ */
 export function parseSpkiRsaPublicKey(b64: string): RsaPublicKey {
   const der = fromBase64(b64);
   const outer = derRead(der, 0);
@@ -109,13 +110,13 @@ function bigToBytes(v: bigint, len: number): Uint8Array {
   return out;
 }
 
-/** RSA PKCS#1 v1.5 加密：返回**定长**密文字节（= 模长）。
- *
- *  编码：`0x00 || 0x02 || PS(非零随机，长度 = k - mLen - 3) || 0x00 || M`
- *
- *  ⚠ `PS` 里的字节**必须非零**（标准要求），而"随便取随机字节"有 1/256 的概率取到 0 ——
- *  取到 0 的后果是**服务端解不出来**（回一句参数错误），而不是本地报错。
- *  所以这里重取而不是"凑合用"。 */
+/**
+ * RSA PKCS#1 v1.5 加密：返回**定长**密文字节（= 模长）。
+ * 编码：`0x00 || 0x02 || PS(非零随机，长度 = k - mLen - 3) || 0x00 || M`
+ * 注意：`PS` 里的字节**必须非零**（标准要求），而"随便取随机字节"有 1/256 的概率取到 0 ——
+ * 取到 0 的后果是**服务端解不出来**（回一句参数错误），而不是本地报错。
+ * 所以这里重取而不是"凑合用"。
+ */
 export function rsaEncryptPkcs1v15(
   key: RsaPublicKey,
   message: Uint8Array,
@@ -128,9 +129,8 @@ export function rsaEncryptPkcs1v15(
   const psLen = k - message.length - 3;
   const ps = new Uint8Array(psLen);
   let filled = 0;
-  // ⚠ 取随机字节这件事有个**会挂死**的失败模式：随机源要是一直回 0（或坏掉），
+  // 注意：取随机字节这件事有个**会挂死**的失败模式：随机源要是一直回 0（或坏掉），
   // 下面那个 while 永远填不满。所以给一个明确的上限 —— 挂死的表现是"任务不返回"，
-  // 而面板那边只会看到一次超时，看不出是这里。
   let rounds = 0;
   // 一个字节一个字节地取，取到 0 就丢 —— 别为了"省一次调用"改成批量取再过滤，
   // 那样长度会变，而长度一变后面全是错的

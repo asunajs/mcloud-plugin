@@ -13,11 +13,11 @@
 // 「分不了账号」才是结构（参考实现的 `account_state(id)` 就是后者）。
 //
 // 所以这个文件测的是：
-//   ① 漏登记：源码里出现的键没在 `KEY_SCOPE` 里 ⇒ 静态扫出来
-//   ② 路由真的生效：两账号各写各的、各读各的
-//   ③ 删账号要清干净：袋是一个键，删一个就是删全部
-//   ④ 老数据能搬进袋（`ordered_hour` 丢了会**重复下单**）
-//   ⑤ 不许包两次（包两次会静默错，所以必须炸）
+// ① 漏登记：源码里出现的键没在 `KEY_SCOPE` 里 ⇒ 静态扫出来
+// ② 路由真的生效：两账号各写各的、各读各的
+// ③ 删账号要清干净：袋是一个键，删一个就是删全部
+// ④ 老数据能搬进袋（`ordered_hour` 丢了会**重复下单**）
+// ⑤ 不许包两次（包两次会静默错，所以必须炸）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -148,7 +148,7 @@ test('⚠ 没有账号时也走袋（**不许**有"没有作用域"的路径）'
   assert.equal(acctIdOf(store), DEFAULT_ACCT);
   store.setState('mcloud.session', '{"jwt":"单账号"}', NOW);
   assert.equal(store.getState('mcloud.session'), '{"jwt":"单账号"}');
-  // ⚠ 裸键里**必须**没有东西，东西在 default 那个袋里
+  // 注意：裸键里**必须**没有东西，东西在 default 那个袋里
   const bare = rawStoreOf(store).getState('mcloud.session');
   assert.ok(bare === null || bare === '', `裸键不许有东西，实际：${bare}`);
   assert.ok((rawStoreOf(store).getState(acctBagKey(DEFAULT_ACCT)) ?? '').includes('单账号'));
@@ -162,7 +162,7 @@ test('配置类不跟账号走，而且**不在 state 里**（落唯一配置文
   store.setState('mcloud.exchange.target_hour', '10', NOW);
   selectAccount(store, '', NOW);
   assert.equal(store.getState('mcloud.exchange.target_hour'), '10', '切账号后配置仍然生效');
-  // 2026-11-19「配置统一」：它**不在** shared.json 里，只在唯一配置文件里。
+  // 「配置统一」：它**不在** shared.json 里，只在唯一配置文件里。
   const raw = rawStoreOf(store);
   assert.equal(raw.getState('mcloud.exchange.target_hour'), null, 'state 里不许有同名字段');
   const doc = raw.userConfig?.snapshot() ?? {};
@@ -226,9 +226,9 @@ test('⚠ 迁移：老扁平键要搬进袋（`ordered_hour` 丢了会**重复�
   const raw = rawStoreOf(store);
   raw.setState('mcloud.session', '{"jwt":"老会话"}', NOW);
   raw.setState('mcloud.exchange.order.ordered_hour', '2026-10-15T08', NOW);
-  // ⚠ 以前这里还塞了一条 `mcloud.exchange.target_hour` 来证明「配置不该被搬」。
-  //   2026-11-19 起配置键**不在 KEY_SCOPE 里**（它们属于 config.json），
-  //   `migrateFlatKeys` 连看都看不到它们 —— 这层保证由 userConfig 的测试覆盖。
+  // 注意：以前这里还塞了一条 `mcloud.exchange.target_hour` 来证明「配置不该被搬」。
+  // 起配置键**不在 KEY_SCOPE 里**（它们属于 config.json），
+  // `migrateFlatKeys` 连看都看不到它们 —— 这层保证由 userConfig 的测试覆盖。
 
   const r = migrateFlatKeys(raw, NOW);
   assert.deepEqual(r.moved.sort(), ['mcloud.exchange.order.ordered_hour', 'mcloud.session']);

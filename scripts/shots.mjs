@@ -1,22 +1,22 @@
 #!/usr/bin/env node
-// ⚠ 输出目录里除了 PNG 还有 `README.md`（截图说明表）。脚本**只写不删** ——
-//   别为了"清干净"去 `rm -rf` 那个目录，会把 README 一起删掉，
-//   而 `test/docs.test.ts` 会因为 README 里那条链接变成死链而红。
+// 注意：输出目录里除了 PNG 还有 `README.md`（截图说明表）。脚本**只写不删** ——
+// 别为了"清干净"去 `rm -rf` 那个目录，会把 README 一起删掉，
+// 而 `test/docs.test.ts` 会因为 README 里该链路接变成死链而红。
 // 给插件界面截图 —— 用来**真的看一眼**菜单栏七个区块长什么样。
 //
 // # 为什么值得单独一个脚本
 //
 // 静态测试能钉住「id 对得上」「七个菜单项」「没有高级开关」，但**钉不住**
-// 「它看起来是不是还是乱七八糟」—— 而后者才是用户的原话
+// 「它看起来是不是还是乱七八糟」—— 而后者才是验证：
 // （「界面完全搞不懂，文字一大堆，按钮点哪个都不知道」）。
 //
 // 所以这个脚本干一件事：起面板 → 设 cookie → 打开插件页 → 每个区块截一张。
 // 零依赖：Node 22+ 自带 fetch 与 WebSocket，直接讲 CDP。
 //
 // 用法（面板得先自己起着）：
-//   PANEL_TOKEN=t PLUGINS_DIR=$PWD/plugins BIND_ADDR=127.0.0.1:8791 \
-//     /path/to/plugin-panel &
-//   node scripts/shots.mjs http://127.0.0.1:8791 t out/
+// PANEL_TOKEN=t PLUGINS_DIR=$PWD/plugins BIND_ADDR=127.0.0.1:8791 \
+// /path/to/plugin-panel &
+// node scripts/shots.mjs http://127.0.0.1:8791 t out/
 //
 // 浏览器用 `BROWSER=/path/to/chrome` 指定，否则按候选路径找。
 
@@ -154,8 +154,8 @@ async function main() {
   });
 
   // 设 cookie：面板的会话 cookie 名是 **`panel_session`**（不是 `session`）。
-  // ⚠ cookie 在 **响应头** 里，不在 JSON 体里 —— 体里只有 `{"ok":true}`。
-  //   从体里找 cookie 的话会一直"登录没拿到 cookie"（我第一版就是这样）。
+  // 注意：cookie 在 **响应头** 里，不在 JSON 体里 —— 体里只有 `{"ok":true}`。
+  // 从体里找 cookie 的话会一直"登录没拿到 cookie"（早期实现曾因此出错）。
   const res = await fetch(`${base}/api/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -184,8 +184,8 @@ async function main() {
 
   // 顶栏 + 菜单栏 + 当前区块的合影
   const shot = async (name) => {
-    // ⚠ 截图前把 toast 收起来：它是**浮层**，会盖在 hero 上（重截时亲眼看到
-    //   一张图里顶着"还没有网页会话 —— 上面「换票」那一步说了原因"）。
+    // 注意：截图前把 toast 收起来：它是**浮层**，会盖在 hero 上（重截时亲眼看到
+    // 一张图里顶着"还没有网页会话 —— 上面「换票」那一步说了原因"）。
     await send('Runtime.evaluate', {
       expression: `(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; return 1; })()`,
       returnByValue: true,
@@ -200,10 +200,9 @@ async function main() {
 
   // 添加账号那一路：**先打开弹窗，再点里面的「生成二维码」**。
   //
-  // ⚠ 原来只有后半句。界面改成"工具栏 + 弹窗"之后，`login-qr` 住在弹窗里，
-  //   直接 `.click()` 它是能跑的（隐藏的元素也收得到程序化的 click），但**弹窗没开** ——
-  //   于是截出来的图里只有底部那句提示，看不到二维码。脚本是给"看一眼"用的，
-  //   看到的东西不对等于没截。
+  // 注意：原来只有后半句。界面改成"工具栏 + 弹窗"之后，`login-qr` 住在弹窗里，
+  // 直接 `.click()` 它是能跑的（隐藏的元素也收得到程序化的 click），但**弹窗没开** ——
+  // 于是截出来的图里只有底部那句提示，看不到二维码。脚本是给"看一眼"用的，
   await send('Runtime.evaluate', { expression: `document.getElementById('acct-add').click()` });
   await sleep(200);
   await send('Runtime.evaluate', {
@@ -215,9 +214,9 @@ async function main() {
   await send('Runtime.evaluate', { expression: `document.getElementById('add-close').click()` });
   await sleep(200);
 
-  // 逐块切过去截（⚠「设置」那一块已经删了 —— 见 findings F-068；
-  //   「推送」那一块也早删了，2026-11-26 之前这里还在截它 ⇒ 那张图其实是**数据页的重复**，
-  //   点一个不存在的 `data-block="push"` 不会报错，只会留在原地再拍一张）
+  // 逐块切过去截（注意「设置」那一块已经删了 —— 见 findings F-068；
+  // 「推送」那一块也早删了， 之前这里还在截它 ⇒ 那张图其实是**数据页的重复**，
+  // 点一个不存在的 `data-block="push"` 不会报错，只会留在原地再拍一张）
   const blocks = [
     ['daily', '02-daily'],
     ['exchange', '03-exchange'],
@@ -229,15 +228,15 @@ async function main() {
     await send('Runtime.evaluate', {
       expression: `document.querySelector('.seg-item[data-block="${block}"]').click()`,
     });
-    // ⚠ 400ms 对「调试」那块不够：它的「每族上次的结果」是**异步**读的，
-    //   拍早了会拍到「正在读…」（2026-11-26 重截时亲眼看到）。
+    // 注意：400ms 对「调试」那块不够：它的「每族上次的结果」是**异步**读的，
+    // 拍早了会拍到「正在读…」。
     await sleep(name === '06-debug' ? 1500 : 400);
     await shot(name);
   }
 
   // 再来一张**深色**：README 里写着"深浅色跟着面板走"，光有浅色的图没法核这句话。
-  // ⚠ 放在"真跑一次"**之前**：那一跑会把趣玩AI 的读数刷成"这次没读成"
-  //   （假账号没有真会话），深色那张就会拍到失败态，不能代表界面。
+  // 注意：放在"真跑一次"**之前**：那一跑会把趣玩AI 的读数刷成"这次没读成"
+  // （假账号没有真会话），深色那张就会拍到失败态，不能代表界面。
   await send('Runtime.evaluate', {
     expression: `document.documentElement.dataset.theme = 'dark'`,
   });
@@ -266,11 +265,11 @@ async function main() {
   await shot('10-embed');
 
   ws.close();
-  // ⚠ 先等浏览器**真的退出**再删 profile 目录。
-  //   原来 `kill()` 之后立刻 `rmSync` —— 而 `kill` 只是发信号，进程还在写
-  //   profile（Chrome 退出时会落盘一堆状态文件）⇒ 实测报
-  //   `ENOTEMPTY, Directory not empty`。截图本身是成功的，但退出码非 0，
-  //   而"截图脚本报错"会让人以为截图坏了。
+  // 注意：先等浏览器**真的退出**再删 profile 目录。
+  // 原来 `kill()` 之后立刻 `rmSync` —— 而 `kill` 只是发信号，进程还在写
+  // profile（Chrome 退出时会落盘一堆状态文件）⇒ 验证报
+  // `ENOTEMPTY, Directory not empty`。截图本身是成功的，但退出码非 0，
+  // 而"截图脚本报错"会让人以为截图坏了。
   await stopChrome(chrome);
   rmProfile(profile);
   console.log('✅ 截完');

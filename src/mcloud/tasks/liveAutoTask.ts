@@ -3,19 +3,19 @@
 // 算法层在 [`../liveAuto.ts`]（纯函数、不碰状态与时钟）；这里只做
 // "读池 → 算 → 落库 → 给界面一句读数"。
 //
-// # 它跟听弹幕那条链的关系
+// # 它跟听弹幕该链路的关系
 //
 // ```text
-// live-auto（@every 5m，零请求）  ⇒  池里的「下一场」+ 1 小时 = 醒来的时刻
-// live-listen（@every 10s）       ⇒  被判"没开播/没聊天室"时，冷却不再固定 5 分钟，
-//                                     而是**睡到那个时刻**（没日程时才退回 5 分钟）
+// live-auto（@every 5m，零请求） ⇒ 池里的「下一场」+ 1 小时 = 醒来的时刻
+// live-listen（@every 10s） ⇒ 被判"没开播/没聊天室"时，冷却不再固定 5 分钟，
+// 而是**睡到那个时刻**（没日程时才退回 5 分钟）
 // ```
 //
-// ⚠ 为什么不把"到点跑一轮"也塞进这个任务：听弹幕那条链本来就带着"窗口到点 → 收尾 →
+// 注意：为什么不把"到点跑一轮"也塞进这个任务：听弹幕该链路本来就带着"窗口到点 → 收尾 →
 // 下一拍重走门"的自恢复逻辑（见 `liveListen.ts`）。定时器只需要负责**叫醒它**，
-// 而不是再当第二个驱动源 —— 两个驱动源抢同一个状态机是这一族最容易出的错。
+// 而不是再当第二个驱动源 —— 两个驱动源抢同一个状态机是该协议族最容易出的错。
 //
-// ⚠ 还要防"计划过期"：面板睡了一晚上再起来，池里那份日程可能是几天前看的
+// 注意：还要防"计划过期"：面板睡了一晚上再起来，池里那份日程可能是几天前看的
 // ⇒ 那时**不能**按它定时刻（会定在一个已经过去的时刻上），退回默认的 5 分钟重查。
 // 判据在 [`planTrusted`]（`scheduleAtMs` 有多新）。
 
@@ -89,8 +89,8 @@ export function refreshWakePlan(
     expr: oneShotExpr(wakeAt),
     windowMs: opts.windowMs,
   };
-  // ⚠ 时刻是**东八区墙钟串**，`Date.parse` 认 `+08:00` 后缀 ⇒ 这里显式带上，
-  //   免得落到机器本地时区（那会让"几点醒"整体偏几小时）。
+  // 注意：时刻是**东八区墙钟串**，`Date.parse` 认 `+08:00` 后缀 ⇒ 这里显式带上，
+  // 免得落到机器本地时区（那会让"几点醒"整体偏几小时）。
   saveWakePlan(deps.store, plan, deps.nowIso);
   return { plan, why: `按「${fromStart}」+1 小时 ⇒ ${wakeAt}` };
 }
@@ -101,9 +101,9 @@ export function runLiveAuto(deps: TaskDeps, opts: { windowMs: number }): TaskOut
   const before = loadWakePlan(deps.store);
   const { plan, why } = refreshWakePlan(deps, opts);
   const changed = before?.wakeAt !== plan?.wakeAt;
-  // ⚠ 这里**没有** `deps.log`（`TaskDeps` 只有 store/transport/nowIso/baseUrl/lateMs）——
-  //   任务的日志是面板按 `outcome.note` 记的 ⇒ 变化这件事写进 note，
-  //   别自己去加一个宿主没有的口子。
+  // 注意：这里**没有** `deps.log`（`TaskDeps` 只有 store/transport/nowIso/baseUrl/lateMs）——
+  // 任务的日志是面板按 `outcome.note` 记的 ⇒ 变化这件事写进 note，
+  // 别自己去加一个宿主没有的口子。
   const due = planDue(plan, nowMs);
   return {
     ok: true,
@@ -121,10 +121,11 @@ function shortStamp(v: string): string {
   return m === null ? v : `${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
 }
 
-/** 给听弹幕那条链用：**现在该不该按计划睡**。
- *
- *  返回 `undefined` = 照旧（默认冷却）；返回数值 = 睡到那一刻（毫秒）。
- *  判据三条：有计划、计划可信、还没到点。**已到点 ⇒ 不睡**（那是"该醒"）。 */
+/**
+ * 给听弹幕该链路用：**现在该不该按计划睡**。
+ * 返回 `undefined` = 照旧（默认冷却）；返回数值 = 睡到那一刻（毫秒）。
+ * 判据三条：有计划、计划可信、还没到点。**已到点 ⇒ 不睡**（那是"该醒"）。
+ */
 export function wakeSleepMs(
   store: Pick<Store, 'getState'>,
   nowMs: number,
@@ -134,7 +135,7 @@ export function wakeSleepMs(
   if (plan === null) return undefined;
   if (!planInWindow(plan, nowMs) && planDue(plan, nowMs)) {
     // 计划到点了但窗口已经过完（面板睡了很久）⇒ 别睡，让链重走一遍门
-    // （重走会顺手刷新计划）。
+    // （重走会同时刷新计划）。
     return undefined;
   }
   if (planDue(plan, nowMs)) return undefined;

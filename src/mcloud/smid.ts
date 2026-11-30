@@ -1,4 +1,4 @@
-// smid 设备指纹：把 `deviceid` 换回来的那条链。
+// smid 设备指纹：把 `deviceid` 换回来的该链路。
 //
 // # 为什么需要它
 //
@@ -12,26 +12,25 @@
 //
 // ```text
 // uid = randomUUID()
-//   ├─ ep     = RSA-PKCS1v15(uid)        公钥 1024 位
-//   └─ priId  = md5(uid)[0..16]          下面那份特征的 AES 密钥
+// ├─ ep = RSA-PKCS1v15(uid) 公钥 1024 位
+// └─ priId = md5(uid)[0..16] 下面那份特征的 AES 密钥
 // 特征体（`desTarget`）→ tn = md5(getTn(体)) → 写回 tn
-//   → 按 DES_RULE 逐字段 DES 加密 + 改名
-//   → JSON → gzip（OS=19）→ base64
-//   → AES-CBC（固定 IV，密钥 priId）→ hex      = data
+// → 按 DES_RULE 逐字段 DES 加密 + 改名
+// → JSON → gzip（OS=19）→ base64
+// → AES-CBC（固定 IV，密钥 priId）→ hex = data
 // POST https://slw.h5cmpassport.com:9090/deviceprofile/v4
-//   {appId, organization, ep, data, os:"web", encode:5, compress:2}
-//   → code == 1100 → deviceId = "B" + detail.deviceId
+// {appId, organization, ep, data, os:"web", encode:5, compress:2}
+// → code == 1100 → deviceId = "B" + detail.deviceId
 // ```
 //
-// # ⚠ 生命周期：**稳定的那一半按账号存下来复用**
+// 生命周期：**稳定的那一半按账号存下来复用**
 //
-// mcloud 的实测结论（`smid.rs` 文件头）：旧实现**每跑一次就重随机一份特征**，
+// mcloud 的验证结论（`smid.rs` 文件头）：旧实现**每跑一次就重随机一份特征**，
 // 等于同一台机器每次上报都长成另一台机器的样子 —— 那正是最容易触发风控核验的姿态。
 // 所以这里拆成两半：
 //
 // | | 会不会变 | 处理 |
-// |---|---|---|
-// | 屏幕 / dpr / platform / 触点数 / RTT / cpu 数 / canvas | 真机上**不变** | **按账号存**，复用 |
+// | 屏幕 / dpr / platform / 触点数 / RTT / cpu 数 / canvas | 实际环境上**不变** | **按账号存**，复用 |
 // | smid / vpw / trees / 时间戳 svm·pmf / 电量 | 每次都变 | 每次现算，**不落盘** |
 // | `deviceId`（`B…`） | 服务端发的，会变 | 每次上报重新取 |
 //
@@ -39,10 +38,10 @@
 //
 // 字段清单、取值池、`getTn` 的规则、`DES_RULE` 表都照
 // `mcloud-sign/packages/shared/src/smid/index.ts`（TS 版，它走 crypto-js）
-// 与 mcloud 的 `smid.rs`（Rust 版）**同一口径**；四个加密原语是本仓自己实现的
+// 与 mcloud 的 `smid.rs`（Rust 版）**同一口径**；四个加密原语是仓库自己实现的
 // （面板的插件沙箱不提供 crypto，见 `src/crypto/`）。
 //
-// ⚠ 但那两位在**一处**不一致，我们照 Rust：非 ASCII 的 DES 填充（见 `crypto/des.ts`）。
+// 注意：但那两位在**一处**不一致，插件照 Rust：非 ASCII 的 DES 填充（见 `crypto/des.ts`）。
 
 
 import { md5Hex } from '../crypto/index.ts';
@@ -61,7 +60,7 @@ import type { Store } from '../store/types.ts';
 /** 上报主机（**不是**云盘的域，所以也不走 `baseUrl` 覆盖的那套端点表）。 */
 export const SMID_HOST = `${SKLAND_SM_CONFIG.protocol}://${SKLAND_SM_CONFIG.apiHost}`;
 export const SMID_PATH = SKLAND_SM_CONFIG.apiPath;
-/** 成功码 —— ⚠ **数字** 1100，与云盘那批字符串码（`"0000"`）不是一类。 */
+/** 成功码 —— 注意：**数字** 1100，与云盘那批字符串码（`"0000"`）不是一类。 */
 export const SMID_OK_CODE = 1100;
 /** `deviceId` 的前缀，拿到 `detail.deviceId` 后硬拼上去的那一个字母。 */
 export const DEVICE_ID_PREFIX = 'B';
@@ -166,12 +165,13 @@ export function ensureFingerprint(
   return fp;
 }
 
-/** `getTn`：特征体的摘要输入。**规则逐条照抄，别按直觉改。**
- *
- *  1. 键名**排序**（排序本身是内容的一部分）；
- *  2. `number` 一律 `* 10000`（非整数先 `floor` 再乘）；
- *  3. `object`（含数组，不含 `null`）递归；
- *  4. 其余 `String(v)`，其中 `null` ⇒ `"null"`（**不是空串**）。 */
+/**
+ * `getTn`：特征体的摘要输入。**规则逐条照抄，别按直觉改。**
+ * 1. 键名**排序**（排序本身是内容的一部分）；
+ * 2. `number` 一律 `* 10000`（非整数先 `floor` 再乘）；
+ * 3. `object`（含数组，不含 `null`）递归；
+ * 4. 其余 `String(v)`，其中 `null` ⇒ `"null"`（**不是空串**）。
+ */
 export function getTn(obj: Record<string, unknown>): string {
   const out: string[] = [];
   for (const key of Object.keys(obj).sort()) {
@@ -197,9 +197,10 @@ export function buildSmid(d: Date, uid: string): string {
   return `${v}${md5Hex(`smsk_web_${v}`).slice(0, 14)}0`;
 }
 
-/** 一份**加密前**的特征体（稳定的一半 + 现掷的那一半）。
- *
- *  `rnd` 是入参 ⇒ 给定同一份特征、同一个时间、同一个随机源，整份体**逐字节可复现**。 */
+/**
+ * 一份**加密前**的特征体（稳定的一半 + 现掷的那一半）。
+ * `rnd` 是入参 ⇒ 给定同一份特征、同一个时间、同一个随机源，整份体**逐字节可复现**。
+ */
 export function buildSmBody(
   fp: SmFingerprint,
   box: string,
@@ -240,15 +241,16 @@ export function buildSmBody(
     url: SMID_PAGE_URL,
     tn: '',
   };
-  // ⚠ `tn` 最后算、**写回自己**（摘要的输入是"还没有 tn 的那一份"）
+  // 注意：`tn` 最后算、**写回自己**（摘要的输入是"还没有 tn 的那一份"）
   body.tn = md5Hex(getTn(body));
   return body;
 }
 
-/** 按 `DES_RULE` 逐字段加密 + 改名。
- *
- *  ⚠ **没有规则也算一遍**（原样带出去）：漏掉"只改名"的那三条
- *  （`box`→`aw`、`protocol`、`version`）会让字段名原样发出去。 */
+/**
+ * 按 `DES_RULE` 逐字段加密 + 改名。
+ * 注意：**没有规则也算一遍**（原样带出去）：漏掉"只改名"的那三条
+ * （`box`→`aw`、`protocol`、`version`）会让字段名原样发出去。
+ */
 export function encryptByDesRules(
   obj: Record<string, unknown>,
   rules: DesRules = DES_RULE,
@@ -300,8 +302,8 @@ export function smidUploadRequest(
   );
   const data = encryptSmBody(buildSmBody(fp, box, now, rnd), priId);
   return {
-    // ⚠ `base` 覆盖**必须**有：这台主机是第三方（cmpassport 风控），
-    // 而"CI 全程只打 mock"是本仓的硬规则。少了这个口子，E2E 会真去打那个域 ——
+    // 注意：`base` 覆盖**必须**有：这台主机是第三方（cmpassport 风控），
+    // 而"CI 全程只打 mock"是仓库的硬规则。少了这个口子，E2E 会真去打那个域 ——
     // 那不是"测试不严"，是**把 CI 变成对外发流量**。
     url: `${rootOrDefault(base, SMID_HOST)}${SMID_PATH}`,
     method: 'POST',
@@ -323,9 +325,10 @@ export function smidUploadRequest(
   };
 }
 
-/** 解析上报响应：`code == 1100` ⇒ `"B" + detail.deviceId`。
- *
- *  ⚠ `code` 是**数字** 1100（云盘那批是字符串 `"0000"`）—— 别写成一类判据。 */
+/**
+ * 解析上报响应：`code == 1100` ⇒ `"B" + detail.deviceId`。
+ * 注意：`code` 是**数字** 1100（云盘那批是字符串 `"0000"`）—— 别写成一类判据。
+ */
 export function parseDeviceId(body: string): { ok: boolean; deviceId?: string; error?: string } {
   let v: Record<string, unknown>;
   try {

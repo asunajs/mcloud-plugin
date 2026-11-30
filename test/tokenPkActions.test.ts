@@ -1,10 +1,10 @@
-// 动作层（`tokenPkActions.stepAction`）的 AI 相机那条链：识图 → 对话。
+// 动作层（`tokenPkActions.stepAction`）的 AI 相机该链路：识图 → 对话。
 //
 // 这一篇只钉一件**会漏在用户网盘里的事**：`aiRecognize` 会在云盘落一个文件，
-// 不登记成"我们造的"，链尾 `runOwnedCleanup` 就不会删它 —— 每天跑就天天堆一个。
-// 与 2026-11-12 那条「算力大作战每天上传图片却没有清理」是同一类，只是那一口漏了。
+// 不登记成"插件造的"，链尾 `runOwnedCleanup` 就不会删它 —— 每天跑就天天堆一个。
+// 与 那条「算力大作战每天上传图片却没有清理」是同一类，只是那一口漏了。
 //
-// ⚠ 不碰真主机：transport 是注入的假函数；`account` 用本仓的 `desEncryptBase64` 自己造。
+// 注意：不碰真主机：transport 是注入的假函数；`account` 用仓库的 `desEncryptBase64` 自己造。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,7 +36,7 @@ function harness(): { deps: TaskDeps; sent: BuiltRequest[] } {
     NOW,
   );
 
-  const account = desEncryptBase64('13800138000', '139_mail');
+  const account = desEncryptBase64('13800013800', '139_mail');
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {
     sent.push(req);
@@ -70,7 +70,7 @@ function harness(): { deps: TaskDeps; sent: BuiltRequest[] } {
   return { deps, sent };
 }
 
-test('AI 相机那条链：识图落的文件要登记成"我们造的"（否则清理那一步不会删）', async () => {
+test('AI 相机那条链：识图落的文件要登记成"本插件生成的"（否则清理那一步不会删）', async () => {
   const { deps, sent } = harness();
   const attempt: PkAttempt = { taskId: 585, name: '体验AI相机', key: 'aiCamera', step: 'ai-mail-sso' };
   const session = { jwt: 'JWT', cookie: 'c=1', userAgent: 'UA', deviceId: 'D1' };
@@ -81,7 +81,7 @@ test('AI 相机那条链：识图落的文件要登记成"我们造的"（否则
   const urls = sent.map((x) => String(x.url));
   assert.ok(urls.some((u) => u.includes('aiRecognize')), '要识图');
   assert.ok(urls.some((u) => u.includes('assistant/chat/v2/add')), '要对话');
-  assert.deepEqual(ownedFileIds(deps), [FILE_ID], '识图落的文件必须进"我们造的"清单');
+  assert.deepEqual(ownedFileIds(deps), [FILE_ID], '识图落的文件必须进"本插件生成的"清单');
 });
 
 test('识图落的那张图，链尾清理会真的把它移进回收站（闭环）', async () => {

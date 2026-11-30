@@ -25,7 +25,7 @@ declare module 'node:fs' {
   export function statSync(p: string): { isDirectory(): boolean; isFile(): boolean; mtimeMs?: number; size?: number; mode?: number };
   export function lstatSync(p: string): { isDirectory(): boolean; isFile(): boolean; mtimeMs?: number; size?: number; mode?: number };
   export function accessSync(p: string, mode?: number): void;
-  /** 存在性判断：Node 语义 —— **任何错误都返回 false，不抛**（第 253 轮面板补的）。 */
+  /** 存在性判断：Node 语义 —— **任何错误都返回 false，不抛**（面板补的）。 */
   export function existsSync(p: string): boolean;
   export function symlinkSync(target: string, path: string): void;
   export const constants: Record<string, number>;
@@ -55,9 +55,14 @@ declare module 'node:fs/promises' {
   export function mkdir(p: string, opts?: { recursive?: boolean }): Promise<any>;
   export function rm(p: string, opts?: { recursive?: boolean; force?: boolean }): Promise<void>;
   export function readdir(p: string, opts?: any): Promise<any[]>;
-  export function stat(p: string): Promise<{ isDirectory(): boolean; isFile(): boolean; size?: number }>;
+  export function stat(p: string): Promise<{ isDirectory(): boolean; isFile(): boolean; size?: number; mtimeMs?: number }>;
   export function rename(a: string, b: string): Promise<void>;
   export function chmod(p: string, mode: number): Promise<void>;
+  export function open(
+    p: string,
+    flags?: string,
+    mode?: number,
+  ): Promise<{ write(data: string): Promise<unknown>; close(): Promise<void> }>;
   const fsp: Record<string, unknown>;
   export default fsp;
 }
@@ -96,13 +101,31 @@ declare module 'node:url' {
 }
 
 declare module 'node:crypto' {
+  export interface RsaOptions {
+    key: any;
+    padding?: number;
+    oaepHash?: string;
+    oaepLabel?: any;
+  }
+  export interface CipherLike {
+    update(data: any, inputEncoding?: string, outputEncoding?: string): any;
+    final(outputEncoding?: string): any;
+    setAutoPadding(autoPadding?: boolean): this;
+  }
   export function createHash(alg: string): any;
   export function createHmac(alg: string, key: any): any;
-  export function createCipheriv(alg: string, key: any, iv: any): any;
-  export function createDecipheriv(alg: string, key: any, iv: any): any;
+  export function createCipheriv(alg: string, key: any, iv: any, options?: any): CipherLike;
+  export function createDecipheriv(alg: string, key: any, iv: any, options?: any): CipherLike;
+  export function publicEncrypt(options: RsaOptions, buffer: any): any;
+  export function privateDecrypt(options: RsaOptions, buffer: any): any;
   export function randomBytes(n: number): any;
   export function randomUUID(): string;
-  export function pbkdf2Sync(...a: any[]): any;
+  export function pbkdf2Sync(password: any, salt: any, iterations: number, keylen: number, digest: string): any;
+  export const constants: {
+    RSA_NO_PADDING: number;
+    RSA_PKCS1_PADDING: number;
+    RSA_PKCS1_OAEP_PADDING: number;
+  };
   export const webcrypto: any;
   const c: Record<string, unknown>;
   export default c;
@@ -165,7 +188,7 @@ declare function clearTimeout(handle: any): void;
 declare function setInterval(fn: (...args: any[]) => void, ms?: number, ...args: any[]): any;
 declare function clearInterval(handle: any): void;
 
-// ── WHATWG 压缩流（面板在第 254 轮补的；原生 flate2/brotli/zstd）──────
+// ── WHATWG 压缩流（面板补的；原生 flate2/brotli/zstd）──────
 declare class CompressionStream {
   constructor(format?: 'gzip' | 'deflate' | 'deflate-raw');
   readonly readable: ReadableStream<Uint8Array>;

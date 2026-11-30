@@ -3,7 +3,7 @@
 // 三件事必须做对，否则这个 mock 只是个自我安慰：
 //
 //   ① **记录收到的每一个请求**（方法、路径、头、body），通过 `/_debug/requests` 读出来。
-//      这样测试断言的不只是「任务返回了 ok」，而是「我们真的发对了头与签名」——
+//      这样测试断言的不只是「任务返回了 ok」，而是「请求头与签名确实正确」——
 //      签名错是这条链最常见的失败，而它在真机上的表现只有一句「签名错误」。
 //   ② **形状照抄实拍**：`{"code":0,"msg":"success","result":…}`（数字 code），
 //      以及 result 是数组还是对象——不同端点不一样，别统一。
@@ -25,7 +25,7 @@ export const MOCK_LIVE_JWT = 'MOCK-LIVE-JWT-180-CHARS-xxxxxxxxxxxxxxxxxxxxxxxxxx
 
 /** 领奖滑块夹具：**真的一张 JPEG 底图 + 一张 PNG 竖切片**，碎片摆在 offset=282。
  *
- *  ⚠ 为什么不用"随便两张图"：领取链的判定之一是"滑块算出来的偏移对不对"，
+ *   为什么不用"随便两张图"：领取链的判定之一是"滑块算出来的偏移对不对"，
  *  而插件的算法（`slide.ts` 的轮廓匹配）只在**有边缘**的图上才成立。
  *  夹具是离线生成的（Pillow，见 `mock/fixtures/README` 那条命令），
  *  碎片边界那一圈描边就是匹配要咬住的信号；期望值 = 碎片 x − 切片里的 x = 300 − 18。
@@ -74,14 +74,14 @@ const KOULING_ANCHOR_MOCK = '中国移动云盘';
 const LIVE_ROOMS = {
   // 127 = 盘盘福利
   '127': [
-    // ⚠ 坑一：**在播但不是那个主播**（实拍房间号就是 147490）
+    //  坑一：**在播但不是那个主播**（实拍房间号就是 147490）
     { id: 147490, title: '福建移动福利场', status: 1, channelId: 29, expectStartTime: '', anchor: { nickname: '福建移动' } },
     // 那个主播，正在播 —— 门开着靠它
     { id: 147606, title: '云盘直播福利场', status: 1, channelId: 134, expectStartTime: '', anchor: { nickname: KOULING_ANCHOR_MOCK } },
   ],
   // 129 = 精彩回放
   '129': [
-    // ⚠ 坑二：**同一间房在两个页签里都出现** ⇒ 必须按 id 去重
+    //  坑二：**同一间房在两个页签里都出现** ⇒ 必须按 id 去重
     { id: 147606, title: '云盘直播福利场', status: 1, channelId: 134, expectStartTime: '', anchor: { nickname: KOULING_ANCHOR_MOCK } },
     // 预告场 ⇒ 「下一场」读的就是它（时间**相对现在**算，见上面那条注释）
     { id: 147608, title: '云盘直播·下一场', status: 0, channelId: 134, expectStartTime: localStamp(Date.now() + 24 * 3600 * 1000), anchor: { nickname: KOULING_ANCHOR_MOCK } },
@@ -103,9 +103,9 @@ function tryParseJson(text) { try { return JSON.parse(text); } catch { return un
 export const FIXTURES = {
   // taskListV3 的 result 是**数组**
   //
-  // ⚠ `state` 只有 **`FINISH` / `WAIT` / `DOING`** 三种（mcloud 逐条扫过实拍，
+  //  `state` 只有 **`FINISH` / `WAIT` / `DOING`** 三种（mcloud 逐条扫过实拍，
   //   没有 `UNFINISH` 这种值）。
-  // ⚠ `buttonProperty`/`button` 下面按端分（`email`/`app`/`out`），里面那句 `text`
+  //  `buttonProperty`/`button` 下面按端分（`email`/`app`/`out`），里面那句 `text`
   //   是**上游替这一条、这一阶段写好的话** —— 界面徽章照抄它，别自己造「待做」。
   //   值取自真机实拍（抓包仓 §12.10 / §12.11）：进行中的那条是「开启中」并带
   //   `day`/`total`（App 上那个「完成进度 (1/31)」），完成的那条是「次月可领」。
@@ -148,7 +148,7 @@ export const FIXTURES = {
   // infoV3 由状态机生成，见下面 case 分支
   infoV3: { code: 0, msg: 'success', result: {} },
   startSignIn: { code: 0, msg: 'success', result: { bean: 10 } },
-  // ⚠ `result.receive` 必须有：领取数**只认响应**（F-114 —— 抄清单上的数字就是编的）。
+  //  `result.receive` 必须有：领取数**只认响应**（F-114 —— 抄清单上的数字就是编的）。
   //   缺这一格，代码会如实报"不能确认领到了什么"并把这一步判失败。
   receiveV3: { code: 0, msg: 'success', result: { receive: 1, total: 111, bean: 10 } },
   multiple: { code: 0, msg: 'success', result: { multiple: 2 } },
@@ -156,7 +156,7 @@ export const FIXTURES = {
   // `cloudRecordV2` 的 result 是**对象**、里面才是 `records` 数组（照参考实现
   // `parse_cloud_records`）。字段名照实拍：`num` 是带符号的整数、`summary` 摘要、
   // `mark` 备注、`insertTime` 是 ISO 带显式偏移。
-  // ⚠ 具体数值由下面 `cloudRecordsMock()` **按今天现算**（这里只是给一个不会
+  //  具体数值由下面 `cloudRecordsMock()` **按今天现算**（这里只是给一个不会
   //   被别的 case 意外吃到的占位形状）。
   cloudRecordV2: { code: 0, msg: 'success', result: { records: [] } },
   prizeRecord: { code: 0, msg: 'success', result: [{ id: 1, name: 'AI豆', state: 'UNRECEIVED' }] },
@@ -223,7 +223,7 @@ function cloudRecordsPage(pageNumber) {
  */
 // ══════════════════ 最小 WS + SockJS + msync 工具（够 mock 用就行）══════════════════
 //
-// ⚠ 这里是**测试夹具**，不是生产实现 —— 它只需要"能让插件那条链真的跑起来"：
+//  这里是**测试夹具**，不是生产实现 —— 它只需要"能让插件那条链真的跑起来"：
 //   帧要能被插件的解析路径读懂（所以必须按抓包 §3.1 的字段路径拼），
 //   但不需要实现 RFC6455 的全部（无分片、无压缩 —— 抓包 §一 判据 3 说服务端本来也不接受压缩）。
 
@@ -380,7 +380,7 @@ export async function startMock(options = {}) {
   // 默认起点：今天还没签、有 2 条待领（其中 1 条是延期领取）、有翻倍机会、备份好礼可领。
   const st = {
     todaySigned: false,
-    // ⚠ cloudType 的三种口径（F-114，照参考实现）：
+    //  cloudType 的三种口径（F-114，照参考实现）：
     //   0 = 现在可领（receiveV3）· 1 = 已到期延期（receiveTaskExpansion，裸 GET）
     //   2 = 下月可领（**一个请求都不发**，H5 只弹一句）
     //   这里要覆盖"领完清空"，所以 r1 必须是 0 —— 放 2 的话按设计永远领不掉。
@@ -396,7 +396,7 @@ export async function startMock(options = {}) {
     liveDrawClaims: {},
     // ── 领奖（`National_Getprize`）──
     // `flag`：1 = 待领取、2 = 已领取（实拍三笔逐笔翻转）、10 = 含义未解（不进列表）。
-    // ⚠ 字段名照**旧口**实拍：`oId`（大写 I）、`marketname` / `marketid`、`servNumber` 掩码。
+    //  字段名照**旧口**实拍：`oId`（大写 I）、`marketname` / `marketid`、`servNumber` 掩码。
     prizeRecords: [
       {
         oId: 1280973030,
@@ -407,7 +407,7 @@ export async function startMock(options = {}) {
         marketname: '全网算力大作战',
         marketid: 'National_TokenPK',
         expireTime: '2026-10-31T23:59:59.000+08:00',
-        servNumber: '138***8000',
+        servNumber: '138****3800',
       },
       {
         oId: 1283824132,
@@ -418,7 +418,7 @@ export async function startMock(options = {}) {
         marketname: '全网云朵兑好礼',
         marketid: 'sign_in_3_ex',
         expireTime: '2026-11-30T23:59:59.000+08:00',
-        servNumber: '138***8000',
+        servNumber: '138****3800',
       },
       {
         oId: 1276337710,
@@ -429,7 +429,7 @@ export async function startMock(options = {}) {
         marketname: '全网云朵兑好礼',
         marketid: 'sign_in_3_ex',
         expireTime: '2026-11-20T23:59:59.000+08:00',
-        servNumber: '138***8000',
+        servNumber: '138****3800',
       },
       {
         oId: 1299999999,
@@ -440,7 +440,7 @@ export async function startMock(options = {}) {
         marketname: '全网云朵兑好礼',
         marketid: 'sign_in_3_ex',
         expireTime: '2026-11-21T23:59:59.000+08:00',
-        servNumber: '138***8000',
+        servNumber: '138****3800',
       },
     ],
     /** 最近一次发码的单号（`acceptPrizeV2` 只认它 —— 模拟"没发码不能领"） */
@@ -451,7 +451,7 @@ export async function startMock(options = {}) {
     prizeAccepted: [],
     // ── 算力大作战（`National_TokenPK`）──
     // 形状照 2026-10-24/11-01 两轮实拍的任务表（只留判据要用的格子）。
-    // ⚠ `openUrl` 只认 click（点完就 SUCCESS）；`backup` 要等快照确认才翻。
+    //  `openUrl` 只认 click（点完就 SUCCESS）；`backup` 要等快照确认才翻。
     tokenPk: {
       clicked: [],
       reserved: [],
@@ -493,9 +493,9 @@ export async function startMock(options = {}) {
         },
       ],
     },
-    // 趣玩AI：**故意不给"我们会做"的任务**（`aizhushou` 不放进表里）——
-    // 那一件的动作链会去打 `mail.10086.cn` / `ai.yun.139.com`（真主机，mock 拦不到），
-    // 放进来会让 e2e 卡在真网络上。这里只验"读 + 抽"两段。
+    // 趣玩AI：**故意不提供需要执行动作的任务**（`aizhushou` 不放进表里）。
+    // 该任务的动作链会访问 `mail.10086.cn` / `ai.yun.139.com`（真实主机，mock 无法拦截），
+    // 提供后会让 e2e 等待真实网络。这里只验证读取和抽取两段。
     playAi: {
       registers: [],
       lottery: [],
@@ -613,7 +613,7 @@ export async function startMock(options = {}) {
       // 能把这个地址指走（`POST /plugins/mcloud/api/config {"liveUrl": …}`），
       // 而这里就是它指过来的落点。
       //
-      // ⚠ 页面**故意做得大**（> 5 KB）：插件的读数里有一条"页面小得可疑 ⇒ **猜**是
+      //  页面**故意做得大**（> 5 KB）：插件的读数里有一条"页面小得可疑 ⇒ **猜**是
       // 被挡成空壳"的提示。夹具太小会让那次断言看起来像被挡了，而那是在测夹具、不是测插件。
       if (url.pathname === '/xhs/profile') {
         const filler = '<div class="note">这一期云盘的笔记正文占位</div>'.repeat(200);
@@ -633,10 +633,10 @@ export async function startMock(options = {}) {
       // 数据键叫 `object`。夹具必须真是这个形状：喂 `{code:0,result:…}` 的话，
       // 插件那个"只认字符串码"的报警灯就永远测不到（而它正是刻意留出来的）。
       //
-      // ⚠ 房间夹具里刻意摆了两个"坑"（都是 mcloud 实拍里真出现过的形状）：
+      //  房间夹具里刻意摆了两个"坑"（都是 mcloud 实拍里真出现过的形状）：
       //   · `147490`「福建移动」也是 `status: 1` —— 只看状态会把门判成开着
       //   · `147606` 在**两个页签里都出现** —— 不去重就会对同一间房做两次动作
-      // ⚠ 预告场的时间是**相对 now 算的**（不是写死的日期）：写死的话，
+      //  预告场的时间是**相对 now 算的**（不是写死的日期）：写死的话，
       //   过了那天这条断言就会翻 —— 那是 F-019 那一类错（测试依赖运行机器的时间）。
       if (url.pathname === '/api/user/auth/cmpassLoginByCmToken') {
         return json(res, 200, { rtnCode: '0', rtnMsg: null, object: MOCK_LIVE_JWT });
@@ -650,7 +650,7 @@ export async function startMock(options = {}) {
         return json(res, 200, { rtnCode: '0', rtnMsg: null, object: { dataList } });
       }
 
-      // ③ 取 WS 凭据（`userToken`）—— ⚠ 与门的 JWT 不是同一枚：PROVISION 的 auth 用它
+      // ③ 取 WS 凭据（`userToken`）——  与门的 JWT 不是同一枚：PROVISION 的 auth 用它
       if (url.pathname === '/api/user/customer/userToken') {
         return json(res, 200, {
           rtnCode: '0',
@@ -659,7 +659,7 @@ export async function startMock(options = {}) {
         });
       }
       // ⑤ 进聊天室（`member/apply`）—— **第三套信封**：数字码 + `data`
-      //    ⚠ 两个签名头服务端**不校验**（抓包 §8.6），这里也不校验 ——
+      //     两个签名头服务端**不校验**（抓包 §8.6），这里也不校验 ——
       //    但 mock 会把它们记下来，让 e2e 能断言"算出来的形状对"。
       if (url.pathname === '/v3/room/member/apply') {
         return json(res, 200, {
@@ -672,7 +672,7 @@ export async function startMock(options = {}) {
 
       // 进直播间（`roomBeat`）—— **POST**，房间号在 body 里（不是 GET + query）。
       //
-      // ⚠ 它是「这间房**有没有聊天室**」的唯一判据：未开播时 `chatRoomId` 是 null，
+      //  它是「这间房**有没有聊天室**」的唯一判据：未开播时 `chatRoomId` 是 null，
       //   而那意味着 WS 与 `member/apply` 都**不该发**（抓包 §5.2）。
       //   这里给一只有值的，让"能听"那条链在 mock 上跑得起来；
       //   "没有聊天室"那一支由插件的单测覆盖（它更便宜、也更准确）。
@@ -711,7 +711,7 @@ export async function startMock(options = {}) {
       //   redFlower/draw     → POST **无 body**，口令在 query
       // 所以这里不能"统一按 JSON 读 body"——`draw` 的 body 是空的。
       //
-      // ⚠ 余额刻意做成**会变**的：插件的"进账"是 **⑥ − ①**，
+      //  余额刻意做成**会变**的：插件的"进账"是 **⑥ − ①**，
       // 夹具不变的话那一条断言永远等于 0，等于没测。
       if (url.pathname === '/ycloud/liveRoomFeedback/user/info') {
         return json(res, 200, { code: 0, msg: 'success', result: { flowerCnt: st.flowerCnt } });
@@ -789,7 +789,7 @@ export async function startMock(options = {}) {
       //   · `flag` 1 → 待领取、2 → 已领取（领成功就翻）；
       //   · `sendPrizeSms` 的 `puzzleOffset` 错 ⇒ `514`（这一条让"自动过滑块"真的被测到）；
       //   · `acceptPrizeV2` 的 `smsCode` 是 `MD5(验证码)`，`deviceId` 必填。
-      // ⚠ 这一族**没有** `result.records` 那种新口形状 —— 旧口是 `result.result`。
+      //  这一族**没有** `result.records` 那种新口形状 —— 旧口是 `result.result`。
       if (url.pathname === '/ycloud/prizeApi/checkPrize/getUserPrizeLogPageV2') {
         const page = Number(url.searchParams.get('currPage') ?? '1') || 1;
         const size = Number(url.searchParams.get('pageSize') ?? '4') || 4;
@@ -965,8 +965,8 @@ export async function startMock(options = {}) {
             taskIds: [
               // 已完成的那件
               { id: 'aizhushou', taskName: 'AI助手，打工人必备神器', taskSign: 0, isComplete: 1, innerLink: 'mcloud://main/aiAssistantGlobal' },
-              // 我们会做、但**故意不放**（见状态那段注释）
-              // 不会做的两件 + 邀请那件
+              // 需要执行动作、但故意不提供（见状态那段注释）
+              // 不执行的两件任务与邀请任务
               { id: '003', taskName: '智能抠图，一键抠图超轻松', taskSign: 0, isComplete: 0, innerLink: 'https://yun.139.com/aiTools/#/faceMattin' },
               { id: 'invite', taskName: '邀请好友，一起趣玩AI', taskSign: 1, isComplete: 0, innerLink: '' },
               { id: 'ailuyinzhuanxie', taskName: 'AI录音转写', taskSign: 2, isComplete: 0, innerLink: '' },
@@ -1014,7 +1014,7 @@ export async function startMock(options = {}) {
             prizeId: win ? 250624008 : null,
             prizeName: win ? '20云盘专属AI豆' : null,
             prizeUrl: win ? 'https://img.mcloud.139.com/x.png' : null,
-            // ⚠ 没中也有 prizeType（真样本如此）
+            //  没中也有 prizeType（真样本如此）
             prizeType: win ? 2 : 1,
             marketName: 'National_PlayAI',
           },
@@ -1098,14 +1098,14 @@ export async function startMock(options = {}) {
         };
         // ── 会改变状态的那几口 ──
         if (url.pathname === '/ycloud/signin/page/exchangeList') {
-          // ⚠ group 键**不连续**（实拍是 0,1,2,5,7,8,9,11,15）—— 夹具就摆成这样，
+          //  group 键**不连续**（实拍是 0,1,2,5,7,8,9,11,15）—— 夹具就摆成这样，
           // 谁按 0..n 遍历，这里就会漏。
           return json(res, 200, {
             code: 0,
             msg: 'success',
             result: {
               0: [
-                // ⚠ 名字字段是 **`prizeName`**（2026-10-14 真机 51/51 都是它，而一件都没有 `name`）
+                //  名字字段是 **`prizeName`**（2026-10-14 真机 51/51 都是它，而一件都没有 `name`）
                 { prizeId: 251230053, prizeName: '云朵1个', groupId: 0, limit: 0, onLine: 1 },
                 // 这一件故意用旧字段名，覆盖 `prizeName ?? name` 的回退那一条
                 { prizeId: 251230054, name: '会员1天', groupId: 0, price: 500, limit: 2, onLine: 1 },
@@ -1279,12 +1279,12 @@ export async function startMock(options = {}) {
   /** 推一条弹幕（`command=2`，文本在 MSync.9.2.6.4.2）。e2e 用它验"文本能解出来"。 */
   function pushDanmaku(text) {
     if (wsConn === null) return false;
-    // ⚠ `msgId` 必须是**19 位数字**（抓包形状）。插件侧把它当成判据：
+    //  `msgId` 必须是**19 位数字**（抓包形状）。插件侧把它当成判据：
     //   形状不对 ⇒ 当成"没有 msgId" ⇒ **不 ack**（不许编一个）。
-    //   用 `m<时间戳>` 那种短串的话，e2e 会得到"没有 ack"而看不出原因 —— 我第一版就是。
+    //   用 `m<时间戳>` 那种短串的话，e2e 会得到"没有 ack"而看不出原因 —— 我早期实现就是。
     // 19 位、**无前导零**（`1` + 13 位毫秒 + 5 位序号 = 19）。
-    // ⚠ 前导零会被插件的 `encodeAck` 当场拒掉（它按"19 位十进制"校验，
-    //   照抓包形状）—— 我第一版用 `padStart(19,'0')`，e2e 就在那一步拿到一个 500。
+    //  前导零会被插件的 `encodeAck` 当场拒掉（它按"19 位十进制"校验，
+    //   照抓包形状）—— 我早期实现用 `padStart(19,'0')`，e2e 就在那一步拿到一个 500。
     //   这不是插件太严：msgId 的形状**本身是判据**（编不出对形状的值就不该 ack）。
     const msgId = '1' + String(Date.now()) + '06041';
     wsSendText(wsConn.socket, sockjsData(msyncBytes({ command: 2, msgId, text })));

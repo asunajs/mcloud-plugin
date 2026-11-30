@@ -44,6 +44,7 @@ export async function runMultiple(deps: TaskDeps): Promise<TaskOutcome> {
       method: 'GET',
       isDeviceId: false,
       stateKey: STATE_MULTIPLE,
+      replayOnAuthError: true,
     },
     (env) => ({
       ok: true,

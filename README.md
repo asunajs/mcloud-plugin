@@ -7,9 +7,8 @@
 两个目标**同等重要**：
 
 1. **功能**：mcloud 的任务与界面在插件形态下真的能用
-2. **压力与优化**：它是这个面板能碰到的最大的东西 —— 用它把面板的边界压出来，
-   每压出一个就回面板仓库修掉，并在 [`docs/findings.md`](docs/findings.md) 记下
-   「怎么测的、什么数、改了什么」
+2. **压力与优化**：用它验证面板边界，并在 [`docs/findings.md`](docs/findings.md) 记录
+  验证方法、测量数据、根因与面板侧修复依据
 
 ## 它长什么样
 
@@ -24,25 +23,23 @@
 
 界面是**菜单栏 + 一次一块**，七块：账号 / 日常 / 兑换 / 直播 / **领奖** / 数据 / **调试**。
 每块第一行回答那个块的核心问题（「登录了吗」「今天跑了吗」「有几件待领取」），
-**读数直接显示**，按钮说人话（「现在跑一次」「贴进去领取」「扫码登录」「领取」）。
+**读数直接显示**，按钮使用用户可读文案（「现在跑一次」「贴进去领取」「扫码登录」「领取」）。
 
-「调试」是 2026-11-26 加的**测试入口**（测新族用）：只跑点名的族、一次一个号，
-**不看**子任务开关与账号停用，跑完也不改它们。详见下面「『调试』页」那一节。
+「调试」是**测试入口**：只运行指定的任务族，每次一个账号，**不读取或修改**子任务开关与
+账号停用状态。详见下面「『调试』页」那一节。
 
-「领奖」那一块是 2026-10-31 新加的：**选账号 → 看未领取 → 点「领取」→ 填短信验证码**。
+「领奖」的流程是**选账号 → 查看未领取 → 点「领取」→ 填短信验证码**。
 滑块由后端本地解（底图是 JPEG，见 [`docs/prize-claim.md`](docs/prize-claim.md)），
 界面上没有滑块图、也没有让用户填像素的格子。
 
-⚠ 界面上**没有「设置」页**（原来那一页是六个地址口子 + 自检）。那些口子是
-**搭测试环境**用的，用户看不懂、还会把面板指到错的地方去。要改基址请直接调
-`/plugins/mcloud/api/config`（`scripts/e2e-mock.sh` 就是这么做的）。
+界面不提供「设置」页：六个地址口与自检只用于搭建测试环境，暴露给普通用户容易把
+面板指向错误地址。要改基址请直接调用 `/plugins/mcloud/api/config`（`scripts/e2e-mock.sh` 即此用法）。
 
 截图在 [`docs/shots/`](docs/shots/README.md)。
 
-> **这一版推翻重做过一次。** 前一版是「25 条一次一步的任务 + 七张卡片平铺 +
-> 一个『高级』开关 + 二十几个按钮」，用户的原话是
-> **「界面完全搞不懂，文字一大堆，按钮点哪个都不知道」**。
-> 改的过程、以及每一步的理由写在 [`docs/redesign-plan.md`](docs/redesign-plan.md)。
+> **前一版（历史版本）**采用“25 条一次一步的任务 + 七张卡片平铺 + 高级开关 + 二十几个按钮”，
+> 操作路径与状态来源都难以理解。当前设计决定及其理由见
+> [`docs/redesign-plan.md`](docs/redesign-plan.md)，该文件不代表当前界面。
 
 ## 三个设计决定（其余都是它们的推论）
 
@@ -51,7 +48,7 @@
 前一版把每条流程拆成"一次调用一个请求"的状态机。那是被**面板的 2 秒执行预算**
 逼出来的：预算打断不了正在阻塞的 `http_fetch`，所以只能保证"每次调用足够短"。
 
-用户说得很清楚：**2 秒不是他的需求**。所以解法换成两条面板侧的能力
+**2 秒执行上限不是业务需求**。解法依赖两条面板侧能力
 （见下「面板为此补了什么」）：
 
 - **长任务隔离 + 粗粒度共享**：抢兑与路由插件 `worker_hint('exclusive')`；
@@ -61,17 +58,18 @@
 有了这两条，「日常」就能是一条**从换票一路跑到收尾读数**的函数（十几步、几十个请求），
 而不是 25 条任务互相接力。
 
-### ② 登录**恰恰必须**一步一步 —— 因为状态机是用户本人
+### ② 登录必须分步，因为包含操作者交互
 
-```
-扫码：我出码 → 用户掏出手机扫 → 用户在手机上点确认 → 我才拿到凭据
-短信：我发码 → 用户看手机 → 用户把 6 位码告诉我 → 我才拿到凭据
-账密：用户给我手机号和口令 → 我一次换到凭据
+扫码与短信登录包含无法自动化的确认、验证码输入环节：
+
+```text
+扫码：服务端出码 → 手机扫码 → 手机确认 → 插件取得凭据
+短信：服务端发码 → 操作者接收并提交 6 位验证码 → 插件取得凭据
+账密：操作者提交手机号和口令 → 插件一次换取凭据
 ```
 
-中间那几步的**时间由用户决定**。硬塞进一个"从头跑到尾"的函数，结果只能是
-"函数停在等用户输入"。所以：**登录走路由、触发者是用户点按钮；任务一次跑完。**
-账密没有用户交互，所以它**一个路由就完成**。
+流程必须等待操作者完成交互，不能封装成持续等待的单次任务。因此登录通过路由执行，
+由操作者触发；账号密码登录没有额外交互，可在一个路由内完成。
 
 ### ③ 查询是**读数**，不是任务
 
@@ -91,7 +89,7 @@
 # ① 一整套本地验证：类型、测试、产物一致性、拆分检查
 npm ci && npm run all
 
-# ② 对着 mock 上游跑完整条链 —— **绝不碰真账号**，也不需要你的凭据
+# ② 对着 mock 上游跑完整条链 —— **绝不碰真账号**，也不需要真实凭据
 ./scripts/e2e-mock.sh <面板可执行文件> 18900
 
 # ③ 只跑「领奖」那条链：列表 → 自动过滑块（真 JPEG）→ 短信验证码 → 领取
@@ -105,7 +103,7 @@ npm ci && npm run all
 `e2e-prize.sh` 单独跑「领奖」：**滑块答案 282 必须由插件自己算出来**（不只是"发出去了"），
 而且列表/日志里不许出现凭据与验证码摘要。
 
-它和你跑的是**同一份脚本**，CI 里跑的也是这一份。
+mock 链路与生产链路共用同一套脚本与协议断言，CI 也执行这些断言。
 
 ### 手工把「直播」插件指到 mock
 
@@ -126,23 +124,20 @@ node mock/upstream.mjs 18080   # 起 mock
 失败/边界分支可用 `/_debug/live/behavior`、`/_debug/live/state`、`/_debug/ws/{heartbeat,close}` 注入，
 详见 `mock/fixtures/README.md`；`test/mock-live-contract.test.ts` 直接对着这些口做契约断言。
 
-## 装到你自己的面板上
+## 安装到面板实例
+
+以下命令中的面板路径与实例路径均为本机示例，实际部署应替换为对应路径：
 
 ```bash
-# 面板的插件目录指向本仓库的 plugins/（一个静态二进制 + 一个目录，没有依赖）
-#
-# ⚠ 新一点的面板**默认不认明文令牌**（`PANEL_TOKEN=<明文>` 会直接退出）。
-#   要么用摘要形态（推荐，口令不离开浏览器）：
-PANEL_TOKEN_HASH="$(printf '%s' '<你的令牌>' | <面板二进制> hash-token)" \
+# 面板的插件目录指向本仓库的 plugins/（静态二进制与目录，无运行时依赖）
+# 面板默认不认明文令牌；使用摘要形态时，口令不离开浏览器：
+PANEL_TOKEN_HASH="$(printf '%s' '<面板令牌>' | <面板二进制> hash-token)" \
   PLUGINS_DIR=/path/to/mcloud-plugin/plugins <面板二进制>
-#   要么本机临时开一次开发口子：
-# PANEL_ALLOW_PLAIN_TOKEN=1 PANEL_TOKEN=<你的令牌> PLUGINS_DIR=… <面板二进制>
-#
-# ⚠ 直播那条链要面板能谈 CBC 套件（上游只给 CBC，rustls 不实现任何一个）。
-#   面板从 2026-10-17 起**默认就编进去了**（`default = ["legacy-tls"]`），
-#   所以直接 `cargo build --release` 出来的二进制就能直播 —— 不用加参数。
-#   自己精简过（`--no-default-features`）才需要补回来；「自检」有一条
-#   「宿主支持 native TLS」替你盯着，红了就是编漏了。
+# 仅本机临时开发可启用明文令牌：
+# PANEL_ALLOW_PLAIN_TOKEN=1 PANEL_TOKEN=<面板令牌> PLUGINS_DIR=… <面板二进制>
+# 直播要求面板支持 CBC 套件；上游只提供 CBC，rustls 默认不实现这些套件。
+# 面板默认 feature 已包含 legacy-tls；精简构建必须保留该 feature。
+# 「自检 → 宿主支持 native TLS」用于检查编译结果。
 ```
 
 登录页面会把口令先在浏览器里算成 `sha256("plugin-panel/v1:"+口令)` 再提交；
@@ -156,23 +151,23 @@ PANEL_TOKEN_HASH="$(printf '%s' '<你的令牌>' | <面板二进制> hash-token)
   一个目标（`prizeId`）+ 一个整点；两个号换不同的东西/不同的时间就建两条计划。
   面板仍只有一条「兑换」任务，cron 取所有启用计划整点的**并集**（如 `0 10,20 * * *`），
   到点由插件按目标整点分发（面板只负责叫醒和记录）
-* 日常的排期插件只给**建议**（默认每天 8:00 / 20:00），实际跑几次、几点跑在**面板的任务页**改 ——
-  插件不假设趟数：用户设几趟就几趟，后一趟是兜底，不是重复扣次数
+* 日常的默认计划时间由插件注册（每天 8:00 / 20:00），可在**面板的任务页**修改、暂停或删除。
+  该时间只是面板的默认计划，不承诺实际执行频率；完成状态与补签必须依据运行记录和上游状态
 * 想让它立刻干活：界面上点「现在跑一次」，或者
   `curl -X POST -H 'X-Panel-Token: <令牌>' -H 'x-panel: 1' '<面板>/api/tasks/mcloud-daily/%E6%97%A5%E5%B8%B8/run'`
 
-> ⚠️ 写接口（POST）必须带 `-H 'x-panel: 1'` —— 面板的防跨站请求伪造要求，
+> 注意：写接口（POST）必须带 `-H 'x-panel: 1'` —— 面板的防跨站请求伪造要求，
 > **插件自己注册的路由同样适用**（见 [`docs/findings.md`](docs/findings.md) F-007）。
 
 ## 面板为此补了什么
 
-插件这一版能成立，靠的是面板侧**六项新能力**（当年在旧面板仓里补的，现已并入 panel-llrt）：
+当前实现依赖面板侧**六项能力**（已并入 panel-llrt）：
 
 | # | 能力 | 为什么这个插件非要 |
 |---|---|---|
-| ①-1 | **一个插件一条执行通道** | 抢兑和长路由不能被十几步的日常/直播拖住。⚠ 现在是面板的**默认行为**（每个插件一条 lane），不用声明；旧面板要 `worker_hint('exclusive')`，那个 op 在这里没有对应物 |
+| ①-1 | **一个插件一条执行通道** | 抢兑和长路由不能被十几步的日常/直播拖住。注意：现在是面板的**默认行为**（每个插件一条 lane），不用声明；旧面板要 `worker_hint('exclusive')`，那个 op 在这里没有对应物 |
 | ①-2 | **任务参数**（`register_cron(..., { params })`） | 脚本任务用；兑换的多计划走插件自己的计划表（一条计划一个账号），面板仍是一条任务 |
-| ①-3 | **侧边栏入口**（`sidebar({title})`） | 插件得在面板上有个门。⚠ 旧面板那个 op 叫 `register_nav`，新面板改成 `sidebar`（旧名仍兼容） |
+| ①-3 | **侧边栏入口**（`sidebar({title})`） | 插件得在面板上有个门。注意：旧面板那个 op 叫 `register_nav`，新面板改成 `sidebar`（旧名仍兼容） |
 | ①-4 | **随机表达式**（`@every 5s -200ms` / cron 抖动） | 定时不该齐步走 |
 | ①-5 | **`smtp_send`** | 10 个推送渠道里，邮件是唯一要发信的那条 |
 | ①-6 | **按任务/路由声明执行预算**（`{ budget_ms }`） | **没有它三条任务一条都跑不起来** |
@@ -203,7 +198,7 @@ mcloud-plugin/
 ## 配置只有一个文件
 
 用户能改的东西全在 `<data>/plugin-data/mcloud/config.json`（带 `schema_version`）：
-面板「插件 → 配置」、插件自己的设置页、CLI 的 `--config` 读写的都是它。
+面板「插件 → 配置」、插件页的账号工具栏、CLI 的 `--config` 读写的是同一份文件。
 
 - 面板清单里**只有 `mcloud` 声明配置表单**（日常预算 / 定时抢兑两格）；
   `mcloud-daily` / `mcloud-exchange` / `mcloud-live` 不再有独立表单 —— 同一格设置不会再有四个入口。
@@ -226,65 +221,64 @@ mcloud-sign config:import --config asign.json --data-dir <…>          # 真搬
 
 ### 「调试」页：只跑一族 · 一个号
 
-测一个新族时不用把 17 步全跑一遍：插件页第 7 个页签「调试」→ 勾族 → 选**一个号** → 「只跑这个号」。
+调试新任务族时无需执行全部 17 步：插件页第 7 个页签「调试」→ 选择任务族 → 选择**一个账号** → 「只跑这个号」。
 
 - **不看**两样东西：账号设置里的子任务开关、以及账号是否停用（从调试页勾上/选中就照跑）。
-  跑完**不改**开关、不改停用 —— 它是"临时放行"，不是"帮你打开"。
+  跑完**不改**开关、不改停用 —— 它是"临时放行"，不是"帮用户打开"。
 - **只放宽这两层**：凭据自检、幂等键、串行、间隔、预算、脱敏一条都不放宽。
 - 一次**只跑一个号**（要跑多个号请用「日常」页）；只跑一族时收尾的读数三步也跳过，
   但**清理临时文件照旧**（那一族可能往云盘写东西）。
-- CLI 同一套参数：`mcloud-sign --only playAI --account <id> --force
-
-`mcloud-sign --help` 列全部族与参数；`mcloud-sign --version` 只打版本号。`。
+- CLI 使用同一套参数：`mcloud-sign --only playAI --account <id> --force`。
+  `mcloud-sign --help` 列出全部任务族与参数；`mcloud-sign --version` 只输出版本号。
 
 ### 趣玩AI 赢好礼（`National_playAI`）怎么跑的
 
 ```text
 读   page/getmodule + timed/getmodule   → 几个模块 / 几件任务 / 几件可做 / 能抽几次
-点   page/register {moduleId,taskId}    → 只点「我们会做」的那几件
-做   复用算力族已有的动作链             → 灵犀对话 / 识图 / 建笔记；不碰 H5 图片工具
-验   再读一次 getmodule                 → **只有 isComplete 翻位才算做完**
-抽   page/lottery（body 只带 moduleId） → 缺省关，有次数才抽，一趟最多 1 次
+点   page/register {moduleId,taskId}    → 只登记「插件已实现」的任务
+做   复用算力族与图片工具动作层           → 灵犀对话 / 识图 / 建笔记 / 图片生成
+验   再读一次 getmodule                 → **只有 isComplete 翻位才算完成**
+抽   page/lottery（body 只带 moduleId） → 默认关，有次数才抽，一趟最多 1 次
 ```
 
-**会做 5 件**（AI 助手 / AI 相机 / 扫描文档 / AI 录音转写 / AI 云笔记），
-其余 19 件的完成判据落在**工具内部**（H5 图片工具要登录 `aiTools` 且两边不互通），
-插件够不着 —— 判据与实测证据见 [`docs/play-ai.md`](docs/play-ai.md)「会做的五件」那一节。
+**支持 13 件**（AI 助手 / AI 相机 / 扫描文档 / AI 录音转写 / AI 云笔记，以及 8 件已接入的
+图片工具）。AI 漫画风仍返回 `10022001 该功能尚未开发`；邀请、AI 知识库等任务要求工具内
+的具体动作，未接入。判据与验证证据见 [`docs/play-ai.md`](docs/play-ai.md)「支持的任务」。
 
-三条口径，改代码前先看：
+三条实现判据：
 
 - **`register` 的回执零信息**（`{"code":0,"result":0}`）：点完不等于做完，判据只有回读。
   没翻位就写「已上报，服务端还没认」（`pending`），**不写成功**；
-- **只点我们会做的**：`PLAYAI_ACTION_KEYS` 里没有的任务（智能抠图 / AI头像 / 表情包…）
+- **只点仓库会做的**：`PLAYAI_ACTION_KEYS` 里没有的任务（智能抠图 / AI头像 / 表情包…）
   一律不点也不做 —— 点了却做不了，等于把"看起来在干活"写进日志；
-- **抽奖花的是你自己的次数**：`mcloud.playai.draw` 缺省关，在「数据」页那张卡上开。
+- **抽奖花的是用户自身的次数**：`mcloud.playai.draw` 缺省关，在「数据」页那张卡上开。
 
 ## 文档
 
 | 文件 | 里面是什么 |
 |---|---|
 | [`docs/architecture.md`](docs/architecture.md) | **架构现状**：分层、import 规则、存储布局、产物、阶段状态 |
-| [`docs/refactor-plan.md`](docs/refactor-plan.md) | **这次重构的账**：为什么、定了什么、P0~P7 各到哪一步、验收结果 |
-| [`docs/p3-async-plan.md`](docs/p3-async-plan.md) | **P3 的执行手册**（同步 → 异步）：量出来的范围、机械变换的做法、已知的坑、验收与回滚 |
+| [`docs/refactor-plan.md`](docs/refactor-plan.md) | **重构决策与阶段结果**：动因、架构决定、P0～P7 结果与验收契约 |
+| [`docs/p3-async-plan.md`](docs/p3-async-plan.md) | **P3 异步化契约**：受影响层次、转换约束、已知边界与验收 |
 | [`docs/redesign-plan.md`](docs/redesign-plan.md) | **上一版的设计总纲**（历史；现状看 `architecture.md`） |
-| [`docs/findings.md`](docs/findings.md) | 压出来的面板边界：怎么测的、什么数、改了什么 |
+| [`docs/findings.md`](docs/findings.md) | 面板边界与故障证据：测量方法、数据、根因和修复状态 |
 | [`docs/howto-session.md`](docs/howto-session.md) | 使用者手册：怎么拿会话、怎么导入、失败了怎么看 |
 | [`docs/ui-wording.md`](docs/ui-wording.md) | 界面用词规则（**对用户不许说"上游"**） |
 | [`docs/live-spec.md`](docs/live-spec.md) | **直播（小红花）业务规格**：两条路、共享口令池、领取结果分类、哪些环节还没被证实 |
 | [`docs/prize-claim.md`](docs/prize-claim.md) | **领奖（待领取奖品）**：领取链四段、滑块为什么必须本地解（底图是 JPEG）、验证码摘要规则、哪些还没被证实 |
-| [`docs/app-task-parity.md`](docs/app-task-parity.md) | **App 任务对照表**：mcloud-sign 的 runner 哪些搬了、哪些还没搬、日志怎么说 |
-| [`docs/app-task-ids.md`](docs/app-task-ids.md) | **App 任务逐条 id 台账**（2026-11-01）：每条 id 我们做什么、Rust 参考是什么、能做的/刻意不做的/还没搬的；以及「一条没成不许拖垮整趟」 |
+| [`docs/app-task-parity.md`](docs/app-task-parity.md) | **App 任务对照表**：Rust mcloud 的 runner 哪些已实现、哪些未实现、日志如何报告 |
+| [`docs/app-task-ids.md`](docs/app-task-ids.md) | **App 任务契约**：逐条 taskId 的实现状态、参考依据、失败隔离与已知边界 |
 | [`docs/token-pk.md`](docs/token-pk.md) | **算力大作战（`National_TokenPK`）**：实拍出来的状态机与七个口、计划分类、动作矩阵、用户看到的汇总句；以及哪些还没实拍 |
-| [`docs/play-ai.md`](docs/play-ai.md) | **趣玩AI赢好礼（`National_playAI`）**：两轮实拍、三条判据（`taskSign` / 回执零信息 / `moduleId` 会变）、五段状态机、抽奖四份真样本；**会做 5 件 + 其余 19 件为什么做不了（实测）**，只剩刮刮乐响应体一个缺口 |
-| [`docs/wish-codes.md`](docs/wish-codes.md) | **全网许愿赢好礼（`National_MakeWish`）**：13 条任务里哪些能自动（上游自己标的 `autoAdvanceable` / `clickAdvance`）、豆换码为什么缺省关、以及**哪几条做不了且有实测依据** |
-| [`docs/smid-chain.md`](docs/smid-chain.md) · [`docs/upload-chain.md`](docs/upload-chain.md) | 两条比较绕的链路的实测记录 |
+| [`docs/play-ai.md`](docs/play-ai.md) | **趣玩AI赢好礼（`National_playAI`）**：实拍证据、任务选择判据、回读完成判据、13 件已支持任务、抽奖样本与未验证边界 |
+| [`docs/wish-codes.md`](docs/wish-codes.md) | **全网许愿赢好礼（`National_MakeWish`）**：13 条任务里哪些能自动（上游自己标的 `autoAdvanceable` / `clickAdvance`）、豆换码为什么缺省关、以及**哪几条做不了且有验证依据** |
+| [`docs/smid-chain.md`](docs/smid-chain.md) · [`docs/upload-chain.md`](docs/upload-chain.md) | 两条比较绕的链路的验证记录 |
 | [`docs/shots/`](docs/shots/README.md) | 界面截图（各区块一张 + 扫码） |
 | [`docs/standalone.md`](docs/standalone.md) | **面板外独立运行**：替代 mcloud-sign 的 CLI / 配置 / 导出函数 |
 | [`docs/cli-vs-mcloud-sign.md`](docs/cli-vs-mcloud-sign.md) | **CLI 与 mcloud-sign 的差异清单**：默认每日任务、日志、退出码、换票 |
-| [`docs/auth-families.md`](docs/auth-families.md) | **鉴权分族（抓包实测）**：哪些接口认 `jwttoken`、哪些认 `Authorization`；以及对齐判据是**用户看得见的行为**，不是"照抄实现" |
+| [`docs/auth-families.md`](docs/auth-families.md) | **鉴权分族（抓包验证）**：哪些接口认 `jwttoken`、哪些认 `Authorization`；以及对齐判据是**用户看得见的行为**，不是"照抄实现" |
 | [`docs/task-state.md`](docs/task-state.md) | **任务状态规则**：本地动作不算成功，只有服务端 FINISH 才算；每日/每月记录有效期，未确认可重试 |
-| [`docs/design-history.md`](docs/design-history.md) | **开工前的设计稿**（历史；有些判断后来被推翻了，为什么留着见文件头） |
-| [`docs/acceptance-real.md`](docs/acceptance-real.md) | **真机验收清单**（这一步只能在你的真机上做 —— 照着点，每步写清看什么算过） |
+| [`docs/design-history.md`](docs/design-history.md) | **实现前的设计稿**（历史记录；部分判断已被后续实现推翻，保留原因见文件头） |
+| [`docs/acceptance-real.md`](docs/acceptance-real.md) | **实际环境验收清单**（只能在实际环境中执行；包含步骤与通过判据） |
 
 ## 起名即分组
 
@@ -314,12 +308,12 @@ QuickJS 沙箱里没有 Node（没有 `fs` / `net` / `crypto` / npm 包），
 
 ## 面板契约（0.4）
 
-面板侧的硬规则在 `panel-llrt/docs/plugin-contract.md`
-（`~/mobile/workspace/panel-llrt/docs/plugin-contract.md`）：
+面板侧的硬规则见面板仓 `docs/plugin-contract.md`（相对路径
+`../../panel-llrt/docs/plugin-contract.md`）：
 
-- **产物只进本仓 `dist/panel-llrt/`**，`PANEL_LLRT_PLUGINS` 也不许指向面板仓；
+- **产物只进仓库 `dist/panel-llrt/`**，`PANEL_LLRT_PLUGINS` 也不许指向面板仓；
   面板仓的 `plugins/` 只有面板自己的 `webui-demo`（R1 / R2）。
-- 上线是「本仓 → 实例 `~/panel-3030/plugins`」，不经面板仓中转（R3）。
+- 上线是“仓库 → 实例插件目录”，不经面板仓中转；`~/panel-3030/plugins` 仅为本机示例。
 - 只面向 0.4：不写 `atLeast('0.3.0')` 这类兼容分支，下限写进清单 `min_panel`（R5）。
 - 缺能力在面板仓加 API，别在插件里造轮子（R6）。
 
@@ -334,12 +328,11 @@ npm run build:dir            # 同上，但出**目录式**插件（四个入口
 npm run pack                 # → dist/mcloud-plugin-<version>-panel<NN>.zip（+ .sha256、SHA256SUMS）
 ```
 
-**必须从干净 worktree/tag 打**：`scripts/zip.mjs` 固定了 DOS 时间戳（1980-01-01），
-同输入同 sha256 —— 但在脏工作树里打，包里会混进未提交的改动，发布出去的 sha256 就和
-干净树对不上（踩过，只能重做）。做法：
+**必须从干净 worktree 或 tag 打包**：`scripts/zip.mjs` 固定 DOS 时间戳（1980-01-01），
+相同输入产生相同 sha256。脏工作树会把未提交改动放入资产，导致发布哈希无法复现：
 
 ```bash
-git worktree add /tmp/rel-v0.4.0 v0.4.0
+git worktree add /tmp/rel-vX.Y.Z vX.Y.Z
 cd /tmp/rel-vX.Y.Z && npm ci && npm run build && npm run pack
 ```
 
@@ -351,14 +344,14 @@ cd /tmp/rel-vX.Y.Z && npm ci && npm run build && npm run pack
 gh release view v<version> --json assets -q '.assets[].digest'   # 核对哈希
 ```
 
-（2026-11-24 就漏过一次：发 0.7.4 之后商店仍写 0.7.3、哈希还是 0.7.3 的，卡片显示「版本 0.7.3 / 已装 0.7.4」。）
+版本、资产名与 sha256 必须同批更新；任一字段残留旧值都会导致商店卡片显示旧版本或旧哈希。
 
-面板 → 插件卡片 → **配置** 里有表单（不再是裸 JSON），四份清单各自声明自己真读的格子：
+面板 → 插件卡片 → **配置** 中的表单由 `mcloud.panel.json` 声明，只有主插件读取：
 
-| 插件 | 配置项 | 落在哪 |
+| 插件 | 配置项 | 存储位置 |
 |---|---|---|
-| `mcloud` / `mcloud-daily` | `daily_budget_s`（日常一趟预算，60–600 秒） | `mcloud.daily.budget_s` |
-| `mcloud` / `mcloud-exchange` | `exchange_enabled`（定时抢兑开关） | `mcloud.exchange.schedule.enabled` |
+| `mcloud` | `daily_budget_s`（日常一趟的**建议**预算，60–43200 秒；上限跟着面板走，插件不再自己夹。改完要重载插件才重新注册，生效值在面板任务页改） | `mcloud.daily.budget_s` |
+| `mcloud` | `exchange_enabled`（定时抢兑开关） | `mcloud.exchange.schedule.enabled` |
 | （子任务开关的公共默认） | `task_signin` / `task_expansion` / `task_app_task` / `task_redpack` / `task_tokenpk` / `task_play_ai` | 见下「子任务开关」——**在插件页的账号工具栏改**，不在面板的插件配置里 |
 
 ### 子任务开关（按账号 + 公共默认）
@@ -370,13 +363,13 @@ gh release view v<version> --json assets -q '.assets[].digest'   # 核对哈希
 | 每日签到 | 签到 / 签到翻倍 / 复活卡 | 开 |
 | 任务拓展 | 随机文件上传 + 快照（跑完自己清理） | 开 |
 | App 任务 | App 任务清单与打卡、**分享领奖** | 开 |
-| 云手机 | 红包派对（**会往你的云机里装应用**） | **关** |
+| 云手机 | 红包派对（**会往用户的云机里装应用**） | **关** |
 | 算力大作战 | 活动任务、阶段奖励、代抽 | 开 |
-| 趣玩AI | 读模块/任务表；做「AI 助手 / AI 相机 / 扫描文档 / AI 录音转写 / AI 云笔记」这五件（其余不点，理由见 `docs/play-ai.md`）；抽奖另有一个**缺省关**的开关 | 开 |
+| 趣玩AI | 读模块与任务表；执行 AI 助手、AI 相机、扫描文档、AI 录音转写、AI 云笔记及已接入的图片工具；未接入任务不登记，理由见 `docs/play-ai.md`。抽奖另有**默认关**开关 | 开 |
 
-⚠ **「许愿码」不是第七个开关**：它跟着「日常」那一趟跑（第 ⑫ 步），没有单独的开关 id。
+注意：**「许愿码」不是第七个开关**：它跟着「日常」那一趟跑（第 ⑫ 步），没有单独的开关 id。
 它只领上游标了「能自动推进」的那几条（每日打卡 / 云朵签到 / PC 上传），
-「豆换码」另有**缺省关**的开关（花的是你的 AI豆）。判据见 [`docs/wish-codes.md`](docs/wish-codes.md)。
+「豆换码」另有**缺省关**的开关（花的是用户的 AI豆）。判据见 [`docs/wish-codes.md`](docs/wish-codes.md)。
 
 取值三层，**账号那层赢**：
 
@@ -387,13 +380,13 @@ gh release view v<version> --json assets -q '.assets[].digest'   # 核对哈希
 ```
 
 - 账号层写 `'1'`/`'0'`，**空串 = 没设过**（跟随公共层）。「跟随公共」按钮就是把这一格清空；
-- 公共层**没写** = 用缺省（不往你的 `config.json` 里塞默认值）；
+- 公共层**没写** = 用缺省（不往用户的 `config.json` 里塞默认值）；
 - 老键 `mcloud.redpack.enabled` / `mcloud.tokenpk.enabled` 会在加载时**一次性**搬到
   `mcloud.task.redpack.on` / `mcloud.task.tokenpk.on`（值归一、旧键置空、幂等）。
 
 ### 从旧版 `asign.json` 导入
 
-第一次装这个插件、手里只有老版 mcloud-sign 的 `asign.json`：
+首次安装且只有旧版 mcloud-sign 的 `asign.json` 时：
 
 - **面板**：账号页工具栏 →「导入旧配置」→ 粘贴整份 JSON →「先看看会搬什么」→「导入」；
 - **CLI**：`mcloud-sign config:import --config asign.json --data-dir <面板的 plugin-data/mcloud> [--dry-run]`。
@@ -401,7 +394,6 @@ gh release view v<version> --json assets -q '.assets[].digest'   # 核对哈希
 两端走**同一份**解析与落地（`src/mcloud/legacyImport.ts`）。会搬：账号、云手机/算力大作战的开关、
 `standalone.http|ws.*` → `cli.*`；**不认识的键不搬**，会在结果里列出来。幂等、不改旧文件。
 
-⚠ 这里曾经有一套**三方合并**（`configOverlay.ts` + `mcloud.cfg.applied` 指纹）：面板的插件配置页
-和插件自己界面都能改同一格，靠指纹判断"这次是文件变过还是界面变过"。
-**那套机制已经删了** —— 现在配置只有一份（`config.json`），两个入口写的是同一格，
-不需要也不会再做合并。一次性迁移的实现见 `src/host/fs/configMigrate.ts` 的文件头。
+历史版本曾使用 `configOverlay.ts` 与 `mcloud.cfg.applied` 指纹合并多处配置来源。该机制已删除：
+当前只有 `config.json` 一份配置，所有入口写同一位置，不再需要合并。迁移边界见
+`src/host/fs/configMigrate.ts`。

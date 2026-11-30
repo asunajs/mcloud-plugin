@@ -3,18 +3,18 @@
 // # 为什么单独一条
 //
 // 这个控件一度**什么都没做**：点它只改一个前端变量，而出码那一路根本不带它
-// （后端读的是全局偏好），账密那一路后端也没读它。用户的原话是
+// （后端读的是全局偏好），账密那一路后端也没读它。验证：是
 // 「点击这个不会切换二维码，是没必要吗」—— 所以这里把四件事钉住：
 //
-//   ① **进码**：出码请求带 `pcPlatform` ⇒ 码里的 `ver` 就是那一套
-//      （win `8.8.6.20260829` / mac `4.2.1`）；
-//   ② **冻住**：出码之后改偏好，动不到这张码 —— 码里一个版本、轮询另一个版本
-//      是上游一眼可辨的矛盾组合（`QrSession.platform` 的注释）；
-//   ③ **进请求头**：轮询 / 发码 / 账密都按它发（`x-yun-client-info` 里的版本号）；
-//   ④ **跟着凭据落盘**：账号卡上标的那个不是猜的（原来是"恒标 Windows"）。
+// ① **进码**：出码请求带 `pcPlatform` ⇒ 码里的 `ver` 就是那一套
+// （win `8.8.6.20260829` / mac `4.2.1`）；
+// ② **冻住**：出码之后改偏好，动不到这张码 —— 码里一个版本、轮询另一个版本
+// 是上游一眼可辨的矛盾组合（`QrSession.platform` 的注释）；
+// ③ **进请求头**：轮询 / 发码 / 账密都按它发（`x-yun-client-info` 里的版本号）；
+// ④ **跟着凭据落盘**：账号卡上标的那个不是猜的（原来是"恒标 Windows"）。
 //
-// ⚠ 还有一条**反向**断言：设置页那个下拉框不许回来（同一件事两个控件 = 用户改了
-//   一个以为生效了）。它在 `test/webui.test.ts` 里守。
+// 注意：还有一条**反向**断言：设置页那个下拉框不许回来（同一件事两个控件 = 用户改了
+// 一个以为生效了）。它在 `test/webui.test.ts` 里守。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -98,7 +98,7 @@ function clientInfoOf(req: BuiltRequest): string {
   return typeof v === 'string' ? v : '';
 }
 
-// ── ① 词表收口 ────────────────────────────────────────────────────────
+// ① 词表整合
 
 test('形态的两套词表：界面 `win`/`mac`、档案 `windows`/`macos` —— 只在一处归一', async () => {
   assert.equal(parsePcPlatform('win'), 'windows');
@@ -121,11 +121,11 @@ test('会话默认形态是 Windows（版本号更"主流"），显式给的那�
   assert.equal(DEFAULT_PC_PLATFORM, 'windows');
   assert.equal(newQrSession('DID', 0).platform, 'windows');
   assert.equal(newQrSession('DID', 0, 'macos').platform, 'macos');
-  assert.equal(newSmsSession('13800000000', 0).platform, 'windows');
-  assert.equal(newSmsSession('13800000000', 0, 'macos').platform, 'macos');
+  assert.equal(newSmsSession('13800013800', 0).platform, 'windows');
+  assert.equal(newSmsSession('13800013800', 0, 'macos').platform, 'macos');
 });
 
-// ── ② 形态进码、且冻住 ────────────────────────────────────────────────
+// ② 形态进码、且冻住
 
 test('出码带形态：`pcPlatform: mac` ⇒ 码里的 `ver` 是 macOS 那一套', async () => {
   const store = memStore();
@@ -138,7 +138,6 @@ test('出码带形态：`pcPlatform: mac` ⇒ 码里的 `ver` 是 macOS 那一�
   assert.ok(r.json.payload.includes(`ver=${MAC_VER}`), `码里应当是 mac 的版本：${r.json.payload}`);
   assert.ok(r.json.svg.startsWith('<svg'), '码要由插件这一侧渲染成 SVG');
 
-  // 会话里冻着的就是它（轮询照这个发）
   assert.equal(loadQrSession(store)?.platform, 'macos');
   assert.equal((await readings(rs)).login.qr.platform, 'macos');
 });
@@ -190,14 +189,14 @@ test('没带形态时用"上次那种"（记忆只当预填值用）', async () 
   assert.equal((await get(rs, '/login/state')).platform, 'macos');
 });
 
-// ── ③ 形态进请求头（短信 / 账密这两条也真的用它）────────────────────
+// ③ 形态进请求头（短信 / 账密这两条也真的用它）────────────────────
 
 test('短信：形态冻进会话，发码那一枪按它发', async () => {
   const store = memStore();
   const rec = recorder();
   const rs = mcloudRoutes(testDeps(store, { transport: rec.transport, now: NOW }));
 
-  const start = await post(rs, '/login/sms/start', { phone: '13800000000', pcPlatform: 'mac' });
+  const start = await post(rs, '/login/sms/start', { phone: '13800013800', pcPlatform: 'mac' });
   assert.equal(start.json.platform, 'macos');
   assert.equal(loadSmsSession(store)?.platform, 'macos');
 
@@ -212,12 +211,12 @@ test('短信：形态冻进会话，发码那一枪按它发', async () => {
 test('⚠ 账密：后端原来**没读** `pcPlatform`（界面一直在发它）', async () => {
   const store = memStore();
   const seen: BuiltRequest[] = [];
-  const userInfo = { account: '13800000000', authToken: 'TOK', userDomainId: 'DOM' };
+  const userInfo = { account: '13800013800', authToken: 'TOK', userDomainId: 'DOM' };
   const rs = mcloudRoutes(
     testDeps(store, { transport: successTransport(userInfo, seen), now: NOW }),
   );
 
-  const r = await post(rs, '/login/pwd', { phone: '13800000000', password: 'PW', pcPlatform: 'mac' });
+  const r = await post(rs, '/login/pwd', { phone: '13800013800', password: 'PW', pcPlatform: 'mac' });
   assert.equal(r.status, 200);
   assert.equal(r.json.ok, true, `账密该登录成功：${JSON.stringify(r.json)}`);
   assert.equal(seen.length, 1);
@@ -227,17 +226,17 @@ test('⚠ 账密：后端原来**没读** `pcPlatform`（界面一直在发它�
   );
 });
 
-// ── ④ 形态跟着凭据落盘 ───────────────────────────────────────────────
+// ④ 形态跟着凭据落盘
 
 test('⚠ 登录成功后账号记下这一趟的形态（原来恒标 Windows）', async () => {
   const store = memStore();
   const seen: BuiltRequest[] = [];
-  const userInfo = { account: '13900000001', authToken: 'TOK2', userDomainId: 'DOM2' };
+  const userInfo = { account: '19900000000', authToken: 'TOK2', userDomainId: 'DOM2' };
   const rs = mcloudRoutes(
     testDeps(store, { transport: successTransport(userInfo, seen), now: NOW }),
   );
 
-  await post(rs, '/login/pwd', { phone: '13900000001', password: 'PW', pcPlatform: 'mac' });
+  await post(rs, '/login/pwd', { phone: '19900000000', password: 'PW', pcPlatform: 'mac' });
   const acc = (await readings(rs)).account.accounts;
   assert.equal(acc.length, 1);
   assert.equal(acc[0].platform, 'pc');
@@ -247,7 +246,7 @@ test('⚠ 登录成功后账号记下这一趟的形态（原来恒标 Windows�
 test('⚠ 扫码登录成功也落盘（原来是"没传 ⇒ 恒 win"）', async () => {
   const store = memStore();
   const seen: BuiltRequest[] = [];
-  const userInfo = { account: '13900000002', authToken: 'TOK3', userDomainId: 'DOM3' };
+  const userInfo = { account: '13800013800', authToken: 'TOK3', userDomainId: 'DOM3' };
   const rs = mcloudRoutes(
     testDeps(store, { transport: successTransport(userInfo, seen), now: NOW }),
   );
@@ -274,10 +273,10 @@ test('老会话（没有 platform 那一格）不许被判死', async () => {
   assert.equal(s.platform, DEFAULT_PC_PLATFORM);
 });
 
-// ── 轮询的每个**结论变化**都要在日志里留痕（真机排障只靠它） ──────────────
+// 轮询的每个**结论变化**都要在日志里留痕（实际环境排障只靠它）
 
 test('⚠ 扫码的三种结论各记一条，且带上游的原话（`code`）', async () => {
-  // 2026-10-17 真机排"扫了没用"时，日志里**只有出码与超时**：手机扫到过这件事
+  // 实际环境排"扫了没用"时，日志里**只有出码与超时**：手机扫到过这件事
   // 一个字都没留下（原来只在 `stop` 时记），于是只能靠猜。
   // 判据改成"结论变了"之后：未扫 → 已扫 → 回退成未扫，三步都在。
   const store: Store = memStore();
@@ -307,9 +306,9 @@ test('⚠ 扫码的三种结论各记一条，且带上游的原话（`code`）'
 });
 
 test('⚠ 给用户看的那句话里不许出现「上游」/解析器原话（F-070）', async () => {
-  // 真机截图里那一行曾经写着「已扫到过，但上游又说没扫到 —— 再扫一次」：
-  //   · 「上游」是**界面禁词**（ui-wording.md：对用户叫「移动云盘」）
-  //   · "我们记录过什么"跟用户没关系，他要的是"现在该做什么"
+  // 实际环境截图里那一行曾经写着「已扫到过，但上游又说没扫到 —— 再扫一次」：
+  // · 「上游」是**界面禁词**（ui-wording.md：对用户叫「移动云盘」）
+  // · "插件记录过什么"跟用户没关系，他要的是"现在该做什么"
   // 另一处：移动云盘偶尔回空体，`Unexpected end of JSON input` 被原样贴到二维码下面。
   const banned = ['上游', 'JSON', 'mock', '表达式'];
   const notes: string[] = [];
@@ -317,7 +316,7 @@ test('⚠ 给用户看的那句话里不许出现「上游」/解析器原话（
   const bodies = [
     JSON.stringify({ code: 200_059_548 }), // 已扫、等确认
     JSON.stringify({ code: 200_059_541 }), // 回退成"没扫到"
-    '', // 空体（真机上见过）
+    '', // 空体（实际环境上见过）
     JSON.stringify({ code: 200_059_541 }),
   ];
   let i = 0;
@@ -334,22 +333,22 @@ test('⚠ 给用户看的那句话里不许出现「上游」/解析器原话（
       assert.ok(!note.includes(bad), `提示里出现了「${bad}」：${note}`);
     }
   }
-  // 回退那一句要**说清该做什么**（扫一次 + 在手机上点确认），不是描述我们的内部状态
+  // 回退那一句要**说清该做什么**（扫一次 + 在手机上点确认），不是描述插件的内部状态
   assert.ok(
     notes.some((n) => n.includes('再扫一次') && n.includes('确认登录')),
     `回退那一句没给出动作：${notes.join(' / ')}`,
   );
-  // 空体那一句不许把解析器原话贴出来
+  // 空体那一句不许把解析器原始文本贴出来
   assert.ok(
     notes.some((n) => n.includes('空响应')),
     `空体那一句没认出来：${notes.join(' / ')}`,
   );
 });
 
-// ── ⑤ 整趟一个 `x-yun-tid`（F-071：每轮换一个 = 每轮换一个问话的人）──────────
+// ⑤ 整趟一个 `x-yun-tid`（F-071：每轮换一个 = 每轮换一个问话的人）──────────
 
 test('⚠ 扫码轮询整趟复用同一个 `x-yun-tid`（参考实现的会话表存的就是它）', async () => {
-  // 真机现场：`200059548 已扫码` 之后紧接着一次空响应、然后 `200059541 未找到设备`，
+  // 实际环境故障现场：`200059548 已扫码` 之后紧接着一次空响应、然后 `200059541 未找到设备`，
   // 成功那一枪永远抓不到。参考实现（`mcloud`）的会话表存 `(qr, tid, owner)`、
   // CLI 也是 `let tid = new_tid()` 之后每轮复用 —— 这一侧原来**每轮新生成一个**。
   const store: Store = memStore();
@@ -396,12 +395,12 @@ test('⚠ 老会话（没有 tid 那一格）补一个并固定下来，不许�
 });
 
 test('⚠ 扫码成功的载荷有 1–2 KB：也要落成账号（F-072 的真实形状）', async () => {
-  // 真机 `userInfo` 的形状（`mcloud-capture` 记的字段名）：密文 hex 一段就有 ~1 KB，
+  // 实际环境 `userInfo` 的形状（`mcloud-capture` 记的字段名）：密文 hex 一段就有 ~1 KB，
   // 整个响应必然超过 `callOnce` 那个 500 字符的日志截断 ⇒ 曾经一律解析失败。
   const store: Store = memStore();
   const seen: BuiltRequest[] = [];
   const userInfo = {
-    account: '13900000003',
+    account: '13800013800',
     authToken: 'AT3',
     token: 'TOK3',
     userDomainId: 'DOM3',
@@ -425,7 +424,7 @@ test('⚠ 登录响应里的用户域要落到**这个账号**上，全局那格
   // 而它决定业务请求里的 `x-yun-uni`。
   const store: Store = memStore();
   const seen: BuiltRequest[] = [];
-  const userInfo = { account: '13900000009', authToken: 'AT9', token: 'TOK9', userDomainId: '1125330776486986478' };
+  const userInfo = { account: '19900000000', authToken: 'AT9', token: 'TOK9', userDomainId: '1125330776486986478' };
   // 先塞一份"上一版写进全局那格"的脏值：登录之后必须被清掉
   store.setState('mcloud.login.userDomainId', '9999999999999999999', NOW);
   const rs = mcloudRoutes(testDeps(store, { transport: successTransport(userInfo, seen), now: NOW }));

@@ -3,7 +3,7 @@
 > 一句话：**下载 `mcloud-plugin-<版本>-panel08.zip` → 面板「插件管理」→ 上传 → 选中那个 zip。**
 > 面板会自己解压、重启插件、把三条任务挂上调度。
 >
-> ⚠ 面向 **panel-llrt 0.8.3 起**（清单里 `min_panel: 0.8.3`）。
+> 注意：面向 **panel-llrt 0.8.3 起**（清单里 `min_panel: 0.8.3`）。
 > 发布包是**单文件平铺**：`<name>.js` + `<name>.panel.json` + `mcloud.webui/` 都在 zip 根
 > —— 面板只扫 `plugins/*.js`，塞进 `js/` 子目录等于「装了但面板看不见」。
 > （面板也认目录式 `plugins/<name>/index.js`，那是 `npm run deploy:panel` 往本机实例装时的形状；
@@ -12,23 +12,23 @@
 ## 一、用 Release 里的 zip（推荐）
 
 1. 打开 <https://github.com/asunajs/mcloud-plugin/releases>，下载最新的
-   `mcloud-plugin-<版本>-panel04.zip`（同目录有 `.sha256`，装之前可以先对一下）；
+  `mcloud-plugin-<版本>-panel04.zip`（同目录有 `.sha256`，装之前可以先对一下）；
 2. 面板左侧「插件管理」→ 点上传，选中那个 zip（**整包，不用解压**）；
 3. 等两秒。四张卡片出现、状态「已启用」。面板任务列表里有三条（日常 / 兑换 / 直播）：
 
-   | 任务 | 表达式 | 说明 |
-   |---|---|---|
-   | 日常 | `0 8,20 * * *` | 签到 / 任务拓展 / App 任务 / 云手机 / 算力大作战 / 趣玩AI（可逐族关） |
-   | 兑换 | `0 10 * * *` | 只负责**叫醒**与记录；换什么在插件里配（见下） |
-   | 直播 | `30 10,15 * * *` | 听口令 + 领小红花 |
+  | 任务 | 表达式 | 说明 |
+  |---|---|---|
+  | 日常 | `0 8,20 * * *` | 签到 / 任务拓展 / App 任务 / 云手机 / 算力大作战 / 趣玩AI（可逐族关） |
+  | 兑换 | `0 10 * * *` | 只负责**叫醒**与记录；换什么在插件里配（见下） |
+  | 直播 | `30 10,15 * * *` | 听口令 + 领小红花 |
 
-   **兑换的计划在「云盘 → 兑换 → 定时抢兑」里配**（面板那条任务只负责叫醒与记录）。
-   一条计划 = 一个账号 + 一个目标 + 一个整点（提前量/截止/次数也在这一条里）；
-   两个号换不同的东西或不同的时间，就建两条计划。新装默认暂停；点「添加计划」并保存后
-   面板那条「兑换」会自动启用，cron 取所有启用计划整点的并集。
+  **兑换的计划在「云盘 → 兑换 → 定时抢兑」里配**（面板那条任务只负责叫醒与记录）。
+  一条计划 = 一个账号 + 一个目标 + 一个整点（提前量/截止/次数也在这一条里）；
+  两个号换不同的东西或不同的时间，就建两条计划。新装默认暂停；点「添加计划」并保存后
+  面板那条「兑换」会自动启用，cron 取所有启用计划整点的并集。
 
 4. 打开左侧 **「插件界面 → 移动云盘」**，**导入会话**（账号页的二维码 / Cookie），
-   然后点一次「日常」跑起来。
+  然后点一次「日常」跑起来。
 
 zip 里只有这些文件，没有源码、没有文档：
 
@@ -39,9 +39,12 @@ mcloud.webui/{index.html,style.css,app.js,boot.js}
 ```
 
 清单里的 `config.fields` 决定「插件卡片 → 配置」显示什么：现在只有两格
-`daily_budget_s`（日常预算 60–600 秒）与 `exchange_enabled`（定时抢兑开关），
+`daily_budget_s`（日常的**建议**预算 60–43200 秒 —— 它是插件注册时交给面板的建议，
+不是生效值：生效值在面板「任务 → ⋯ → 计划 → 单次预算」里改，那份不会被插件重载冲掉。
+上限跟着面板走：插件**不再自己夹 600**，面板的 `run.budget_max_ms` 才是天花板）
+与 `exchange_enabled`（定时抢兑开关），
 写进**统一**的 `plugin-data/mcloud/config.json`（`schema_version` 幂等）。
-⚠ 早先那套"插件配置页与插件界面各写一份、靠指纹三方合并"的机制**已删** ——
+注意：早先那套"插件配置页与插件界面各写一份、靠指纹三方合并"的机制**已删** ——
 现在只有一份配置，两个入口写的是同一格。迁移实现见 `src/host/fs/configMigrate.ts` 文件头。
 
 ## 二、zip 为什么"面板能直接用"
@@ -81,7 +84,7 @@ npm ci && npm run build        # 产出 dist/panel-llrt/（四份 .js + 四份�
 1. 面板 → 插件 → 移动云盘 →「账号」页工具栏 →**「导入旧配置」**；
 2. 把 `asign.json` 整份贴进去 →「先看看会搬什么」（只算不写）→「导入」；
 3. 会搬：账号、云手机/算力大作战的开关、`standalone.http|ws` → `cli.*`；
-   **不认识的键不搬**，会在提示里列出来。
+  **不认识的键不搬**，会在提示里列出来。
 
 命令行等价物（同一份实现）：
 
@@ -89,7 +92,7 @@ npm ci && npm run build        # 产出 dist/panel-llrt/（四份 .js + 四份�
 mcloud-sign config:import --config asign.json --data-dir ~/panel-3030/data/plugin-data/mcloud --dry-run
 ```
 
-⚠ `asign.config.js|mjs` 面板里贴不了（不是 JSON），先用 CLI 那条；面板只收 JSON 文本。
+注意：`asign.config.js|mjs` 面板里贴不了（不是 JSON），先用 CLI 那条；面板只收 JSON 文本。
 
 ## 四、升级
 
@@ -110,7 +113,7 @@ git commit -m "release v<版本>" && git tag v<版本> && git push --follow-tags
 推了 tag 之后 `.github/workflows/release.yml` 会自动：跑门（类型/测试/产物一致/版本对齐）→
 `npm run build:panelllrt` + `npm run pack` → 挂到 Release 上（已有就 `--clobber` 覆盖，发布幂等）。
 
-⚠ 它**不会**帮你试装到一个空面板 —— 那一步是本机 `npm run deploy:panel -- --restart` 做的
+注意：它**不会**帮用户试装到一个空面板 —— 那一步是本机 `npm run deploy:panel -- --restart` 做的
 （构建 + 样式门禁 + 整份拷贝 + 逐个 cmp + 重启 + 等 readyz）。
-⚠ 发完还要**同步货架** `asunajs/panel-single-plugins` 的 `catalog.json`（版本 / 资产名 / sha256），
+注意：发完还要**同步货架** `asunajs/panel-single-plugins` 的 `catalog.json`（版本 / 资产名 / sha256），
 否则商店卡片还写着旧版本。

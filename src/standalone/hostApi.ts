@@ -70,7 +70,7 @@ export function smtp_send(..._args: unknown[]): never {
   throw new Error('独立版 v1 不支持 SMTP 推送；请用 HTTP 推送渠道');
 }
 
-// ── WebSocket：由 wsBridge 在 runtime 里注入 ──
+// WebSocket：由 wsBridge 在 runtime 里注入 ──
 type WsOpen = (url: string, opts: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' }) => number;
 type WsSend = (id: number, text: string) => true;
 type WsRecv = (id: number, timeoutMs?: number) => unknown;

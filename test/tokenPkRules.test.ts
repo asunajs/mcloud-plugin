@@ -113,7 +113,7 @@ test('summaryOf：逐字照参照实现；全空给那句兜底', async () => {
     summaryOf({ claimed: 0, executed: 0, chanceReward: 0, manual: [], failed: 0, pending: 0 }),
     '本轮无可执行步骤（已完成、达到月上限或待好友互助）',
   );
-  // 代抽是这一族自己的扩展（参照实现不抽），句式单独钉
+  // 代抽是该协议族自己的扩展（参照实现不抽），句式单独钉
   assert.equal(
     summaryOf({ claimed: 0, executed: 0, chanceReward: 1, drawn: 2, wins: 1, manual: [], failed: 0, pending: 0 }),
     '抽奖次数+1；代抽2次（中1次）',

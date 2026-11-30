@@ -1,9 +1,9 @@
-// 「App 任务状态」那一步 —— 判据全部取自 2026-11-01 三个号两种市场的**真机字段**。
+// 「App 任务状态」那一步 —— 判据全部取自 三个号两种市场的**实际环境字段**。
 //
 // 这一层的价值是"别编"：
-//   · 上游没写 `buttonOutText` ⇒ 这一条不出现（"没说" ≠ "没做"）
-//   · 有进度就带进度（`开启中 29/31`、`已完成 1/7`）
-//   · 认不出来的按钮文案**照抄**，不自己造一个状态词
+// · 上游没写 `buttonOutText` ⇒ 这一条不出现（"没说" ≠ "没做"）
+// · 有进度就带进度（`开启中 29/31`、`已完成 1/7`）
+// · 认不出来的按钮文案**照抄**，不自己造一个状态词
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ import { memStore } from '../src/store/memory.ts';
 
 const NOW = '2026-11-01T07:00:00.000Z';
 
-/** 真机那几条（字段名与取值逐字照抄）。 */
+/** 实际环境那几条（字段名与取值逐字照抄）。 */
 function real549(): MatrixItem {
   return { taskId: 549, name: '备份文件领好礼', description: '月月备份成功月月领', groupId: 'time', state: 'WAIT', limitType: 'MONTH', enable: 1, currStep: 0, buttonOutText: '下月再来' };
 }
@@ -30,7 +30,7 @@ function real1021(): MatrixItem {
   return { taskId: 1021, name: '连续31天开启邮箱APP通知', description: '+100豆', groupId: 'month', state: 'WAIT', limitType: 'EVER', enable: 1, currStep: 0, buttonOutText: '去开启', buttonOutDay: '0' };
 }
 function real522(): MatrixItem {
-  // 真机实拍（2026-11-02）：`buttonOutText` 永远是「去完成」，进度只在 `process` 里
+  // 实际环境记录（2026-11-02）：`buttonOutText` 永远是「去完成」，进度只在 `process` 里
   return { taskId: 522, name: '当月上传文件满100个', description: '+80云朵', groupId: 'time', state: 'WAIT', limitType: 'MONTH', enable: 1, currStep: 0, buttonOutText: '去完成', process: 67 };
 }
 function real434(): MatrixItem {
@@ -48,7 +48,7 @@ test('四条真机读数 → 四句人话', async () => {
 });
 
 test('⚠ `process` 每条都有（其它任务是 0）⇒ 不许画成「已累计 0」', async () => {
-  // 现场：2026-11-02 自测，五条播报全变成「已累计 0」——因为 `process` 这一格每条都带
+  // 故障现场： 本地验证，五条播报全变成「已累计 0」——因为 `process` 这一格每条都带
   assert.equal(
     describeStatus({ ...real551(), process: 0 }),
     '连续31天开启云盘APP通知：已开启 29/31 天',
@@ -105,7 +105,6 @@ test('434：今天已经分享过 ⇒ 明说"每天只算一次"（不然看着�
   assert.deepEqual(appTaskStatusLines(store, { nowIso: NOW }), [
     '分享文件领好礼：已完成 1/7（今天已记过，每天只算一次）',
   ]);
-  // 昨天的记录不算
   store.setState('mcloud.apptask.state', JSON.stringify({ day: '2026-10-31', clicked: [434] }), NOW);
   assert.deepEqual(appTaskStatusLines(store, { nowIso: NOW }), ['分享文件领好礼：已完成 1/7']);
 });

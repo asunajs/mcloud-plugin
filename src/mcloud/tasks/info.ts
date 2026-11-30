@@ -4,30 +4,30 @@
 //
 // 原实现里有一条很硬的教训（`signin.rs:167-170`）：
 //
-//   > ⚠ 判据是 `infoV3`，不是 `startSignIn` 的响应 …… 它说没签，但紧接着 `infoV3`
-//   > 已经是 `s:true` 了。**判成败一律回查 `infoV3`。**
+// > 注意：判据是 `infoV3`，不是 `startSignIn` 的响应 …… 它说没签，但紧接着 `infoV3`
+// > 已经是 `s:true` 了。**判成败一律回查 `infoV3`。**
 //
 // 也就是说：动作类的响应**不能作为成败依据**，得回头问一次状态。而 `multiple`
 // 的门槛（每月一次翻倍机会）也在这里，`receive` 的待领清单也在这里 ——
 // 三条任务都建立在同一口只读数据上。
 //
-// # 形状来自测试夹具（不是猜的）
+// # 形状来本地验证试夹具（不是猜的）
 //
 // 来自 `crates/mcloud-tasks/src/signin/tests.rs` 的真实夹具：
 //
-//   result = {
-//     todaySignIn: bool,                       // 今天签没签
-//     cal: [{d, s, n, p, t, currentMonth}],     // 日历（s = 那天签了）
-//     receiveList: [{recordId, cloudType}],     // 待领取（可能只有 cloudType）
-//     curMonthBackup: bool,                     // 本月有没有翻倍机会
-//     curMonthBackupSignAccept: bool,           // 本月翻倍机会用没用
-//   }
+// result = {
+// todaySignIn: bool, // 今天签没签
+// cal: [{d, s, n, p, t, currentMonth}], // 日历（s = 那天签了）
+// receiveList: [{recordId, cloudType}], // 待领取（可能只有 cloudType）
+// curMonthBackup: bool, // 本月有没有翻倍机会
+// curMonthBackupSignAccept: bool, // 本月翻倍机会用没用
+// }
 //
-// ⚠️ `receiveList` 的项**可能没有 `recordId`** —— 夹具注释里明确记着
+// 注意：`receiveList` 的项**可能没有 `recordId`** —— 夹具注释里明确记着
 // 「抓包证据：那条账号的 `receiveList` 只有 `{cloudType:2}`」。所以这里的
 // `recordId` 是可选的，缺省给空串（原实现是 `unwrap_or_default()`）。
 //
-// ⚠️ 字段名可能是下划线写法（有些部署/中间层会转），所以两种都认。
+// 注意：字段名可能是下划线写法（有些部署/中间层会转），所以两种都认。
 
 import { resultObject } from '../envelope.ts';
 import type { SignInEnvelope } from '../envelope.ts';
@@ -41,8 +41,10 @@ import { sessionHeaders } from './base.ts';
 export interface ReceiveItem {
   /** 可能有也可能没有（见文件头） */
   recordId: string;
-  /** `0` = 现在可领（`receiveV3`）、`1` = 已到期延期（另一口端点）、
-   *  `2` = **下月可领**（一个请求都不发）。见 `receive.ts` 的 `CLOUD_TYPE`。 */
+  /**
+   * `0` = 现在可领（`receiveV3`）、`1` = 已到期延期（另一口端点）、
+   * `2` = **下月可领**（一个请求都不发）。见 `receive.ts` 的 `CLOUD_TYPE`。
+  */
   cloudType: number | undefined;
   raw: unknown;
 }
@@ -62,7 +64,7 @@ export interface InfoV3 {
   todaySigned: boolean;
   /** 日历里今天那一格；读不到就是 `undefined`。 */
   calToday?: CalToday | undefined;
-  /** 顶层 `todaySignIn` 原话。 */
+  /** 顶层 `todaySignIn` 原始文本。 */
   topLevelSigned: boolean;
   /** 待领取清单 */
   receiveList: ReceiveItem[];
@@ -70,15 +72,17 @@ export interface InfoV3 {
   curMonthBackup: boolean;
   /** 本月翻倍机会用没用 */
   curMonthBackupSignAccept: boolean;
-  /** 当前 AI豆余额。`infoV3.result.total`（真机实测字段）；读不出就是 `undefined`。 */
+  /** 当前 AI豆余额。`infoV3.result.total`（验证字段）；读不出就是 `undefined`。 */
   total?: number | undefined;
   raw: unknown;
 }
 
 const bool = (v: unknown, dflt = false): boolean => (typeof v === 'boolean' ? v : dflt);
 
-/** 挑出 `cal` 里今天那一格：上游用 `currentMonth` 标本月、`t` 标今天
- *  （判据照参考实现 `mcloud-sign` 的 `packages/core/src/tasks/sign/task.ts`）。 */
+/**
+ * 挑出 `cal` 里今天那一格：上游用 `currentMonth` 标本月、`t` 标今天
+ * （判据照参考实现 `mcloud-sign` 的 `packages/core/src/tasks/sign/task.ts`）。
+ */
 function calTodayOf(calRaw: unknown): CalToday | undefined {
   if (!Array.isArray(calRaw)) return undefined;
   for (const x of calRaw) {
@@ -140,9 +144,10 @@ export function parseInfoV3(result: unknown): InfoV3 {
   };
 }
 
-/** 发一次 `infoV3`（GET + `?client=app`），并解析。
- *
- *  这是**唯一的取状态入口**：动作类任务都先调它，再决定要不要动手。 */
+/**
+ * 发一次 `infoV3`（GET + `?client=app`），并解析。
+ * 这是**唯一的取状态入口**：动作类任务都先调它，再决定要不要动手。
+ */
 export async function fetchInfoV3(deps: {
   store: Store;
   transport: Transport;

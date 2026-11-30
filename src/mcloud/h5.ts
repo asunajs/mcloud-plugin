@@ -5,15 +5,15 @@
 // 单独测（头对不对、签名对不对），发请求那层在 client.ts。
 //
 // 原实现的模块文档点明了两个头族的区别，这里照抄：
-//   - App 原生：`Authorization` + 设备头（**无签名**）
-//   - H5：`activityid` / `appversion` / `jwttoken`（+ 我们的签名头）
+// - App 原生：`Authorization` + 设备头（**无签名**）
+// - H5：`activityid` / `appversion` / `jwttoken`（+ 插件的签名头）
 // 本文件只管 H5。
 //
-// 踩过的坑（都写在原实现注释里，值得留在这）：
-//   * 头名是小写 `jwttoken`，不是 `jwtToken` —— H5 拦截器原样如此，别自作主张驼峰化
-//   * `appversion` 是**四段** `12.6.0.0`；body 里的 `clientVersion` 是**三段** `12.6.0`。
-//     混用会得到一个「看着对」的请求
-//   * `activityid` 跟着本次的 `marketname` 走，**不是**恒定 `sign_in_3`
+// 已知问题（都写在原实现注释里，值得留在这）：
+// * 头名是小写 `jwttoken`，不是 `jwtToken` —— H5 拦截器原样如此，别自作主张驼峰化
+// * `appversion` 是**四段** `12.6.0.0`；body 里的 `clientVersion` 是**三段** `12.6.0`。
+// 混用会得到一个「看着对」的请求
+// * `activityid` 跟着本次的 `marketname` 走，**不是**恒定 `sign_in_3`
 
 import { signHeadersWith } from './sign.ts';
 import { nonce as newNonce, uuidV4 } from './rand.ts';
@@ -39,8 +39,8 @@ export interface SessionHeaders {
 
 export interface H5RequestSpec {
   url: string;
-  // ⚠ 含 `PUT`：网盘上传的数据面那枪是 **PUT**（预签名直传）。
-  //   宿主 API 的 `method` 是字符串、不收窄（`hostapi.rs:269`），所以这里放开是安全的。
+  // 注意：含 `PUT`：网盘上传的数据面那枪是 **PUT**（预签名直传）。
+  // 宿主 API 的 `method` 是字符串、不收窄（`hostapi.rs:269`），所以这里放开是安全的。
   method: 'GET' | 'POST' | 'PUT';
   /** POST 的 body（字符串，通常是 JSON 文本）；GET 时忽略 */
   body?: string | undefined;
@@ -54,14 +54,18 @@ export interface H5RequestSpec {
   saltKey: number;
   /** 签名里 `other` 段（多数端点是空串） */
   other?: string | undefined;
-  /** POST 的 content-type。默认 `application/json`；`taskListV3` 要的是
-   *  `application/json;charset=UTF-8`（原实现逐字如此，别自作主张统一）。 */
+  /**
+   * POST 的 content-type。默认 `application/json`；`taskListV3` 要的是
+   * `application/json;charset=UTF-8`（原实现逐字如此，别自作主张统一）。
+  */
   contentType?: string | undefined;
-  /** `activityid` 用的市场名。**各页不同**：签到族是 `sign_in_3`（默认），
-   *  App 任务矩阵按本次的 marketname 逐发覆盖（`backupgift` 那一页的用法随
-   *  旧任务一起删了，2026-11-01）。
-   *  原实现每次 POST 都拿本次的 marketname 去**先剥再补**这枚头 ——
-   *  同名两枚头会让「哪枚生效」变成传输层的事，所以这里是一枚、可覆盖的。 */
+  /**
+   * `activityid` 用的市场名。**各页不同**：签到族是 `sign_in_3`（默认），
+   * App 任务矩阵按本次的 marketname 逐发覆盖（`backupgift` 那一页的用法随
+   * 旧任务一起删了，）。
+   * 原实现每次 POST 都拿本次的 marketname 去**先剥再补**这枚头 ——
+   * 同名两枚头会让「哪枚生效」变成传输层的事，所以这里是一枚、可覆盖的。
+  */
   marketName?: string | undefined;
   session: SessionHeaders;
   /** 显式传入随机量与时间戳，测试可复现；生产不传 */
@@ -70,17 +74,18 @@ export interface H5RequestSpec {
 
 export interface BuiltRequest {
   url: string;
-  // ⚠ 含 `PUT`：网盘上传的数据面那枪是 **PUT**（预签名直传）。
-  //   宿主 API 的 `method` 是字符串、不收窄（`hostapi.rs:269`），所以这里放开是安全的。
+  // 注意：含 `PUT`：网盘上传的数据面那枪是 **PUT**（预签名直传）。
+  // 宿主 API 的 `method` 是字符串、不收窄（`hostapi.rs:269`），所以这里放开是安全的。
   method: 'GET' | 'POST' | 'PUT';
   headers: Record<string, string>;
   body: string | undefined;
-  /** TLS 后端。**不写 = 宿主默认（rustls）**。
-   *
-   *  只有「直播侧那两个主机」需要填 `'native'` —— 2026-10-14 实测它们**只给 CBC 套件**，
-   *  而 rustls 不实现 CBC ⇒ 用默认一定握手失败（面板 `legacy-tls` feature + `tls:"native"`，
-   *  见 docs/findings.md F-030/F-031）。与这两台无关的请求**别填**：
-   *  填了会在没编那个 feature 的宿主上直接报错（那是刻意的，不静默退化）。 */
+  /**
+   * TLS 后端。**不写 = 宿主默认（rustls）**。
+   * 只有「直播侧那两个主机」需要填 `'native'` —— 2026-10-14 验证它们**只给 CBC 套件**，
+   * 而 rustls 不实现 CBC ⇒ 用默认一定握手失败（面板 `legacy-tls` feature + `tls:"native"`，
+   * 见 docs/findings.md F-030/F-031）。与这两台无关的请求**别填**：
+   * 填了会在没编那个 feature 的宿主上直接报错（那是刻意的，不静默退化）。
+  */
   tls?: 'rustls' | 'native';
 }
 
@@ -97,7 +102,7 @@ export function buildH5Request(spec: H5RequestSpec): BuiltRequest {
 
   const headers: Record<string, string> = {
     Accept: '*/*',
-    // ⚠ 跟本次的 marketname 走，不是恒定的 sign_in_3
+    // 注意：跟本次的 marketname 走，不是恒定的 sign_in_3
     activityid: spec.marketName ?? MARKET_NAME,
     appversion: H5_APP_VERSION,
     Referer: spec.referer,
@@ -121,7 +126,7 @@ export function buildH5Request(spec: H5RequestSpec): BuiltRequest {
   };
 }
 
-// ── 端点（来自 mcloud-upstream 的常量，逐字照抄）────────────────────────────
+// 端点（来自 mcloud-upstream 的常量，逐字照抄）────────────────────────────
 
 export const MCLOUD_HOST = 'https://m.mcloud.139.com';
 
@@ -143,12 +148,13 @@ export const EP = {
 
 export type EndpointName = keyof typeof EP;
 
-/** 端点 → 绝对 URL。
- *
- *  `base` 非空时**替换整个源**（把上游指到 mock / 别的环境），端点自带的源被丢掉。
- *  第一版我用的是 `base + EP.x` 前缀拼接 —— 那是错的：`EP.x` 原本是**绝对 URL**，
- *  拼出来是 `http://127.0.0.1:9https://m.mcloud.139.com/…`（测试当场抓到）。
- *  正确模型是「端点 = 源 + 路径」，替换的是源。 */
+/**
+ * 端点 → 绝对 URL。
+ * `base` 非空时**替换整个源**（把上游指到 mock / 别的环境），端点自带的源被丢掉。
+ * 早期实现用的是 `base + EP.x` 前缀拼接 —— 那是错的：`EP.x` 原本是**绝对 URL**，
+ * 拼出来是 `http://127.0.0.1:9https://m.mcloud.139.com/…`（测试当场抓到）。
+ * 正确模型是「端点 = 源 + 路径」，替换的是源。
+ */
 export function resolveUrl(name: EndpointName, base?: string | undefined): string {
   const ep = EP[name];
   return base ? base + ep.path : ep.origin + ep.path;
@@ -157,26 +163,27 @@ export function resolveUrl(name: EndpointName, base?: string | undefined): strin
 /** `Referer` 用的签到页地址（原实现按端点给不同值，这里集中成常量，便于以后按端点细化）。 */
 export const REFERER_SIGN_IN = `${MCLOUD_HOST}/mcloud/sign_in/index.html`;
 
-/** `showloading` 头的值。
- *
- *  ⚠️ 是字符串 `'true'`，**不是 `'1'`** —— 原实现每次都传字面量 `"true"`
- *  （`h5(…, "true")`）。我第一版写的是 `'1'`，纯属自己脑补。 */
+/**
+ * `showloading` 头的值。
+ * 注意：是字符串 `'true'`，**不是 `'1'`** —— 原实现每次都传字面量 `"true"`
+ * （`h5(…, "true")`）。早期实现写的是 `'1'`，纯属自己脑补。
+ */
 export const SHOW_LOADING = 'true';
 
-/** 每个端点的**方法**与附加项 —— 逐条从原实现抄下来的表。
- *
- *  为什么值得占一块地方：我第一版凭「这些看着像 POST」把 `infoV3` 写成了 POST，
- *  结果真面板里发出去收到 **405 Method Not Allowed**。405 是个很含糊的信号
- *  （它不说「你该用 GET」），而这两个家族（GET 带 query / POST 带 json body）
- *  混起来很容易写错。表放在这里，下一条任务照着抄就行。
- *
- *  来源：`mcloud-upstream` 里各 `*_request()` 函数的 `HttpRequest::get/post`。 */
+/**
+ * 每个端点的**方法**与附加项 —— 逐条从原实现抄下来的表。
+ * 为什么值得占一块地方：早期实现凭「这些看着像 POST」把 `infoV3` 写成了 POST，
+ * 结果真面板里发出去收到 **405 Method Not Allowed**。405 是个很含糊的信号
+ * （它不说「调用方该用 GET」），而这两个家族（GET 带 query / POST 带 json body）
+ * 混起来很容易写错。表放在这里，下一条任务照着抄就行。
+ * 来源：`mcloud-upstream` 里各 `*_request()` 函数的 `HttpRequest::get/post`。
+ */
 export const EP_METHOD: Record<string, 'GET' | 'POST'> = {
-  infoV3: 'GET', //  ?client=app（有 deviceId 时再 &deviceId=…）
-  startSignIn: 'GET', //  ?client=app（有 deviceId 时再 &deviceId=…）
+  infoV3: 'GET', // ?client=app（有 deviceId 时再 &deviceId=…）
+  startSignIn: 'GET', // ?client=app（有 deviceId 时再 &deviceId=…）
   receiveV3: 'POST', // json body
   taskExpansion: 'GET',
-  // 更正记录：这一条我起初写成 POST，查 `receive_task_expansion_request` 后改成 GET
+  // 更正记录：这一条插件起初写成 POST，查 `receive_task_expansion_request` 后改成 GET
   // （`h5(false, HttpRequest::get(url), "true")`）。表是从源码抄的，抄错就会得到 405——
   // 而 405 只会说"方法不对"，不会说"该用哪个"。
   receiveTaskExpansion: 'GET',
@@ -192,27 +199,28 @@ export const EP_METHOD: Record<string, 'GET' | 'POST'> = {
 /** `infoV3` / `startSignIn` 这类 GET 端点带的固定 query。 */
 export const CLIENT_QUERY = 'client=app';
 
-/** 任务清单 V3 的请求体：**`group` 是空字符串**、`clientVersion` 三段。
- *
- *  复刻自 `app_task_list_v2.rs::task_list_v3_request`，那里的注释说明了它为什么可信：
- *  实拍没存下 body，但 `content-length: 62` 能逐字节对出来正好是下面这个串 ——
- *  空 body 与带 `client` 两种写法都试过，**都 404**。 */
+/**
+ * 任务清单 V3 的请求体：**`group` 是空字符串**、`clientVersion` 三段。
+ * 复刻自 `app_task_list_v2.rs::task_list_v3_request`，那里的注释说明了它为什么可信：
+ * 实拍没存下 body，但 `content-length: 62` 能逐字节对出来正好是下面这个串 ——
+ * 空 body 与带 `client` 两种写法都试过，**都 404**。
+ */
 export function taskListV3Body(market: string = MARKET_NAME): string {
   return JSON.stringify({ marketname: market, clientVersion: TASK_CLIENT_VERSION, group: '' });
 }
 
-/** 任务清单 V3 用的 content-type（注意 charset 后缀）。 */
+/** 任务清单 V3 用的 content-type（注意：charset 后缀）。 */
 export const TASK_LIST_V3_CONTENT_TYPE = 'application/json;charset=UTF-8';
 
-/** 把"口子"归一：**空串与空白都等于"没有覆盖"**。
- *
- *  ⚠⚠ 这是 2026-10-14 实机踩出来的一类洞：`loadBaseUrl()` 用 `''` 表示"用真上游"
- *  （界面也这么显示），而构建函数原来写 `base ?? DEFAULT` —— `??` 只挡 `undefined`，
- *  空串一路穿到底，拼出**相对 URL**（`/user/querySpecTokenV2`），宿主报
- *  `bad uri: … is missing scheme`。**真上游跑时那一步根本发不出去**，
- *  而 e2e 里因为口子指着 mock，这个洞一直被挡着。
- *
- *  三个直播/换票模块（h5session / liveGate / liveIm）统一收到这里。 */
+/**
+ * 把"口子"归一：**空串与空白都等于"没有覆盖"**。
+ * 注意： 这是实际环境验证发现的一类问题：`loadBaseUrl()` 用 `''` 表示"用真上游"
+ * （界面也这么显示），而构建函数原来写 `base ?? DEFAULT` —— `??` 只挡 `undefined`，
+ * 空串一路穿到底，拼出**相对 URL**（`/user/querySpecTokenV2`），宿主报
+ * `bad uri: … is missing scheme`。**真上游跑时那一步根本发不出去**，
+ * 而 e2e 里因为口子指着 mock，这个洞一直被挡着。
+ * 三个直播/换票模块（h5session / liveGate / liveIm）统一收到这里。
+ */
 export function rootOrDefault(base: string | undefined, fallback: string): string {
   const t = (base ?? '').trim();
   return t === '' ? fallback : t.replace(/\/+$/, '');

@@ -14,6 +14,6 @@ export interface LiveCtx {
   transport: Transport;
   /** 长连接那一族（ws_*） */
   host: HostWs;
-  /** 这一趟的预算（毫秒），只是给读数用 */
+  /** 本次运行的预算（毫秒），只是给读数用 */
   budgetMs: number;
 }

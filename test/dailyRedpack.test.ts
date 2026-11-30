@@ -1,7 +1,7 @@
 // 红包派对必须真的接进**日常那一趟**，而且用户看得见那几张行。
 //
 // CLI 只打 `runDaily` 返回的 `detail`（`standalone/mcloudSign.ts`），面板也用它组日志流
-// 与推送正文 ⇒ 这一族的逐行只要没进 `detail`，用户在两边就只剩一句「红包派对：好了」。
+// 与推送正文 ⇒ 该协议族的逐行只要没进 `detail`，用户在两边就只剩一句「红包派对：好了」。
 // 这条测试钉的是**接线**（步骤在不在、行到没到 detail、开关关掉时一枪都不发），
 // 逐行文案本身在 `redpack.test.ts`。
 
@@ -18,8 +18,10 @@ import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 const NOW = '2026-10-23T02:00:00.000Z';
 const AUTH = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
 
-/** 红包那一族回真读数（一条任务的表），其余每一族都回「未登录」——
- *  不是要它们跑成，而是让整趟快速走到尾部，别把这条测试变成全链路测试。 */
+/**
+ * 红包那一族回真读数（一条任务的表），其余每一族都回「未登录」——
+ * 不是要它们跑成，而是让整趟快速走到尾部，别把这条测试变成全链路测试。
+ */
 function transportFor(redpack: boolean): { transport: Transport; sent: string[] } {
   const sent: string[] = [];
   const transport = ((req: { url: string; body?: string }) => {
@@ -55,7 +57,7 @@ function depsFor(redpack: boolean): { deps: TaskDeps; sent: string[] } {
   const store = memStore();
   store.ensureSchema();
   store.setState(STATE_AUTH, AUTH, NOW);
-  // 缺省是**关**（2026-11-25）⇒ 这两条用例都必须显式写开关，不能靠缺省
+  // 缺省是**关**⇒ 这两条用例都必须显式写开关，不能靠缺省
   setRedpackEnabled(store, redpack, NOW);
   const { transport, sent } = transportFor(redpack);
   return { deps: { store, transport, nowIso: NOW, nowMs: () => Date.parse(NOW), settleMs: 0, gapMs: [0, 0] }, sent };
@@ -72,9 +74,8 @@ test('开着 ⇒ 红包那一族的逐行进 `detail`，步骤名与小结也在
     r.detail.some((l) => l === '需手动完成: 体验任意一款云应用 (0.10元) (未知任务)'),
     r.detail.join('\n'),
   );
-  // 小结用的是台账那句（`drain` 会把长原话折成「红包派对：好了」，那是另一种口径）
+  // 小结用的是台账那句（`drain` 会把长原始文本折成「红包派对：好了」，那是另一种口径）
   assert.match(step?.note ?? '', /未完成 \d+、已完成 \d+/);
-  // 逐行**排在**那一步的小结前面（先看到过程，再看到结论）
   const firstLine = r.detail.findIndex((l) => l.startsWith('余额: 可用'));
   const tally = r.detail.findIndex((l) => l.startsWith('红包派对：'));
   assert.ok(firstLine >= 0 && tally > firstLine, `firstLine=${String(firstLine)} tally=${String(tally)}`);

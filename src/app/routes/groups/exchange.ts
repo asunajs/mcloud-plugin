@@ -46,7 +46,7 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
       budget_ms: 60_000,
       handler: async (req) => {
         // **按账号读本地缓存**，默认当前账号；`?account=<id>` 切到别的号。
-        // ⚠ 这一条**不发上游请求** —— 只读日常任务已经落下的矩阵读数。
+        // 注意：这一条**不发上游请求** —— 只读日常任务已经落下的矩阵读数。
         const q = parseQuery(req.query ?? '');
         const wanted = q['account'] ?? '';
         const accounts = loadAccounts(deps.store);
@@ -71,13 +71,13 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
         return json(200,{
           account: found.id,
           label: found.label,
-          // ⚠ 标签必须跟着 **market** 走，不是 group：`readMatrix` 返回的是
-          //   按市场的两条（游标早就从 group 改成 market 了，见 appTaskMatrix.ts
-          //   里那句「游标现在是**市场**（不是 group）」）。
-          //   用 MATRIX_GROUPS 打标签的话，`sign_in_3` 会被标成 "new"、
-          //   `newsign_139mail` 标成 "beiyong1"，而且 total 报 8 ——
-          //   界面会显示 8 行、只有 2 行有数、两行还都标错。
-          //   （这个 bug 是给 readings 写测试时顺带发现的。）
+          // 注意：标签必须跟着 **market** 走，不是 group：`readMatrix` 返回的是
+          // 按市场的两条（游标早就从 group 改成 market 了，见 appTaskMatrix.ts
+          // 里那句「游标现在是**市场**（不是 group）」）。
+          // 用 MATRIX_GROUPS 打标签的话，`sign_in_3` 会被标成 "new"、
+          // `newsign_139mail` 标成 "beiyong1"，而且 total 报 8 ——
+          // 界面会显示 8 行、只有 2 行有数、两行还都标错。
+          // （这个 bug 是给 readings 写测试时顺带发现的。）
           groups: rows.map((r, i) => ({ group: MATRIX_MARKETS[i], reading: r })),
           read: rows.filter(Boolean).length,
           total: MATRIX_MARKETS.length,
@@ -94,10 +94,10 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 「现在试一次」—— **干跑**：清单 / 余额 / 预热 / 取题解滑块都做完，
       // 到"只差下单"就停，**一枪都不发**。
       //
-      // ⚠ 为什么不做成"现在就发一枪"：下单**不可逆**（没有幂等键，发出去就扣真豆）。
-      //   用户点这个按钮想知道的是「**现在能不能兑**」—— 判据过不过、余额够不够、
-      //   滑块算不算得出来。这些**不需要发那一枪**就能答。
-      //   真下单走界面上的「立即兑换」（会二次确认）或定时那一场（时间闸 + 压整点）。
+      // 注意：为什么不做成"现在就发一枪"：下单**不可逆**（没有幂等键，发出去就扣真豆）。
+      // 用户点这个按钮想知道的是「**现在能不能兑**」—— 判据过不过、余额够不够、
+      // 滑块算不算得出来。这些**不需要发那一枪**就能答。
+      // 真下单走界面上的「立即兑换」（会二次确认）或定时那一场（时间闸 + 压整点）。
       path: `${base}/exchange/try`,
       method: 'POST',
       handler: async () => {
@@ -107,8 +107,8 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
           nowIso: deps.now(),
           baseUrl: loadBaseUrl(deps.store),
         };
-        // ⚠ 干跑前先清掉上一条链的残留状态：不清的话会**接着上次的位置**跑
-        //   （比如直接停在 order 上，那就什么都不做了）
+        // 注意：干跑前先清掉上一条链的残留状态：不清的话会**接着上次的位置**跑
+        // （比如直接停在 order 上，那就什么都不做了）
         clearOrder(d);
         const r = await runExchange(d, { dryRun: true });
         deps.log(`兑换试一次：${r.note}`);
@@ -119,7 +119,7 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
 {
       // 刷新「选一件」那份缓存 —— 界面上那颗「刷新清单」，以及"今天还没读到过"时自动打一次。
       //
-      // ⚠ 只发**清单那一枪**（只读）：不碰余额、不碰滑块、更不下单。
+      // 注意：只发**清单那一枪**（只读）：不碰余额、不碰滑块、更不下单。
       // 与 `/exchange/try` 的区别就在这个"轻"字上 —— 干跑是把整条链走到"只差发枪"，
       // 而这一条只是把清单重新拿一遍（用户点开界面不该惊动整条链）。
       path: `${base}/exchange/picks`,
@@ -138,14 +138,14 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
     },
 
 {
-      // 「我关注的奖品」—— 读。
+      // 「关注的奖品」—— 读。
       path: `${base}/exchange/subs`,
       method: 'GET',
       handler: async () => json(200, { ok: true, subs: readSubscriptions(deps.store) }),
     },
 
 {
-      // 「我关注的奖品」—— 开/关。按 id（有）或名字（没有）定位。
+      // 「关注的奖品」—— 开/关。按 id（有）或名字（没有）定位。
       path: `${base}/exchange/subs`,
       method: 'POST',
       handler: async (req) => {
@@ -334,7 +334,7 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
         if (b.action === 'schedule-pause' || b.action === 'schedule-resume') {
           const on = b.action === 'schedule-resume';
           // 注意语义：`on` 是“启用”，而 `set_job_paused` 收的是“暂停与否” ——
-          // 直接传 `on` 会把“启用”写成暂停（实测就是这么反的）。
+          // 直接传 `on` 会把“启用”写成暂停（验证就是这么反的）。
           setTaskPaused('兑换', !on);
           setScheduleEnabled(deps.store, on, deps.now());
           deps.log(`定时抢兑：${on ? '启用' : '暂停'}`);
@@ -417,12 +417,12 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
           deps.log(`兑换：${r.note}`);
           return json(200, { ...r, step, done: step === 'done' });
         }
-        // ⚠ 保存**手动目标**要同时写两格，少一格这条链就断：
-        //   · `mcloud.exchange.plan` = 手动要换的那一句（旧版本的定时链也会回退读它）。
-        //   · `mcloud.exchange.order.plan` = **这一单**在排队时用的那一句（`startOrder` 写，
-        //     `runOrderStep` 读）。
-        //   定时目标另存 `mcloud.exchange.schedule.plan`，见上面 `action: 'plan'`；
-        //   两条线分开之后，改手动目标不会把定时目标带跑。
+        // 注意：保存**手动目标**要同时写两格，少一格该链路就断：
+        // · `mcloud.exchange.plan` = 手动要换的那一句（旧版本的定时链也会回退读它）。
+        // · `mcloud.exchange.order.plan` = **这一单**在排队时用的那一句（`startOrder` 写，
+        // `runOrderStep` 读）。
+        // 定时目标另存 `mcloud.exchange.schedule.plan`，见上面 `action: 'plan'`；
+        // 两条线分开之后，改手动目标不会把定时目标带跑。
         const query = typeof b.query === 'string' ? b.query.trim() : '';
         if (query !== '') deps.store.setState('mcloud.exchange.plan', query, d.nowIso);
         const r = startOrder(d, query);

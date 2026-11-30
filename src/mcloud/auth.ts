@@ -14,13 +14,13 @@
 // # 平台只有两种，而 `pc` **分不出 win/mac**
 //
 // ```text
-// pc      ← Windows 与 macOS 都是它（客户端源码里是字面量，不是平台号）
-// mobile  ← 手机端（App 自己的身份）
+// pc ← Windows 与 macOS 都是它（客户端源码里是字面量，不是平台号）
+// mobile ← 手机端（App 自己的身份）
 // ```
 //
 // ⇒ 「是 win 还是 mac」必须**单独落盘**（`Account.pcPlatform`），
-//   因为它决定后续每一次请求的 UA 与设备头，而凭据本身区分不出来。
-//   这正是参考实现里 `Account::pc_platform` 单独存在的理由。
+// 因为它决定后续每一次请求的 UA 与设备头，而凭据本身区分不出来。
+// 这正是参考实现里 `Account::pc_platform` 单独存在的理由。
 //
 // # 为什么解析要"宽容"
 //
@@ -53,14 +53,15 @@ export type AuthInfo = {
   expire: number;
 };
 
-/** 复刻 Node `Buffer.from(s, "base64")` 的**宽容**解码。
+/**
+ * 复刻 Node `Buffer.from(s, "base64")` 的**宽容**解码。
  *
- *  规则（逐条对齐参考实现，那边有向量钉住）：
+ * 规则（逐条对齐参考实现，那边有向量钉住）：
  *
- *  1. 只取 `=` **之前**的内容（填充自己补）
- *  2. 丢掉字母表以外的字符（空白、`!`、`-` …）
- *  3. 过滤后为空、或长度模 4 余 1 ⇒ **不可解**（余 1 构不成任何字节）
- *  4. 解出来是空字节串也算不可解 —— 避免"解出了空凭据"这种假成功
+ * 1. 只取 `=` **之前**的内容（填充自己补）
+ * 2. 丢掉字母表以外的字符（空白、`!`、`-` …）
+ * 3. 过滤后为空、或长度模 4 余 1 ⇒ **不可解**（余 1 构不成任何字节）
+ * 4. 解出来是空字节串也算不可解 —— 避免"解出了空凭据"这种假成功
  */
 function lenientB64(s: string): string | undefined {
   let payload = '';
@@ -82,10 +83,11 @@ function lenientB64(s: string): string | undefined {
   return text.length === 0 ? undefined : text;
 }
 
-/** 是否是"朴素的十进制数"。
- *
- *  比 `Number()` 更严：`Number('1e5')` 是 100000、`Number('Infinity')` 是 Infinity，
- *  而原实现是逐字符判断。`NaN` ⇒ 归 0（见下面的 `expire`）。 */
+/**
+ * 是否是"朴素的十进制数"。
+ * 比 `Number()` 更严：`Number('1e5')` 是 100000、`Number('Infinity')` 是 Infinity，
+ * 而原实现是逐字符判断。`NaN` ⇒ 归 0（见下面的 `expire`）。
+ */
 function isPlainDecimal(s: string): boolean {
   if (s.length === 0) return false;
   let i = 0;
@@ -98,11 +100,11 @@ function isPlainDecimal(s: string): boolean {
   return true;
 }
 
-/** 解析一段凭据。**解不开就 `undefined`**（不抛）。
- *
- *  ⚠ `platform` / `phone` / `token` **允许为空**：上游实测有缺段的样本，
- *  报错会让一条"能用但信息不全"的凭据变成不可用，代价不对等。
- *  调用方判"是不是 PC 端"时要**显式比对前缀**，不能靠"非空"。
+/**
+ * 解析一段凭据。**解不开就 `undefined`**（不抛）。
+ * 注意：`platform` / `phone` / `token` **允许为空**：上游验证有缺段的样本，
+ * 报错会让一条"能用但信息不全"的凭据变成不可用，代价不对等。
+ * 调用方判"是不是 PC 端"时要**显式比对前缀**，不能靠"非空"。
  */
 export function parseAuth(auth: string): AuthInfo | undefined {
   if (auth.trim() === '') return undefined;
@@ -129,18 +131,20 @@ export function parseAuth(auth: string): AuthInfo | undefined {
   return { raw: `Basic ${clean}`, platform, phone, token, expire };
 }
 
-/** 去掉那些"看不见但会让 base64 解不开"的字符：BOM、零宽空格/连接符。
- *
- *  ⚠ 从微信、笔记、终端里复制时最爱带这些；而 `\s` **不**包含 U+200B，
- *  于是它会被当成 base64 的一部分 ⇒ 上游回 `05050009`（又一条"像是过期"的假线索）。 */
+/**
+ * 去掉那些"看不见但会让 base64 解不开"的字符：BOM、零宽空格/连接符。
+ * 注意：从微信、笔记、终端里复制时最爱带这些；而 `\s` **不**包含 U+200B，
+ * 于是它会被当成 base64 的一部分 ⇒ 上游回 `05050009`（又一条"像是过期"的假线索）。
+ */
 function stripInvisible(raw: string): string {
   return raw.replace(/[\uFEFF\u200B-\u200D\u2060]/g, '');
 }
 
-/** 去掉成对的外层引号。
- *
- *  ⚠ 手写而不是用带引号的正则：面板扫 `worker_hint('exclusive')` 的那个状态机很朴素，
- *  正则字面量里的引号会把它的状态带歪（见 findings F-080）。 */
+/**
+ * 去掉成对的外层引号。
+ * 注意：手写而不是用带引号的正则：面板扫 `worker_hint('exclusive')` 的那个状态机很朴素，
+ * 正则字面量里的引号会把它的状态带歪（见 findings F-080）。
+ */
 function stripOuterQuotes(raw: string): string {
   const head = raw.charAt(0);
   if (raw.length >= 2 && (head === '"' || head === "'" || head === '`') && raw.charAt(raw.length - 1) === head) {
@@ -149,28 +153,23 @@ function stripOuterQuotes(raw: string): string {
   return raw;
 }
 
-/** 把用户贴进来的凭据**尽力**弄成能直接当 `Authorization` 用的形状。
- *
- *  # 用户会怎么贴
- *
- *  抓包、笔记、聊天记录、终端、青龙配置…… 实测见到的脏东西：
- *
- *  | 贴进来 | 以前的表现 | 现在 |
- *  |---|---|---|
- *  | `cGM6…`（没前缀） | 少 `Basic ` ⇒ `05050009` | 补上 |
- *  | `basic   cGM6…`（多空格/换行/制表） | 原样发 ⇒ `05050009` | 归一成 `Basic cGM6…` |
- *  | `"Basic cGM6…"`（外层引号） | 引号进请求头 | 去掉 |
- *  | `Authorization: Basic cGM6…`（整行头） | 同上 | 只取值 |
- *  | `Basic Basic cGM6…`（双前缀） | `Basic Basic …` ⇒ `05050009` | 剥到只剩一层 |
- *  | `Basic cGM6\u200b…`（零宽） | base64 解不开 ⇒ `05050009` | 清掉 |
- *  | `pc:手机号:token\|…`（**明文**） | 当 base64 解 ⇒ 认不出 | 替他 base64 |
- *
- *  ⚠ `05050009 非法的token！` 的文案把人引向"过期"，而上面每一条真因都是**格式**。
- *  所以这一层放在**落库/换票**两处（`upsertAccount`、`startExchange`），
- *  而不是指望每个调用点都记得先归一。
- *
- *  ⚠ 认不出来就**报错**（不硬塞一个猜测的形状）：塞错了会得到 05050009，
- *  比"贴错了"更难查。 */
+/**
+ * 把用户贴进来的凭据**尽力**弄成能直接当 `Authorization` 用的形状。
+ * # 用户会怎么贴
+ * | 贴进来 | 以前的表现 | 现在 |
+ * | `cGM6…`（没前缀） | 少 `Basic ` ⇒ `05050009` | 补上 |
+ * | `basic   cGM6…`（多空格/换行/制表） | 原样发 ⇒ `05050009` | 归一成 `Basic cGM6…` |
+ * | `"Basic cGM6…"`（外层引号） | 引号进请求头 | 去掉 |
+ * | `Authorization: Basic cGM6…`（整行头） | 同上 | 只取值 |
+ * | `Basic Basic cGM6…`（双前缀） | `Basic Basic …` ⇒ `05050009` | 剥到只剩一层 |
+ * | `Basic cGM6\u200b…`（零宽） | base64 解不开 ⇒ `05050009` | 清掉 |
+ * | `pc:手机号:token\|…`（**明文**） | 当 base64 解 ⇒ 认不出 | 替他 base64 |
+ * 注意：`05050009 非法的token！` 的文案把人引向"过期"，而上面每一条真因都是**格式**。
+ * 所以这一层放在**落库/换票**两处（`upsertAccount`、`startExchange`），
+ * 而不是指望每个调用点都记得先归一。
+ * 注意：认不出来就**报错**（不硬塞一个猜测的形状）：塞错了会得到 05050009，
+ * 比"贴错了"更难查。
+ */
 export function hardenAuthorization(raw: string): { ok: boolean; value?: string; error?: string } {
   const t = stripInvisible(raw).trim();
   if (t === '') return { ok: false, error: '凭据是空的' };
@@ -192,8 +191,8 @@ export function hardenAuthorization(raw: string): { ok: boolean; value?: string;
   if (/^(pc|mobile|app)[\s]?:/i.test(compact)) {
     return { ok: true, value: `${bearer ? 'Bearer' : 'Basic'} ${toBase64(utf8(compact))}` };
   }
-  // ⚠ 先过**字符集**：`parseAuth` 用的是宽松 base64（`lenientB64`），
-  //   连中文都能"解"出点东西来 ⇒ 单靠它挡不住"贴错了"的情况。
+  // 注意：先过**字符集**：`parseAuth` 用的是宽松 base64（`lenientB64`），
+  // 连中文都能"解"出点东西来 ⇒ 单靠它挡不住"贴错了"的情况。
   if (!/^[A-Za-z0-9+/=_-]+$/.test(compact)) {
     return {
       ok: false,

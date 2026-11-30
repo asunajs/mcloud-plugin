@@ -1,11 +1,11 @@
 // 算力大作战：整趟状态机（假 transport，不碰上游）。
 //
 // 钉的是**接线与顺序**，不是上游读数：
-//   · 计划：SUCCESS→领 / WAIT→click+动作 / RESERVE→reserve / inviteFriend→需手动；
-//   · `click` 在动作**之前**（2026-11-01 抓包）；
-//   · 动作做完不算完 —— 复查 `task/list` 翻成 SUCCESS 才领；
-//   · 一条失败不拖垮整趟（后面的任务照做）；
-//   · 关掉开关 ⇒ 一发请求都不发。
+// · 计划：SUCCESS→领 / WAIT→click+动作 / RESERVE→reserve / inviteFriend→需手动；
+// · `click` 在动作**之前**（2026-11-01 抓包）；
+// · 动作做完不算完 —— 复查 `task/list` 翻成 SUCCESS 才领；
+// · 一条失败不拖垮整趟（后面的任务照做）；
+// · 关掉开关 ⇒ 一发请求都不发。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,7 +75,7 @@ function listBody(tasks: FakeTask[]): string {
   });
 }
 
-/** 假上游：只认这一族与上传/快照那几口；其余一律 500（跑出别的请求就说"不该发"）。 */
+/** 假上游：只认该协议族与上传/快照那几口；其余一律 500（跑出别的请求就说"不该发"）。 */
 function fakeUpstream(opts: { failBackupCreate?: boolean; remainChance?: number } = {}): {
   transport: Transport;
   sent: string[];
@@ -345,7 +345,7 @@ test('月上限到了的那条不做（连 click 都不发）', async () => {
 
 test('这一族只有步数上限：插件不设内部时间限制（2026-11-16 口径）', async () => {
   assert.equal(TOKENPK_BUDGET.maxSteps, 80);
-  // 2026-11-02 15:55 那次"领奖领到一半被截、紧接着 0 步"正是时间闸造成的；
+  // 那次"领奖领到一半被截、紧接着 0 步"正是时间闸造成的；
   // 现在整类删掉，运行时长归面板的执行预算。
   assert.ok(!('deadlineMs' in TOKENPK_BUDGET));
 });

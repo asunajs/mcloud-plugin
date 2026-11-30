@@ -1,101 +1,96 @@
-# 重构计划（2026-11）：从「面向老面板的同步插件」到「一份核心 + 两个宿主」
+# 重构决策与阶段结果
 
-> 这份文档是**当时的计划与现在的账**。每条前面标状态：✅ 做完并验证 · 🚧 做到一半 · ⬜ 还没动。
-> 为什么重构、病根在哪，见 `docs/architecture.md`；踩过的坑见 `docs/findings.md` F-138~F-141。
+> 重构动因与当前分层见 `docs/architecture.md`；故障现场见 `docs/findings.md` F-138～F-141。
 
-## 0. 为什么
+## 1. 重构动因
 
-插件本来是"面向 Node / 老面板"的：核心是**同步**的（`http_fetch`、`sqlite_query_sync`、
-忙等 sleep），入口是**一份代码兜两个宿主** + 一层厚厚的适配。开发越久，越往老面板那边靠，
-于是出现一类"说不上哪儿错、但就是跑不理想"的问题：
+插件最初面向 Node 与旧面板，核心使用同步 `http_fetch`、`sqlite_query_sync` 与忙等。
+同一份代码通过适配层服务多个宿主，导致以下约束：
 
-- 宿主 op 全是同步的 ⇒ 网络一慢，整段 JS 卡住（面板的执行位被占着）；
-- 状态每次读写都穿一次跨线程 RPC（`sync_bridge::run` 每次新起线程 + 新 runtime）；
-- 面板的 job 事件、cron 注册、`__handlers` 表、配置读写，全散在四个入口里；
-- live 前前后后做了一个多月没跑通 —— 它的链路最长，最吃"同步阻塞 + 状态不落地"的亏。
+- 同步网络请求阻塞 JS 执行，面板执行位无法及时释放。
+- 状态读写经过跨线程 RPC；`sync_bridge::run` 每次创建线程与 runtime。
+- job 事件、cron 注册、`__handlers`、配置读写分散在四个入口。
+- 直播链路同时依赖长连接、状态落地与任务编排，同步阻塞放大了故障排查难度。
 
-## 1. 目标（已与用户确认）
+## 2. 架构决定
 
 | # | 决定 |
 |---|---|
-| 1 | 只面向 **panel-llrt（新面板）** 与 **Node CLI**；老面板产物冻结在 tag `legacy-0.4.2-sync` |
-| 2 | **保持 4 个插件**（面板一个插件只有一条 JS 执行通道，拆不开） |
-| 3 | **核心 import 共用**（不是四份拷贝） |
-| 4 | 配置（含 auth）落**本地 JSON**；其余"看面板和 CLI 怎么方便" |
+| 1 | 只面向 panel-llrt 与 Node CLI；老面板产物冻结在 tag `legacy-0.4.2-sync` |
+| 2 | 保留四个插件；面板的一个插件只有一条 JS 执行通道 |
+| 3 | 四个插件 import 同一份核心，不复制业务实现 |
+| 4 | 用户配置与认证状态写入本地 JSON；面板与 CLI 共用存储实现 |
 
-## 2. 分层（`docs/architecture.md` §2 是权威版本）
+分层职责：
 
+```text
+src/mcloud/**        业务协议与任务逻辑，不依赖宿主
+src/store/**         状态作用域与账号袋
+src/ports/**         io / log / panel / ws 端口
+src/host/panel/**    唯一 import 'panel:host' 的宿主层
+src/host/fs/**       面板与 CLI 共用的 JSON 文件存储
+src/entries/*.ts     四个插件入口
+src/standalone/**    Node CLI
 ```
-src/mcloud/**     业务（不知道宿主存在）
-src/store/**      状态语义（键的作用域、账号袋）
-src/ports/**      端口：io / log / panel / ws
-src/host/panel/** 唯一 import 'panel:host' 的地方（任务注册、路由、宿主 op）
-src/host/fs/**    本地 JSON 存储（面板与 CLI 共用）
-src/entries/*.ts  四个入口（< 60 行只是目标，现状见 P5）
-src/standalone/** Node CLI
-```
 
-## 3. 阶段
+## 3. 阶段结果
 
-| 阶段 | 内容 | 状态 |
+| 阶段 | 内容 | 结果 |
 |---|---|---|
-| P0 | 基线、`docs/architecture.md`、打好 tag | ✅ |
-| P1 | 只留面板目标：删老面板产物/打包脚本，构建只出 panel-llrt | ✅ |
-| P2 | 宿主收进端口：`panel:host` / `__handlers` / SQLite 调用**全局只剩一处** | ✅ |
-| P4 | 存储换本地 JSON（含一次性导入）；面板与 CLI 共用一份实现 | ✅ |
-| P7 | 目录式插件：四个入口 import **同一份** `mcloud/lib/`；部署按面板能力自动选形状 | ✅ |
-| P3 | 同步 → 异步：`Transport` / `Io.fetch` 变 Promise，`drain`/任务/入口/路由全部 await | ✅ |
-| P5 | 统一 runner + 呈现层 + 路由拆分 + 任务编排搬出 entries | ✅ 路由（`app/routes/` 9 组）、三条任务编排（`app/{daily,exchange,live}`，入口 41/68/67 行）、统一 runner（`entries/register.ts`）；呈现层就是 `mcloud/tasks/stepLog.ts` 那一份（见下） |
-| P6 | 直播收口成一个 invocation（门→连→听→领→关）+ trace 环 + `GET api/live/trace` | ✅ trace 环 + `GET /api/live/trace`；收口完成（`src/app/live/`：collect / draw / run，入口只剩注册） |
+| P0 | 基线、架构文档与历史 tag | 完成 |
+| P1 | 移除老面板产物与打包目标 | 完成 |
+| P2 | 宿主调用收进端口；`panel:host`、`__handlers` 与 SQLite 调用集中管理 | 完成 |
+| P4 | 本地 JSON 存储与旧数据一次性导入；面板、CLI 共用实现 | 完成 |
+| P7 | 目录式插件共享核心；按面板能力选择产物形状 | 完成 |
+| P3 | HTTP transport 与任务调用链异步化 | 完成 |
+| P5 | 统一 runner、呈现层、路由分组与任务编排 | 完成 |
+| P6 | 直播整合为 collect / draw / run，并增加 trace 环与 `GET /api/live/trace` | 完成 |
 
-### 遗留问题 F-143 的实地核对（2026-11-16，**没复现**）
+P5 的落地边界：
 
-原记录：「界面改直播/日常的调度时，若那个插件没加载，改动会静默失效」。
-在影子实例上按面板真实接口核了一遍（`POST /api/tasks/{plugin}/{name}/schedule`）：
+- 统一 runner 位于 `src/entries/register.ts`。任务注册需要 `defineTask`，而
+  `src/app/**` 按分层规则不得 import `host/`；注册因此留在入口层。
+- 呈现逻辑统一使用 `src/mcloud/tasks/stepLog.ts`，包括 `lineLevel`、`lineText`、
+  `userLine`、`onceHint`、`stepTally` 与 `trimNote`。没有第二份呈现实现。
+- 路由位于 `src/app/routes/`；三条任务编排位于 `src/app/{daily,exchange,live}`。
 
-| 步骤 | 结果 |
+P3 的变更约束：`Transport` 改为 Promise 后，client、业务模块、任务、`drain`、入口与
+路由必须整体异步化。返回结构化错误的 `callRawText` / `callOnce` 不能改为抛异常，否则会
+丢失“业务失败”与“环境异常”的区分。上游限流链路必须保持串行。
+
+P4 与 P7 的存储和加载约束：
+
+- 存储布局为 `<store>/meta.json`、`shared.json`、`state/<账号>.json`、`runs/<插件>.json`；
+  写入使用原子替换与目录锁。`meta.json` 不存在时，从面板 SQLite 或旧 CLI `state.json`
+  导入一次。
+- 面板存储目录是 `plugin-data/mcloud`，四个插件指向同一位置；CLI 使用
+  `MCLOUD_DATA_DIR`。
+- 共享核心只能使用目录式插件。单文件产物不能解析相对 import；部署脚本按目标面板
+  的目录式插件能力选择 `single` 或 `dir`。
+
+## 4. F-143 复核
+
+影子实例复核记录（2026-11-16）：“插件未加载时修改调度会静默失效”未复现：
+
+| 检查 | 结果 |
 |---|---|
-| 开机后 `/api/state` | 三条任务**都在**（`mcloud-daily/日常` `mcloud-exchange/兑换` `mcloud-live/直播`），cron 是插件注册的那条 |
-| `POST .../mcloud-daily/日常/schedule {"expr":"0 9 * * *"}` | 200，`cron` 与 `cron_override` 都变成 `0 9 * * *` |
-| 重启面板后再读 | `cron` 仍是 `0 9 * * *`（**没丢**） |
+| `/api/state` | 日常、兑换、直播三条任务均存在，cron 为插件注册值 |
+| `POST /api/tasks/{plugin}/{name}/schedule` 修改为 `0 9 * * *` | HTTP 200，`cron` 与 `cron_override` 均更新 |
+| 重启面板后读取 | `cron` 保留覆盖值 |
 
-结论：面板会把任务行与调度落库，插件没加载不影响改调度 —— 这条不再需要插件侧兜底。
+结论：任务行与调度独立落库，插件未加载不影响修改调度，插件侧无需额外回退。
 
-顺带发现一个**面板侧**的小毛病（不在本仓库，留给面板那边）：重启之后 `cron` 是覆盖后的值、
-但 `cron_override` 变成 `null`（落库时把覆盖值当成了 base），界面会因此**不显示「恢复默认」**，
-用户就没法退回去了。
+面板侧仍有独立问题：重启后 `cron` 为覆盖值，但 `cron_override` 变为 `null`，界面因此
+不显示“恢复默认”。该问题属于面板仓，不在本插件修复范围内。
 
-### P5 的两个落地位置（与原计划不同，理由记在这）
+## 5. 验收契约
 
-- **统一 runner 落在 `src/entries/register.ts`，不是 `src/app/runTask.ts`**。
-  runner 要调 `defineTask`（宿主侧），而 `src/app/**` 被 R3 拦着不许 import `host/`
-  —— 这条规则是对的：编排层不该知道宿主长什么样。所以「注册任务」这件事留在入口层。
-- **呈现层不再新开 `src/present/`**。原来计划的「level / 文案 / 去重 / 计数收一处」，
-  现在就是 `src/mcloud/tasks/stepLog.ts`（`lineLevel` / `lineText` / `userLine` /
-  `onceHint` / `stepTally` / `trimNote`），三条任务都走它、没有第二份实现。
-  再搬成 `src/present/stepLines.ts` 只是改名字，不值当（会把 15 处 import 和几条源码断言一起搅一遍）。
-
-### P3 为什么还没做
-
-它是**一条链上的整体改动**：`Transport` 一改成 `Promise`，`client` → 各业务模块 → 任务 →
-drain → 四个入口全部要跟着 await（测试侧 327 处任务调用、97 处请求调用）。
-半途停下的树是"类型不过、跑不起来"的状态，所以必须一次做完再做别的。
-
-### P4 与 P7 的关键结论
-
-- **存储**：`<store>/` 下 `meta.json` / `shared.json` / `state/<账号>.json` / `runs/<插件>.json`；
-  原子写 + 目录锁；`meta.json` 不存在时从面板 SQLite（或 CLI 老 `state.json`）搬一次。
-  面板里目录就是 `plugin-data/mcloud`（四个插件指同一处），CLI 用 `MCLOUD_DATA_DIR`。
-- **共用核心只能走目录式插件**：单文件插件做相对 import 会解析失败（F-141 实测表）。
-  面板多文件插件能力是 2026-11-16 才进的（commit `9af5403`），**装机的那份二进制比它早 22 秒**，
-  所以 `npm run deploy:panel` 会自动判形状：老二进制 → 单文件；新二进制 → 目录式 + 共用核心。
-
-## 4. 验收（现在的账）
-
-| 项 | 结果 |
+| 项 | 判据 |
 |---|---|
-| `npm run all` | typecheck + build + 1226 单测 + check-build + check-layers 全绿 |
-| 真面板（新构建的 panel-llrt）跑 `e2e-mock.sh` | **①–⑩ 全绿**（2026-11-16）：日常链、兑换干跑、直播门/听弹幕/六步领取、口令池写回、H5 三步换票、自动定时 —— 字节级断言全过 |
-| CLI | `MCLOUD_DATA_DIR=<tmp> mcloud-sign status` 能建出 store 并跑完一趟（无真凭据时按预期报"没有网页会话"） |
-| 老数据 | 首次启动从面板 SQLite 搬 key + 运行记录（单测覆盖：袋按账号拆、运行记录按任务归属） |
-| **真机换装（2026-11-16 17:26）** | 面板二进制换成 `2c5d027`（含多文件插件 + import 不设围栏），四个插件改成目录式装进 `~/panel-3030`：`failed_plugins: 0`；store 建在 `data/plugin-data/mcloud/`，搬过来 **3 个账号**、35 个全局键、4 份运行记录、400 行日志环 |
+| 仓库门禁 | 类型检查、构建、单测、版本一致性、产物检查与分层检查通过 |
+| mock 全链路 | 日常、兑换干跑、直播门与监听、领取、口令池、换票与定时分发符合协议断言 |
+| CLI | 临时数据目录可创建 store；无有效会话时明确报告“没有网页会话” |
+| 旧数据 | 首次导入按账号拆分状态、按任务归属运行记录，迁移可重复执行 |
+| 部署 | 四个目录式插件均加载，存储位于实例的 `data/plugin-data/mcloud/` |
+
+实际执行时间与次数由面板计划和实际运行记录决定，不能由 cron 表达式推算。

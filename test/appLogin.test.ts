@@ -14,8 +14,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-// ⚠ 相对**文件本身**解析：`new URL('..', import.meta.url)` 退到的是
-//   "文件的父目录的父"（`test/` 的上一级已经是仓库根了），会多退一级。
+// 注意：相对**文件本身**解析：`new URL('..', import.meta.url)` 退到的是
+// "文件的父目录的父"（`test/` 的上一级已经是仓库根了），会多退一级。
 const SRC = new URL('../src/mcloud/appLogin.ts', import.meta.url);
 
 import { aesEcbPkcs7EncryptHex } from '../src/crypto/aes.ts';
@@ -87,7 +87,7 @@ test('⚠ 黄金值：客户端原始键序那条也逐字节命中', async () =
 
 test('⚠ 请求体构造器产出的就是黄金值那条明文（字母序）', async () => {
   // 这条把"常量对不对"与"密文对不对"接上：上面两条测的是加密，
-  // 这条测的是**我们真的会发出那段明文**。
+  // 这条测的是**插件真的会发出那段明文**。
   const body = smsThirdloginBodySorted('19900000000', '429344', 'hOjseB');
   assert.equal(JSON.stringify(body), SORTED_PLAINTEXT);
 });
@@ -105,10 +105,10 @@ test('请求体：App 端那几个**与 PC 不同**的值', async () => {
 });
 
 test('发码请求体：**所有值都是字符串**，且字段名是上游拼错的 `puzzleVerfycode`', async () => {
-  const b = sendSmsCodeBody('19900000001');
+  const b = sendSmsCodeBody('13800013800');
   assert.deepEqual(b, {
     mode: '0',
-    phoneNumber: '19900000001',
+    phoneNumber: '13800013800',
     reqType: '3',
     clientType: APP_CLIENT_TYPE,
     random: SEND_SMS_RANDOM,
@@ -130,10 +130,10 @@ test('⚠ 错位方向：反了就是 `9103`（不是"解密失败"那种报错�
 });
 
 test('解密：`decryptBody` 自己会反错位（传**线上形态**，不是先手动反一次）', async () => {
-  // ⚠ 第一版这里写成了 `decryptBody(shiftHead10ToBack(WIRE))` —— 反了两次。
-  //   而反两次**不报错**，只是解出乱码：错位不改变字符集，所以"多反一次"
-  //   得到的仍是一个看起来正常的 hex 串。这正是参考实现注释里点名的坑
-  //   （"只反错位不解密也能得到一个看起来正常的 hex 串"）。
+  // 注意：早期实现这里写成了 `decryptBody(shiftHead10ToBack(WIRE))` —— 反了两次。
+  // 而反两次**不报错**，只是解出乱码：错位不改变字符集，所以"多反一次"
+  // 得到的仍是一个看起来正常的 hex 串。这正是参考实现注释里点名的坑
+  // （"只反错位不解密也能得到一个看起来正常的 hex 串"）。
   assert.equal(decryptBody(SORTED_WIRE), SORTED_PLAINTEXT, '传线上形态就对了');
   assert.equal(decryptBody(GOLDEN_WIRE), CAPTURED_PLAINTEXT);
 });
@@ -184,9 +184,9 @@ test('`newLoginRandom`：6 位字母数字（形状取自实拍 `hOjseB`）', as
     assert.equal(r.length, 6);
     assert.match(r, /^[A-Za-z0-9]{6}$/);
   }
-  // ⚠ 只钉"形状"。参考实现自己都注明了：thirdlogin 的 random **只有 1 个样本**，
-  //   "每次不同"是从"客户端为什么要随机"推的，不是实测到的。
-  //   所以这里不断言"多次调用不重复"（那是在钉一个没被证实的性质）。
+  // 注意：只钉"形状"。参考实现自己都注明了：thirdlogin 的 random **只有 1 个样本**，
+  // "每次不同"是从"客户端为什么要随机"推的，不是验证到的。
+  // 所以这里不断言"多次调用不重复"（那是在钉一个没被证实的性质）。
 });
 
 test('设备串：形状与抓包一致', async () => {
@@ -199,7 +199,7 @@ test('设备串：形状与抓包一致', async () => {
 
 test('⚠ 请求头：**故意不发** `hcy-cool-flag`', async () => {
   // 带上它（任意值）服务端会把响应体换成一段 144 字节的加密串，
-  // 而我们没有那把密钥 ⇒ 整条登录链断在这里。所以这不是漏了，是故意的。
+  // 而插件没有那把密钥 ⇒ 整条登录链断在这里。所以这不是漏了，是故意的。
   const h = appHeaders('DEV123', 1700000000000);
   assert.equal(
     Object.keys(h).some((k) => k.toLowerCase() === 'hcy-cool-flag'),
@@ -215,40 +215,40 @@ test('⚠ 请求头：**故意不发** `hcy-cool-flag`', async () => {
   );
 });
 
-// ────────────────────── 请求构造 ──────────────────────
+// 请求构造
 
 test('⚠ App 的三枪：头是 App 那套，体是**密文**', async () => {
-  const send = appSendSmsCodeRequest('DEV1', 1700000000000, '13800000000');
+  const send = appSendSmsCodeRequest('DEV1', 1700000000000, '19900000000');
   assert.equal(send.url, 'https://user-njs.yun.139.com/user/sms/getSmsCode');
   assert.equal(send.method, 'POST');
   // 头必须走 App 那套（不是 PC 的 `pcHeaders`）
   assert.equal(send.headers['x-UserAgent'], APP_X_USER_AGENT);
   assert.equal(send.headers['x-yun-user-agent'], APP_X_YUN_USER_AGENT);
-  // ⚠ 发码是**明文**体
+  // 注意：发码是**明文**体
   const body = JSON.parse(send.body ?? '{}') as Record<string, unknown>;
-  assert.equal(body['phoneNumber'], '13800000000');
+  assert.equal(body['phoneNumber'], '19900000000');
   assert.equal(body['clientType'], APP_CLIENT_TYPE);
 
-  const third = appThirdloginRequest('DEV1', 1700000000000, '13800000000', '123456', 'rnd123');
+  const third = appThirdloginRequest('DEV1', 1700000000000, '19900000000', '123456', 'rnd123');
   assert.equal(third.url, 'https://user-njs.yun.139.com/user/thirdlogin');
-  // ⚠ 体**不是 JSON** —— 它是 hex 文本。这条钉的就是"加密这一步没被漏掉"：
-  //   漏掉的话这里会是一段能 parse 的 JSON，而下面这行会红。
+  // 注意：体**不是 JSON** —— 它是 hex 文本。这条钉的就是"加密这一步没被漏掉"：
+  // 漏掉的话这里会是一段能 parse 的 JSON，而下面这行会红。
   assert.equal(third.body !== undefined && third.body.trim().startsWith('{'), false, '体不该是明文 JSON');
   assert.match(third.body ?? '', /^[0-9a-f]+$/, '体该是一串 hex');
   // 而且**能解回**那份明文（密钥对了才解得开）
   const plain = decryptBody(third.body ?? '');
   const back = JSON.parse(plain) as Record<string, unknown>;
-  // ⚠ 字段名是 **`msisdn` / `dycpwd`**（不是 phoneNumber / smsCode）——
-  //   这条顺带把字段名也钉住了：改错了这里会红，而线上表现是
-  //   `9103 输入参数不合法`，看起来像加密不对，会把人引去查加密层。
-  assert.equal(back['msisdn'], '13800000000');
+  // 注意：字段名是 **`msisdn` / `dycpwd`**（不是 phoneNumber / smsCode）——
+  // 这条顺带把字段名也钉住了：改错了这里会红，而线上表现是
+  // `9103 输入参数不合法`，看起来像加密不对，会把人引去查加密层。
+  assert.equal(back['msisdn'], '19900000000');
   assert.equal(back['dycpwd'], '123456');
   assert.equal(back['pintype'], '8');
   assert.equal(back['clienttype'], APP_CLIENT_TYPE);
 });
 
 test('⚠ 加密在构造里完成，调用点**没有**"忘了加密"这个选项', async () => {
-  // 这是参考实现的原话：「传进来的是明文，加密在这里完成 —— 这样"忘了加密"
+  // 这是参考实现的原始文本：「传进来的是明文，加密在这里完成 —— 这样"忘了加密"
   // 在类型层面就不可能发生」。所以 `appThirdloginRequest` 收的是**明文参数**，
   // 不收支密文（收密文的话调用点可以先忘了加密再传进来）。
   const src = readFileSync(SRC, 'utf8');

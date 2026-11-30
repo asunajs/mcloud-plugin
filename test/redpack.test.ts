@@ -1,13 +1,12 @@
-// 红包派对的**编排层**：整趟怎么走过每一段，以及用户因此看到哪几句。
 //
-// 这一族零抓包（协议层的线格式没有实拍），所以这里钉的是**行为**：
-//   ① 逐行文案 = 参照实现那一次真跑成功的读数（`mcloud-sign` 的 history.json，
-//      2026-09-16 账号1，3760ms 判成功）。**那一趟就是规格**。
-//   ② 一次调用只走一段、状态落盘 ⇒ 断在哪一段都能接上（面板的执行预算很短）。
-//   ③ 三条刻意的不同（陌生状态码不发写 / 同一条一天只写一次 / 票跑完就抹）
-//      都有测试守着，否则"顺手统一"就会把它们抹平。
+// 该协议族零抓包（协议层的线格式没有实拍），所以这里钉的是**行为**：
+// ① 逐行文案 = 参照实现那一次真跑成功的读数（`mcloud-sign` 的 history.json，
+// 账号1，3760ms 判成功）。**那一趟就是规格**。
+// ② 一次调用只走一段、状态落盘 ⇒ 断在哪一段都能接上（面板的执行预算很短）。
+// ③ 三条刻意的不同（陌生状态码不发写 / 同一条一天只写一次 / 票跑完就抹）
+// 都有测试守着，否则"同时统一"就会把它们抹平。
 //
-// ⚠ 时钟是假的（`nowMs` + `spin`）：浏览那 15 秒与装机轮询在这里都不真等。
+// 注意：时钟是假的（`nowMs` + `spin`）：浏览那 15 秒与装机轮询在这里都不真等。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -70,7 +69,7 @@ interface SiteOpts {
   topic?: { id: number; topicContent: string; topicOption: string } | null;
   /** `userToastInfo` 的奖（缺省 = 上游没给 ⇒ 不打那一行） */
   reward?: { prizeName?: string; prizeAmount?: number } | null;
-  /** 登记之后活动站就把这几条置 1（其余条保持 0，那是真机读数里的「已登记」） */
+  /** 登记之后活动站就把这几条置 1（其余条保持 0，那是实际环境读数里的「已登记」） */
   flipOnComplete?: string[];
   /** 这些路径回业务失败（`header.status: 500`） */
   fail?: string[];
@@ -212,7 +211,7 @@ function harness(opts: SiteOpts = {}): Harness {
   return { store, deps, sent, t };
 }
 
-/** 走到这一趟收尾（`drain` 干的事，这里手动做一遍，好数步数）。 */
+/** 走到该测试收尾（`drain` 干的事，这里手动做一遍，好数步数）。 */
 async function runLeg(deps: TaskDeps, maxSteps = 300): Promise<{ outcomes: TaskOutcome[]; lines: string[] }> {
   const outcomes: TaskOutcome[] = [];
   for (let i = 0; i < maxSteps; i += 1) {
@@ -362,7 +361,7 @@ test('装机：先问装过没有 —— 装过只上报并换下一个；真装
     { id: 72, packageId: 99, packageName: 'a.second', apkName: '第二个' },
   ];
   // 第一台云机里 `a.first` 已经装好（`installStatus: 2`）⇒ 上报 `existed=1` 后**换下一个**；
-  // 第二个真装了，活动站回查还是 0 ⇒ 那句说的是"我们做成了什么"。
+  // 第二个真装了，活动站回查还是 0 ⇒ 那句说的是"插件做成了什么"。
   const { deps, sent } = harness({
     monthly: [{ code: 'MONTHLY_2', name: '在云手机里安装应用', id: 32, cents: 30, status: 0 }],
     daily: [],

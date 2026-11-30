@@ -1,4 +1,4 @@
-# 鉴权分族（抓包实测）与对齐判据
+# 鉴权分族（抓包验证）与对齐判据
 
 日期：2026-10-23
 素材：`mcloud-capture/har/` 下 52 份 HAR
@@ -18,7 +18,7 @@
 所以“参考实现也这么发头 / 也这么拆函数 / 也用这个状态键”**不能**拿来当保留一个行为差异的理由；
 只有用户可见结果不同时，才需要改。
 
-抓包在这里回答的是**服务端认哪种票**，不是“我们该抄哪套代码”。
+抓包在这里回答的是**服务端认哪种票**，不是“仓库该抄哪套代码”。
 
 ## 1. 抓包结论：两套票，按接口族分，不按主机分
 
@@ -54,7 +54,7 @@
 
 - `mcloud-capture/mcloud/capture/app-api-families.txt` §1：原生形态 A/B 的完整头集合，
   两族都明确写 `Authorization: Basic base64("mobile:…")`。
-- `mcloud-capture/mcloud/capture/app-signin-samples.txt` §6：纯协议跑通签到，
+- `mcloud-capture/mcloud/capture/app-signin-samples.txt` §6：纯协议成功执行签到，
   `infoV3` 明确是“带 `jwttoken` 头”，签名只用于换票。
 - `mcloud-capture/docs/client-profiles.md` §3：按 UA 分组时，
   `jwttoken` 只出现在 WebView 那一组，原生 App 组是 `Authorization`。
@@ -110,7 +110,7 @@ GET https://m.mcloud.139.com/ycloud/signin/public/cloudRecordV2
 最初“只带 Authorization”回 90001，不是票过期，是**拿错了票**；
 换端点之后同样只有 `jwttoken` 能过。
 
-## 3. 对本仓的含义
+## 3. 对仓库的含义
 
 - `authorizeRequest` 目前按主机后缀注入 `Authorization`，所以 H5 请求会**双发**
   （`buildH5Request` 已有 jwttoken，传输层又补 Basic）。
@@ -166,13 +166,13 @@ GET https://m.mcloud.139.com/ycloud/signin/public/cloudRecordV2
 | **`jwttoken`** | **`m.mcloud.139.com/ycloud/*`** H5 业务族（签到 / 算力 / 趣玩AI / 许愿…） | `jwttoken: <jwt>` 请求头 |
 | **`ssoToken`** | **H5 页面 URL 的 `token=` 参数** —— 上游模板里那个 `#ssoToken#` 占位就是它 | query string（`?token=YZsidssolg…`），**不进请求头** |
 
-⚠ 三条要点，都是踩过的：
+注意：三条要点，都是出现过的：
 
 1. **`ssoToken` 只用于拼页面 URL**，不是"第三种鉴权头"。拿它当 `Authorization` 是错的。
 2. **`auth` 不只能换票**：它本身就是 `*.yun.139.com` 那族的通行证 ——
-   包括 aiTools 那 9 件 H5 工具的 REST 接口（`ai.yun.139.com/api/*`）。
-3. **票会轮换，但旧的不一定立刻失效**：2026-11-27 抓到的 `auth` 与本仓存的那份
-   **手机号相同、ticket 不同**，两份都能用。
+  包括 aiTools 那 9 件 H5 工具的 REST 接口（`ai.yun.139.com/api/*`）。
+3. **票会轮换，但旧的不一定立刻失效**：2026-11-27 抓到的 `auth` 与仓库存的那份
+  **手机号相同、ticket 不同**，两份都能用。
 
 ### 5.2.1 `auth` 是总票：换 `toSourceId` 就进另一个子系统
 
@@ -185,7 +185,7 @@ GET https://m.mcloud.139.com/ycloud/signin/public/cloudRecordV2
 | **咪咕音乐** | `querySpecTokenV2 {toSourceId:'012008'}` → 票 → 前置 `ANDT` → `GET c.musicapp.migu.cn/user/h5/token-validate/v3.0?token=ANDT<票>&type=2&sourceId=220029` | `data.userId` | **另一个仓**：`panel-plugins/mgmusic-plugin/src/mgmusic.js::mintAndValidate` |
 | H5 业务族（签到/算力/趣玩AI/许愿） | `querySpecTokenV2 {toSourceId:'001005'}` → ssoToken → `tyrzLogin` | jwttoken | `h5session.ts` 三步链 |
 
-⚠ **`toSourceId` 是"去哪个子系统"的开关，不是端常量** —— `001005` / `001003` / `010001` /
+注意：**`toSourceId` 是"去哪个子系统"的开关，不是端常量** —— `001005` / `001003` / `010001` /
 `012008` 在同一个 App 进程里都出现过。**跨端、跨发起方的常量一律不许互搬**
 （`h5session.ts` 头注里已有这条，这里补上它管着哪几路）。
 
@@ -194,7 +194,7 @@ GET https://m.mcloud.139.com/ycloud/signin/public/cloudRecordV2
 先找同族抓包；**找不到就做四格只读探针**（jwt-only / auth-only / both / none，
 见 §4），别按主机后缀硬推 —— `mrp.mcloud.139.com` 就是混合的。
 
-### 5.4 2026-11-27 的现场（这条是怎么被发现的）
+### 5.4 2026-11-27 的故障现场（这条是怎么被发现的）
 
 `ai.yun.139.com/api/*`（aiTools 的 9 件 H5 工具）逐格试的结果：
 
@@ -204,7 +204,7 @@ GET https://m.mcloud.139.com/ycloud/signin/public/cloudRecordV2
 | `ssoToken`（`YZsidssolg…`） | 同上 |
 | `Bearer ` + 上面两种 | 同上 |
 | 不带 | 同上 |
-| **`auth`**（`Basic bW9iaWxl…`） | **`{"success":true,"code":"0000"}`** ✅ |
+| **`auth`**（`Basic bW9iaWxl…`） | **`{"success":true,"code":"0000"}`** 通过 |
 
 原因就是 §5.2 那张表：它在 `*.yun.139.com`，该带 `auth`。
 证据与完整链路见 `mcloud-capture/mcloud/capture/aitools-avatar-samples.txt`。
@@ -214,8 +214,8 @@ GET https://m.mcloud.139.com/ycloud/signin/public/cloudRecordV2
 `src/mcloud/cloudUpload.ts` 的 `AUTH_DOMAINS` 里有 `'yun.139.com'`，而
 `ai.yun.139.com`.endsWith('yun.139.com') 为真 ⇒ **传输层本来就会给它注入 `Authorization`**。
 
-⚠ 2026-11-27 我是**手写 `fetch`** 去试的，绕过了 `authorizeRequest`，
-于是得到"`auth` 也失败"之外的假结论，白折腾半天。**验票一律走本仓 `Transport`。**
+注意：手写 `fetch` 会绕过 `authorizeRequest`，从而得到「`auth` 也失败」的假结论。
+**验票一律走仓库 `Transport`。**
 
 ### 5.5 顺带一个会骗人的坑
 

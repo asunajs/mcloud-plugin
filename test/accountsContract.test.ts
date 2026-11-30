@@ -4,12 +4,12 @@
 // （见 docs/architecture.md §3 的约定，以及 mgmusic 的 `readMcloudAccounts()`）。
 // 所以下面每一条都是**跨仓契约**，改了就是那边静默读空：
 //
-//   · 键名 `mcloud.accounts`
-//   · 落在**全局**键（shared.json），不在账号袋里
-//   · 值是 JSON 数组，元素含 id / label / auth（还有 disabled）
-//   · `auth` 是 `Basic base64(<pc|mobile>:<手机号>:<token>)`
+// · 键名 `mcloud.accounts`
+// · 落在**全局**键（shared.json），不在账号袋里
+// · 值是 JSON 数组，元素含 id / label / auth（还有 disabled）
+// · `auth` 是 `Basic base64(<pc|mobile>:<手机号>:<token>)`
 //
-// 这不是「多写一个测试」，是那条约定**唯一的执行点** —— 消费方在我们仓库外面。
+// 这不是「多写一个测试」，是那条约定**唯一的执行点** —— 消费方在插件仓库外面。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memStore } from '../src/store/memory.ts';
@@ -17,7 +17,7 @@ import { STATE_ACCOUNTS, scopeOf } from '../src/store/keys.ts';
 import { saveAccounts, loadAccounts, upsertAccount } from '../src/mcloud/accounts.ts';
 
 const NOW = '2026-11-17T02:00:00.000Z';
-const AUTH = 'Basic ' + Buffer.from('pc:13800138000:' + 'x'.repeat(201)).toString('base64');
+const AUTH = 'Basic ' + Buffer.from('pc:13800013800:' + 'x'.repeat(201)).toString('base64');
 
 test('契约：账号表键名与作用域（跨插件只读）', async () => {
   assert.equal(STATE_ACCOUNTS, 'mcloud.accounts', '改了键名，咪咕那边就读空了');
@@ -44,7 +44,7 @@ test('契约：账号表是数组，元素字段够消费方用', async () => {
 test('契约：auth 是 Basic base64(端别:手机号:token)', async () => {
   const store = memStore();
   store.ensureSchema();
-  saveAccounts(store, [{ id: '13800138000', label: '小号', auth: AUTH, disabled: false }] as never, NOW);
+  saveAccounts(store, [{ id: '13800013800', label: '小号', auth: AUTH, disabled: false }] as never, NOW);
   const [one] = loadAccounts(store);
   assert.ok(one);
   assert.match(one.auth, /^Basic /, '消费方按 Basic 前缀解');

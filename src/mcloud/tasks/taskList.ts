@@ -13,8 +13,10 @@ import { runTask, sessionHeaders } from './base.ts';
 import type { TaskDeps, TaskOutcome } from './base.ts';
 import { TASK_LIST_V3_CONTENT_TYPE, taskListV3Body } from '../h5.ts';
 
-/** 插件声明的任务名（路由与 CI 用它枚举，避免到处写字符串）。
- *  新增任务时**这里也要加** —— CI 有一条断言会拿它和调度器里的实际任务对账。 */
+/**
+ * 插件声明的任务名（路由与 CI 用它枚举，避免到处写字符串）。
+ * 新增任务时**这里也要加** —— CI 有一条断言会拿它和调度器里的实际任务对账。
+ */
 export const TASK_NAMES = [
   'selftest',
   'diag',

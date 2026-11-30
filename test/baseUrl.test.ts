@@ -1,14 +1,14 @@
 // 「口子给空串 ⇒ 必须落到默认主机」——**全族**的网。
 //
-// # 这张网是 2026-10-14 真机上用一次失败换来的
+// # 该网络清单来自一次实际环境失败
 //
 // `loadBaseUrl()` / `loadGateBase()` 这些读口子的函数用 **空串或 `undefined`** 表示
 // "没配 ⇒ 用真上游"（界面也这么显示）。而整整四个模块的构建函数都写成
 // `base ?? DEFAULT` —— `??` 只挡 `undefined`，**空串会一路穿到底**：
 //
 // ```text
-//  url = `${'' .replace(...)}/user/querySpecTokenV2`   ⇒  "/user/querySpecTokenV2"
-//  ⇒ 宿主报 bad uri: … is missing scheme
+// url = `${'' .replace(...)}/user/querySpecTokenV2` ⇒ "/user/querySpecTokenV2"
+// ⇒ 宿主报 bad uri: … is missing scheme
 // ```
 //
 // 症状一串三个（换票 ①②③④ → 领小红花的 ①）：**真上游跑时整条链一步都发不出去**。
@@ -16,7 +16,7 @@
 // 这也解释了为什么"446 项测试全绿 + e2e 全绿"仍然会漏掉它。
 //
 // ⇒ 结论写进纪律：**"口子为空"是一个必须被单测覆盖的配置**，
-//    因为它只在真上游跑的时候才出现，而那正是 e2e 打不到的地方。
+// 因为它只在真上游跑的时候才出现，而那正是 e2e 打不到的地方。
 
 import { test } from 'node:test';
 import { hostBase } from '../src/mcloud/tasks/base.ts';
@@ -71,7 +71,7 @@ test('口子非空时**整个源被替换**（mock 就是这么接进来的）',
 });
 
 test('⚠ 基址是**空串**时不许拼出相对 URL（现场踩到的 `missing scheme`）', async () => {
-  // 现场那句是 `bad uri: /ycloud/signin/page/taskExpansion is missing scheme` ——
+  // 故障现场那句是 `bad uri: /ycloud/signin/page/taskExpansion is missing scheme` ——
   // 它看起来像"上游坏了"，其实是 `deps.baseUrl ?? HOST` 里的 `??` 只挡 undefined，
   // 空串拼出来的就是 `/ycloud/...`（没有主机）。
   assert.equal(hostBase({ baseUrl: '' }, 'https://真主机'), 'https://真主机');

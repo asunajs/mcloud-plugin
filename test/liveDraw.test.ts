@@ -1,11 +1,11 @@
 // 领小红花（写那半）—— 步骤机。
 //
 // 守的是四条：
-//   · **一次调用只发一个请求**（面板预算 2000ms；跑完一整条链会被判超时，
-//     而那时上游的账已经记了）
-//   · **默认关**：关着时一个请求都不发，而且**不记 run**（否则每 5 分钟刷一行）
-//   · 这一族**要凭据**：没有 jwt 就别打上游
-//   · 进账是 **⑥ − ①**，不是把各口令的 flowerNum 加起来
+// · **一次调用只发一个请求**（面板预算 2000ms；跑完一整条链会被判超时，
+// 而那时上游的账已经记了）
+// · **默认关**：关着时一个请求都不发，而且**不记 run**（否则每 5 分钟刷一行）
+// · 该协议族**要凭据**：没有 jwt 就别打上游
+// · 进账是 **⑥ − ①**，不是把各口令的 flowerNum 加起来
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -150,7 +150,7 @@ test('全链推进：一次调用一个请求，顺序与形状都对', async ()
 
   const st = loadDrawState(store)!;
   assert.equal(st.step, 'done');
-  // ⚠ 进账是 ⑥ − ① = 110 − 100 = 10，**不是**两条口令的 flowerNum 相加（那是 20）
+  // 注意：进账是 ⑥ − ① = 110 − 100 = 10，**不是**两条口令的 flowerNum 相加（那是 20）
   assert.equal(st.balanceBefore, 100);
   assert.equal(st.balanceAfter, 110);
   assert.match(st.summary!, /进账 10 朵/);
@@ -190,7 +190,7 @@ test('口令变了 ⇒ 自动起新一轮（新一期直播发了新口令）', 
   assert.equal(out.idle, undefined);
   assert.equal(sent.length, before + 1, '起新一轮 = 先读一次余额');
   assert.equal(loadDrawState(store)!.step, 'journaling');
-  // ⚠ 2026-10-14 起：`甲` 已经被这一轮领过、并写进了池 ⇒ 新一轮**不再投它**
+  // 注意： 起：`甲` 已经被该次领过、并写进了池 ⇒ 新一轮**不再投它**
   // （再投只会回 200112「已兑换」，那不是新结果，却会污染归因）。
   assert.deepEqual(loadDrawState(store)!.codes, ['丙'], '领过的口令不再进下一轮');
 });
@@ -230,12 +230,12 @@ test('上游失败 ⇒ 停在这一步，下一次接着试（不跳步）', asy
   assert.equal(loadDrawState(store)!.step, 'journaling');
 });
 
-// ── 口令来源与开关
+// 口令来源与开关
 
 test('口令来源：人给的在前、池里该投的在后，去重', async () => {
   const store = seeded({ codes: ['甲'] });
-  // ⚠ 2026-10-14 起，**自动抓到的口令从池里读**，不再读"最近一次抓主页的读数"：
-  //   读数只是界面快照（解错也会原样进），池才记得住每一条的状态与谁领过。
+  // 注意： 起，**自动抓到的口令从池里读**，不再读"最近一次抓主页的读数"：
+  // 读数只是界面快照（解错也会原样进），池才记得住每一条的状态与谁领过。
   const { pool } = loadPoolFrom(store);
   note(pool, ['乙', '甲'], 'xiaohongshu', Date.parse(NOW));
   savePoolTo(store, pool, NOW);
@@ -290,7 +290,7 @@ test('领小红花没有本地开关：有口令就发请求（手动/自动都�
   assert.equal(claimEnabled(store), true, '旧开关调用不会再把领取关掉');
 });
 
-// ── 池：draw 的结论**写回**（池里状态跃迁的唯一入口）
+// 池：draw 的结论**写回**（池里状态跃迁的唯一入口）
 //
 // 为什么这几条重要：`draw` 是整条链上**唯一会验口令**的一枪。不写回池的话，
 // 判过无效的、领过的下一轮还会再投一次，而"够 2 条有效就停止抓取"这条口径
@@ -348,7 +348,7 @@ test('200118 ⇒ 池里**无效**，但原因留成"已过期"（界面上要能
 
 test('⚠ 200118 在池里算**无效**，但在协议层**不算"口令认错了"** —— 两处刻意分开', async () => {
   // 合并这两处会得到"要么不停地重听、要么拿着过期口令反复投"，所以这里把
-  // **两个结论**同时钉住（任何一处被"顺手统一"都会红）。
+  // **两个结论**同时钉住（任何一处被"同时统一"都会红）。
   const out = classifyDraw(envOf(200118));
   assert.equal(out.kind, 'kouling-expired');
   assert.equal(rejectedKouling(out), false, '过期说明我认得没错 ⇒ 不该触发重听');
@@ -369,7 +369,7 @@ test('别的码（未分类）**不改池里的状态**，但这条口令对这�
   assert.equal(codeState(pool, '甲'), undefined, '没分类 ⇒ 不建条目、不改状态');
   assert.equal(pool.claims[account]?.['甲'], 'other', '但账号级的结论如实记下');
   // ② 这个账号**不再被投**这条口令 —— 这是 mcloud `pick_for` 的口径：
-  //    它按"这个账号对这条口令有没有过结论"筛，**不是**按结论的内容筛。
+  // 它按"这个账号对这条口令有没有过结论"筛，**不是**按结论的内容筛。
   assert.deepEqual(collectCodes(store, Date.parse(NOW)), [], '有过结论（哪怕是未分类）⇒ 这个账号不再投它');
   // ③ 而**别的账号**照样投 —— 池里的状态没变，口令本身没被判定为坏
   assert.deepEqual(pickFor(pool, '另一个账号'), []);
@@ -430,9 +430,9 @@ test('⚠ baseUrl 指到 mock 时，六步链**全部**打 mock（一个字节�
 });
 
 test('**换账号**之后，同一批口令必须重新领 —— 判据不能只看"口令变没变"', async () => {
-  // ⚠ 2026-10-14 实机踩出来的：口令是**共享资源**（谁拿到都能用），余额是**每个账号
-  //   自己的**。第二、第三个账号跑的时候，因为"口令没变"，那一轮被直接跳过 ⇒
-  //   **一条都领不到，而界面看起来一切正常**。守卫要连账号一起比。
+  // 注意： 实机踩出来的：口令是**共享资源**（谁拿到都能用），余额是**每个账号
+  // 自己的**。第二、第三个账号跑的时候，因为"口令没变"，那一轮被直接跳过 ⇒
+  // **一条都领不到，而界面看起来一切正常**。守卫要连账号一起比。
   const store = seeded({ codes: ['秋游影集轻松做'], enabled: true });
   const up = fakeUpstream();
   const deps = { store, transport: up.transport, nowIso: NOW };
@@ -453,7 +453,7 @@ test('**换账号**之后，同一批口令必须重新领 —— 判据不能�
 
   // **换账号**再跑：必须重新起一轮（否则第二个账号永远领不到）
   // 换一个账号：`accountOf` 是从 `Authorization` 里解手机号的（同一副凭据形状）
-  const other = 'Basic ' + Buffer.from('mobile:13900000001:tok', 'utf8').toString('base64');
+  const other = 'Basic ' + Buffer.from('mobile:13800013800:tok', 'utf8').toString('base64');
   store.setState(STATE_AUTH_KEY, other, NOW);
   assert.notEqual(accountOf(store), first?.account, '换了账号之后 accountOf 必须变（否则这条测试没意义）');
   const third = await runLiveDraw(deps);

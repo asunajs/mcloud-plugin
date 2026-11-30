@@ -1,7 +1,7 @@
 // 验口令：拿它去领一次 —— 领就是验。
 //
 // 守两条：① 必须**推完整条链**（`runLiveDraw` 是一次一步的状态机，单调用只发第一枪）；
-//        ② 结论和「谁验的」要落进池子（用户口径：已使用也算有效 + 记录操作者账号）。
+// ② 结论和「谁验的」要落进池子（已使用也算有效 + 记录操作者账号）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memStore } from '../src/store/memory.ts';
@@ -56,9 +56,9 @@ test('验一条口令：推完整条链、结论与「谁验的」都落池', as
   const c = loadPoolFrom(store).pool.codes.find((x) => x.value === '甲');
   assert.equal(c?.state, 'valid');
   assert.ok(c?.validatedBy !== undefined && c.validatedBy !== '', '要记下谁验的');
-  // 这一趟真领到几朵要交出去：收尾那句「进账 N 朵」靠它。
-  // ⚠ 以前只给状态和 note，收尾就只能拿最后一次的 note 拼 —— 2026-11-19 现场：
-  //   小号验证时领了两次共 10 朵，收尾只报 5 朵，还算成「2/3 个账号好了」。
+  // 该测试真领到几朵要交出去：收尾那句「进账 N 朵」靠它。
+  // 注意：以前只给状态和 note，收尾就只能拿最后一次的 note 拼 —— 故障现场：
+  // 小号验证时领了两次共 10 朵，收尾只报 5 朵，还算成「2/3 个账号好了」。
   assert.equal(out.gained, 10, '余额 100 → 110 ⇒ 这次验证进账 10 朵');
 });
 

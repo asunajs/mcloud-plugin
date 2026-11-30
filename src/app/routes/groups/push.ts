@@ -24,9 +24,9 @@ export function pushRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 但纯合并又做不到"删掉一个渠道"（删了下次会被旧值补回来）——
       // 所以请求体里带一个**显式的 `remove` 列表**：
       //
-      //     { "set": { "bark": { "key": "…" } }, "remove": ["pushplus"] }
+      // { "set": { "bark": { "key": "…" } }, "remove": ["pushplus"] }
       //
-      // 两种形状都收：给一个裸的配置对象就是"合并这几项"（写脚本时更顺手），
+      // 两种形状都收：给一个裸的配置对象就是"合并这几项"（写脚本时更同时），
       // 给 `{set, remove}` 就是完整语义。
       path: `${base}/push/config`,
       method: 'POST',
@@ -107,7 +107,7 @@ export function pushRoutes(deps: RouteDeps, base: string, verify: () => Promise<
 {
       // **试发一条**。存在的理由：推送最难受的失败方式是"配好了、但收不到"，
       // 而那时用户不知道是配置错了、还是任务没跑、还是根本没到发送那一步。
-      // 这个按钮把这三件事分开：它直接发一条，成不成当场告诉你。
+      // 这个按钮把这三件事分开：它直接发一条，成不成当场告诉调用方。
       path: `${base}/push/test`,
       method: 'POST',
       handler: async () => {

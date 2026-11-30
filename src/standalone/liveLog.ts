@@ -1,12 +1,12 @@
 // 独立版（CLI）的领取日志 —— **照 mcloud-sign 的句子**，不是面板那套。
 //
 // 为什么单独一层：
-//   · 面板入口 `entries/live.ts` 的日志是「段头 + 逐条 + 条数/进账」，给 WebUI 看的；
-//   · CLI 是 `mcloud-sign` 的替代品，用户原来的 cron 日志里认的是
-//     `当前红花：N` / `口令「X」领取成功，获得 N 朵（…）` / `最终红花：N（+N）`。
+// · 面板入口 `entries/live.ts` 的日志是「段头 + 逐条 + 条数/进账」，给 WebUI 看的；
+// · CLI 是 `mcloud-sign` 的替代品，用户原来的 cron 日志里认的是
+// `当前红花：N` / `口令「X」领取成功，获得 N 朵（…）` / `最终红花：N（+N）`。
 // 两边都从同一份 `DrawState` 出，格式各自成文，别互相借。
 //
-// ⚠ 这里只做**展示**：不发请求、不改状态。`runLiveDraw` 已经把结果落盘。
+// 注意：这里只做**展示**：不发请求、不改状态。`runLiveDraw` 已经把结果落盘。
 
 import type { DrawRow, DrawState } from '../mcloud/tasks/liveDraw.ts';
 

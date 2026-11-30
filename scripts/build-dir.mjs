@@ -1,20 +1,20 @@
 // 目录式插件打包：**四个插件共用一份核心**（P7）。
 //
-//     dist/panel-llrt/
-//       mcloud/
-//         index.js                  ← 两行：import './lib/entries/mcloud.js'
-//         lib/…                     ← 整份核心（编译后的 ESM，模块边界保留）
-//       mcloud-daily/index.js       ← import '../mcloud/lib/entries/daily.js'
-//       mcloud-exchange/index.js
-//       mcloud-live/index.js
-//       mcloud.webui/  + 4 份 *.panel.json
+// dist/panel-llrt/
+// mcloud/
+// index.js ← 两行：import './lib/entries/mcloud.js'
+// lib/… ← 整份核心（编译后的 ESM，模块边界保留）
+// mcloud-daily/index.js ← import '../mcloud/lib/entries/daily.js'
+// mcloud-exchange/index.js
+// mcloud-live/index.js
+// mcloud.webui/ + 4 份 *.panel.json
 //
 // 为什么这么做：单文件产物是"四个包各自内联一份核心"（合计 1.3 MB，改一处协议层要验四份）。
 // 目录式插件让四个入口**import 同一份文件**，栈里也是真实文件名/行号。
 //
-// ⚠ 前置：面板要支持 `plugins/<name>/index.js` + 相对 import（panel-llrt 的"多文件插件"）。
-//   装机那份二进制比这个能力早 22 秒（见 docs/architecture.md），要重装。
-//   没这个能力时用 `npm run build`（单文件），功能一致。
+// 注意：前置：面板要支持 `plugins/<name>/index.js` + 相对 import（panel-llrt 的"多文件插件"）。
+// 装机那份二进制比这个能力早 22 秒（见 docs/architecture.md），要重装。
+// 没这个能力时用 `npm run build`（单文件），功能一致。
 
 import { build } from 'esbuild';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -29,9 +29,11 @@ const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 /** 要编进 lib/ 的源码：整份核心，但**排除**只属于 Node CLI 的部分。 */
 const LIB_BASE = 'src';
 
-/** 相对 import 的说明符里带 `.ts`（源码为了 `node --test` 的类型剥离必须这么写），
- *  产物必须是 `.js`。面板的 Resolver 两种都认（没写扩展名会补 .js），
- *  这里显式改成 .js：产物自己就是自解释的，不依赖宿主的补全规则。 */
+/**
+ * 相对 import 的说明符里带 `.ts`（源码为了 `node --test` 的类型剥离必须这么写），
+ * 产物必须是 `.js`。面板的 Resolver 两种都认（没写扩展名会补 .js），
+ * 这里显式改成 .js：产物自己就是自解释的，不依赖宿主的补全规则。
+ */
 function rewriteSpecifiers(text) {
   return (
     text
@@ -39,7 +41,7 @@ function rewriteSpecifiers(text) {
       .replace(/(import\s*\(\s*)(['"])(\.{1,2}\/[^'"]+)\.ts\2/g, '$1$2$3.js$2')
       // 副作用形式的 `import "../x.ts";` —— 这是"绑定的值一个都没用到"（只用在类型位置）
       // 时 esbuild 留在产物里的形状。它照样要改成 .js：留着 .ts 面板就报
-      // 「import 的文件不存在：../mcloud/accounts.ts」（2026-11-16 真撞到过）。
+      // 「import 的文件不存在：../mcloud/accounts.ts」。
       .replace(/(\n\s*import\s+)(['"])(\.{1,2}\/[^'"]+)\.ts\2/g, '$1$2$3.js$2')
   );
 }
@@ -71,17 +73,17 @@ const res = await build({
   entryPoints: sources(join(ROOT, LIB_BASE)),
   outdir: join(OUTDIR, 'mcloud', 'lib'),
   outbase: LIB_BASE,
-  // ⚠ 这里必须是 **bundle:true + 把相对 import 全部标成 external**：
-  //   面板不解析 npm 包（`import { unzlibSync } from 'fflate'` 会以
-  //   "Error resolving module 'fflate'" 挂在加载期 —— 2026-11-16 真撞到过），
-  //   而我们的**自己人**要留成一个个文件（四个插件才共用得上、栈里才有真实文件名）。
-  //   bundle:false 做不到这一点：它连 npm 包也不解析。
+  // 注意：这里必须是 **bundle:true + 把相对 import 全部标成 external**：
+  // 面板不解析 npm 包（`import { unzlibSync } from 'fflate'` 会以
+  // "Error resolving module 'fflate'" 挂在加载期 —— 真撞到过），
+  // 而插件的**内部模块**要留成一个个文件（四个插件才共用得上、栈里才有真实文件名）。
+  // bundle:false 做不到这一点：它连 npm 包也不解析。
   bundle: true,
   plugins: [
     {
       name: 'keep-own-modules',
       setup(b) {
-        // 相对路径 = 我们自己人：原样留着（后面再把 .ts 改写成 .js）
+        // 相对路径 = 插件内部模块：原样留着（后面再把 .ts 改写成 .js）
         b.onResolve({ filter: /^\.{1,2}\// }, (a) => ({ path: a.path, external: true }));
       },
     },
@@ -142,7 +144,7 @@ for (const name of Object.keys(ENTRIES)) {
 const uiDst = join(OUTDIR, 'mcloud.webui');
 rmSync(uiDst, { recursive: true, force: true });
 cpSync(join(ROOT, 'webui'), uiDst, { recursive: true });
-// 清单：主清单在仓库根，另外三份平铺在 plugins/（第 251 轮统一后的布局）
+// 清单：主清单在仓库根，另外三份平铺在 plugins/。
 const manifestSource = (name) => {
   const atRoot = join(ROOT, `${name}.panel.json`);
   return existsSync(atRoot) ? atRoot : join(ROOT, 'plugins', `${name}.panel.json`);

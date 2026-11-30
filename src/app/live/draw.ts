@@ -1,6 +1,6 @@
 // 领取：**按账号各领一次**（拿共享池里的口令去领小红花）。
 //
-// ⚠ 这一支才是"按账号"的 —— "哪个账号领过哪条"必须分开记（\`claims\`）。
+// 注意：这一支才是"按账号"的 —— "哪个账号领过哪条"必须分开记（\`claims\`）。
 
 import { drain } from '../../drain.ts';
 import { runAuthRefresh } from '../../mcloud/authRefresh.ts';
@@ -10,10 +10,11 @@ import { loadDrawState, runLiveDraw } from '../../mcloud/tasks/liveDraw.ts';
 import { userLine } from '../../mcloud/tasks/stepLog.ts';
 import type { LiveCtx } from './ctx.ts';
 
-/** 每个账号：拿**共享池**里的口令去领。
- *
- *  ⚠ 这一支才是"按账号"的 —— 因为"哪个账号领过哪条"必须分开记（`claims`）。
- *  口令本身不按账号分：同一张口令，每个账号都能领一次。 */
+/**
+ * 每个账号：拿**共享池**里的口令去领。
+ * 注意：这一支才是"按账号"的 —— 因为"哪个账号领过哪条"必须分开记（`claims`）。
+ * 口令本身不按账号分：同一张口令，每个账号都能领一次。
+ */
 export async function drawOnce(
   ctx: LiveCtx,
   deps: TaskDeps,
@@ -30,9 +31,9 @@ export async function drawOnce(
     label: '领小红花',
     // 链长 = 9 + 口令数（读余额基准 1 + 埋点 5 + 进房 1 + 每条口令一枪 + 回活花 1
     // + 复查余额差 1）。手贴最多 10 条 ⇒ 最多 19 步，给 24 留足余量。
-    // ⚠ 必须带 `more()`（F-137 立的规矩）：走满步数而轮次没走完 ⇒ 如实 `ok:false`，
-    //   不冒充成功。没有它的话，口令一多就在半路被掐却报"都成了"；停在哪一步
-    //   还决定下一趟拿什么当基准 —— 算出来的"进账"是废的（findings F-145）。
+    // 注意：必须带 `more()`（F-137 立的规矩）：走满步数而轮次没走完 ⇒ 如实 `ok:false`，
+    // 不冒充成功。没有它的话，口令一多就在半路被掐却报"都成了"；停在哪一步
+    // 还决定后续运行拿什么当基准 —— 算出来的"进账"是废的（findings F-145）。
     maxSteps: 24,
     more: () => {
       const s = loadDrawState(deps.store);
@@ -42,19 +43,19 @@ export async function drawOnce(
     gap: true,
   });
   // `drain` 的 `brief` 对超长 note 会退成「领小红花：好了」，用户根本不知道
-  // 领没领到。这里直接读本轮落盘的 summary（`3 条领到 2 条，进账 10 朵`）。
+  // 领没领到。这里直接读该次落盘的 summary（`3 条领到 2 条，进账 10 朵`）。
   const st = loadDrawState(deps.store);
-  // **本次到底有没有真做事** —— 判据只有一条：这一趟 drain 有没有走到
+  // **本次到底有没有真做事** —— 判据只有一条：本次运行 drain 有没有走到
   // "真的发了请求"那一步。
   //
-  // ⚠ 别再用时间戳去猜（以前拿状态里的 startedAt 和 deps.nowIso 比相等）：
-  //   · 时间戳是**全局冻结值**，一次 run 里所有行都一样 ⇒ 猜不出"这轮是不是新的"；
-  //   · 2026-11-16 11:59:48 现场：整趟 14 行只跨 12 毫秒（根本没发请求），
-  //     却把**上一轮**的 `results` 当成本轮战果播了出来（「领到 5 朵 / 10 朵」+
-  //     「3/3 个账号好了」）。用户的原话：「上次成功关你屁事啊」。
+  // 注意：别再用时间戳去猜（以前拿状态里的 startedAt 和 deps.nowIso 比相等）：
+  // · 时间戳是**全局冻结值**，一次 run 里所有行都一样 ⇒ 猜不出"这轮是不是新的"；
+  // · 故障现场：整趟 14 行只跨 12 毫秒（根本没发请求），
+  // 却把**此前**的 `results` 当成该次战果播了出来（「领到 5 朵 / 10 朵」+
+  // 「3/3 个账号好了」）。此前成功不能作为本次运行的依据。
   //
-  // `drain` 的 `steps` 是"真的执行了几步"，`notes` 是每步原话；"口令没变/没有口令/
-  // 这一轮已跑完"这三种收尾**一步都不发请求**，状态机自己也是这么说的。
+  // `drain` 的 `steps` 是"真的执行了几步"，`notes` 是每步原始文本；"口令没变/没有口令/
+  // 该次已跑完"这三种收尾**一步都不发请求**，状态机自己也是这么说的。
   const idleNoRequest = /没再发请求|没有口令|已跑完|那一轮已跑完/.test(r.note);
   const didWork = r.steps > 0 && !idleNoRequest;
   const rows = didWork ? (st?.results ?? []) : [];
@@ -89,7 +90,7 @@ export async function drawOnce(
     ok: r.ok,
     note: finalNote,
     // 没真发请求 ⇒ `idle`（灰色 info，**不是**成功绿灯）。
-    // 用户口径：什么都没做还盖绿灯，就是假成功。
+    // 什么都没做还盖绿灯，就是假成功。
     idle: didWork ? r.idle === true && noClaim : true,
     pending: r.pending === true,
   });

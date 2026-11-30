@@ -1,9 +1,9 @@
 // 兑换清单（`exchange-list`）—— `exchange` 的只读半边。
 //
 // 重点在三个"照实说"的地方：
-//   · group 键**不连续**（实拍 0,1,2,5,7,8,9,11,15）⇒ 按 0..n 遍历会静默漏一半
-//   · `limit` 缺了 ⇒ **判不了**，不是"多半能兑"（否则会白发一笔真扣豆的请求）
-//   · 没有余额读数 ⇒ 判不出"豆不够"；标"可兑"的仍可能被挡下（但有错误码，不静默）
+// · group 键**不连续**（实拍 0,1,2,5,7,8,9,11,15）⇒ 按 0..n 遍历会静默漏一半
+// · `limit` 缺了 ⇒ **判不了**，不是"多半能兑"（否则会白发一笔真扣豆的请求）
+// · 没有余额读数 ⇒ 判不出"豆不够"；标"可兑"的仍可能被挡下（但有错误码，不静默）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -70,7 +70,7 @@ test('判据：五档 + 缺字段 ⇒ 判不了（**不是**可兑）', async ()
   assert.equal(verdictOf({ limit: 4 }), 'group-exchanged');
   // 没见过的档位 ⇒ 判不了
   assert.equal(verdictOf({ limit: 9 }), 'unknown');
-  // ⚠ 缺 limit ⇒ 判不了。当成"多半可兑"会白发一笔真扣豆的请求
+  // 注意：缺 limit ⇒ 判不了。当成"多半可兑"会白发一笔真扣豆的请求
   assert.equal(verdictOf({ onLine: 1 }), 'limit-missing');
   assert.notEqual(verdictOf({ name: 'x' }), 'ok');
   // 月度额度：`limit` 说可兑、月度额度说满了 ⇒ **必须**落在保守的那一边
@@ -108,7 +108,7 @@ test('汇总：各档计数 + 可兑清单（缺 limit 的不进可兑）', asyn
   assert.equal(s.byVerdict['limit-missing'], 1, '缺 limit 那件算判不了');
   assert.equal(s.byVerdict.offline, 1);
   assert.deepEqual(s.ok.map((x) => x.name), ['云朵1个']);
-  // ⚠ 名字的字段名是 `prizeName`（2026-10-14 真机 51/51），`name` 只是回退
+  // 注意：名字的字段名是 `prizeName`，`name` 只是回退
   assert.equal(parsePrize({ prizeId: 1, prizeName: '真机形状' })!.name, '真机形状');
   assert.equal(parsePrize({ prizeId: 1, name: '旧形状' })!.name, '旧形状');
   assert.equal(parsePrize({ prizeId: 1, prizeName: '真机形状', name: '旧形状' })!.name, '真机形状');
@@ -150,17 +150,17 @@ test('上游报错时如实失败，且不写读数', async () => {
 
 
 test('⚠ 价格字段是 `pOrder`/`POrder`，**不是** `price`（真机实测，bug 防回归）', async () => {
-  // 真机上同一份响应里两种拼法并存 —— 只读一个键会把一部分商品的价格判成"没给"，
+  // 实际环境上同一份响应里两种拼法并存 —— 只读一个键会把一部分商品的价格判成"没给"，
   // 于是"余额够不够"那道判断对那几件**恒假**（看着像没配价格，其实是不检查就下单）
   assert.equal(parsePrize({ prizeId: 1, prizeName: 'a', pOrder: 50 })!.price, 50);
   assert.equal(parsePrize({ prizeId: 2, prizeName: 'b', POrder: 400 })!.price, 400);
   assert.equal(parsePrize({ prizeId: 3, prizeName: 'c', pOrder: '50' })!.price, 50, '字符串也认');
   assert.equal(parsePrize({ prizeId: 4, prizeName: 'd' })!.price, undefined, '没给就是没给，**不编**');
-  // `price` 这个键真机上不存在 —— 拿它当字段名会一直读到 undefined
+  // `price` 这个键实际环境上不存在 —— 拿它当字段名会一直读到 undefined
   assert.equal(parsePrize({ prizeId: 5, prizeName: 'e', price: 999 })!.price, undefined);
 });
 
-// ══════════ 「选一件」那份缓存（用户 2026-10-17：名字不该自己写） ══════════
+// 「选一件」那份缓存（用户：名字不该自己写）
 //
 // 界面原来要用户手打奖品名字，而发回上游的查询串要么**一字不差**是那句名字
 // 要么是个编号 —— 手打的错法界面自己都写在提示里了（「月卡」命中不了「季卡」）。
@@ -184,7 +184,7 @@ test('缓存内容：只留下拉用得上那几格；**没名字的跳过**（�
   assert.equal(items[2]!.verdict, 'tomorrow');
   assert.equal(items[3]!.verdict, 'offline');
   assert.equal(items[4]!.verdict, 'limit-missing');
-  // ⚠ 夹具里那些 `price: 100` 是**错字段**（真价在 `pOrder`）⇒ 缓存里就是没有价格
+  // 注意：夹具里那些 `price: 100` 是**错字段**（真价在 `pOrder`）⇒ 缓存里就是没有价格
   assert.equal(first.price, undefined, '没给价格就**不写这一格**，不补 0');
   assert.ok(!JSON.stringify(first).includes('"price"'), '缺的键连键名都不该出现');
   // 给了的字段才写：价格（正确拼法）+ 今日剩余
@@ -203,7 +203,7 @@ test('缓存按天建、**过期即清**：日界不是今天 ⇒ 回 null 并�
   assert.equal(c.date, '2026-10-13');
   assert.equal(c.items.length, 5);
 
-  // 第二天点开这一屏：旧的那份**作废**（不是"还能用"）—— 用户要的就是"每天清一次"
+  // 第二天点开这一屏：旧的那份**作废**（不是"还能用"）；每个自然日重新读取。
   const nextDay = '2026-10-14T01:00:00.000Z';
   assert.equal(readPickCache(store, nextDay), null, '昨天的那份不能说还有');
   assert.equal(store.getState(STATE_PICK), '', '过期要**就地清掉**，不是留着读一次判一次');

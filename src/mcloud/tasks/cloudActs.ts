@@ -2,28 +2,28 @@
 //
 // # 来源
 //
-// 从 `cmcc-plugin` 的 `mcloudActs.ts` 迁来（2026-11-26 实测 5/5 端点全部 `code=0`）。
+// 从 `cmcc-plugin` 的 `mcloudActs.ts` 迁来（验证 5/5 端点全部 `code=0`）。
 // 迁的理由：这 5 个端点 `mcloud-plugin` 一个都没有，而它们本来就属于云盘。
 //
 // # 端点（全部 GET、只读）
 //
 // ```text
-//   /ycloud/makewish/page/home          许愿活动主页（配置/期次/公布时间）
-//   /ycloud/makewish/prize/list         许愿奖品列表
-//   /ycloud/msgPushOn/task/status       推送任务状态（total 是任务数）
-//   /ycloud/meitu/new/prizeCount        美图备份次数（授权/备份 × 总/今日）
-//   /ycloud/aitongxun/invite/user/info  AI通讯邀请（额度/奖品/邀请数）
+// /ycloud/makewish/page/home 许愿活动主页（配置/期次/公布时间）
+// /ycloud/makewish/prize/list 许愿奖品列表
+// /ycloud/msgPushOn/task/status 推送任务状态（total 是任务数）
+// /ycloud/meitu/new/prizeCount 美图备份次数（授权/备份 × 总/今日）
+// /ycloud/aitongxun/invite/user/info AI通讯邀请（额度/奖品/邀请数）
 // ```
 //
-// # 已知**已下线**的（别再加回来，2026-11-26 实测 404/500）
+// # 已知**已下线**的（别再加回来， 验证 404/500）
 //
 // ```text
-//   /ycloud/bill/toDoTask/taskInfos         404
-//   /ycloud/luckybag/bag/config/list        404
-//   /ycloud/bill/taskLottery/queryCount     404
-//   /ycloud/luckybag/common/user/info       404
-//   /ycloud/bill/taskLottery/getMyPrizeList 404
-//   /ycloud/simple/yunpanli/prize/status    500
+// /ycloud/bill/toDoTask/taskInfos 404
+// /ycloud/luckybag/bag/config/list 404
+// /ycloud/bill/taskLottery/queryCount 404
+// /ycloud/luckybag/common/user/info 404
+// /ycloud/bill/taskLottery/getMyPrizeList 404
+// /ycloud/simple/yunpanli/prize/status 500
 // ```
 //
 // # 只读
@@ -54,7 +54,7 @@ export const CLOUD_ACT_ENDPOINTS: CloudActEndpoint[] = [
   { label: '美图备份次数', path: '/ycloud/meitu/new/prizeCount' },
   // 这两个回答的是"**能不能领奖**"（`isAward:0` = 还没领）——
   // 只读，不发写请求。真要领要先去 App 里授权相册（上游没有"授权"写接口，
-  // 2026-11-27 逐口看过那 8 个端点），所以这里只报状态。
+  // 逐口看过那 8 个端点），所以这里只报状态。
   { label: '美图授权状态', path: '/ycloud/meitu/new/authStatus' },
   { label: '美图备份状态', path: '/ycloud/meitu/new/backUpStatus' },
   { label: 'AI通讯邀请', path: '/ycloud/aitongxun/invite/user/info' },
@@ -68,9 +68,9 @@ export const CLOUD_ACT_GONE: string[] = [
   '/ycloud/luckybag/common/user/info',
   '/ycloud/bill/taskLottery/getMyPrizeList',
   '/ycloud/simple/yunpanli/prize/status',
-  // ⚠ **整个 `luckybag` 族都下线了**（2026-11-27 逐口实测，全 404）：
-  //   前端 chunk（`National_OpenLuckybag.*.js`）还在、接口名也还在里面，
-  //   但上游全关了 —— 只按 chunk 里有名字就加回来，会天天 404。
+  // 注意：**整个 `luckybag` 族都下线了**：
+  // 前端 chunk（`National_OpenLuckybag.*.js`）还在、接口名也还在里面，
+  // 但上游全关了 —— 只按 chunk 里有名字就加回来，会天天 404。
   '/ycloud/luckybag/task/list',
   '/ycloud/luckybag/bag/list',
   '/ycloud/luckybag/common/isNewUser',

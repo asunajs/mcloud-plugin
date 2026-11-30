@@ -2,34 +2,32 @@
 //
 // # 这一支是「面板的能力」而不是「插件的算法」的产物
 //
-// 在第二十一轮之前，弹幕这一支在插件侧是**结构性不可及**的：宿主只有
-// `http_fetch`（一次请求一次响应），接不了长连接。第二十一轮补了 `ws_*`，
-// 第二十二轮补了「只给 CBC 套件的主机」那条 TLS 路（`tls:"native"`），
-// 于是**这条链第一次真的能跑**（实机见 docs/findings.md F-031）。
+// `http_fetch`（一次请求一次响应），接不了长连接。面板已补充 `ws_*`，
+// 面板已补充「只给 CBC 套件的主机」那条 TLS 路（`tls:"native"`），
+// 于是**该链路第一次真的能跑**（实机见 docs/findings.md F-031）。
 //
 // # 与 mcloud 的两处**有意**差异（都以抓包为准，见 F-029 更正那份实拍）
 //
 // 1. **不回 UNREAD、改按 15 秒心跳**：mcloud 的 `live_ws.rs` 在 PROVISION 之后补发
-//    一次「UNREAD（它编号里的 command=1）」。实拍（133 帧）里 command=1 是
-//    **约 15 秒一拍的周期心跳**（共 5 拍），第一条只是**第一拍**，不是"补发"。
+// 一次「UNREAD（它编号里的 command=1）」。实拍（133 帧）里 command=1 是
+// **约 15 秒一拍的周期心跳**（共 5 拍），第一条只是**第一拍**，不是"补发"。
 // 2. **收到弹幕要回 ack（command=0，带 msgId）**：实拍里客户端每收到一条
-//    command=2 就回一条 ack（464 B ×38）；mcloud 的 Rust **不回**。
+// command=2 就回一条 ack（464 B ×38）；mcloud 的 Rust **不回**。
 //
 // # 为什么这次是"一步一步推"（而不是像 mcloud 那样一口气听 45 秒）
 //
 // 面板的单次执行预算 2000ms，而且**打断不了正在阻塞的宿主调用**（F-001 那一族）。
 // 所以一次调用只能读 ~1.6 秒，状态落 SQLite（阶段/句柄/窗口/心跳时刻）。
 //
-// ⚠ **但"读得慢"不等于"会漏"**：宿主侧那条入队通道是**无界的**
+// 注意：**但"读得慢"不等于"会漏"**：宿主侧那条入队通道是**无界的**
 // （`src/wsclient.rs` 的 `Out: unbounded_channel`）—— 两次调用之间服务端推的帧
-// 会在宿主里排队，下一次调用一次性读出来。所以**节奏影响的是"多快看到口令"，
 // 不是"看不看得到"**。这一点决定了这里的间隔可以放得很宽松（默认 10 秒一次）。
 //
 // # 幂等与代价
 //
 // * 全链**只读**：门的 ③ + roomBeat + WS 订阅，一个字节都不改上游。
 // * 门关着的时候**一个请求都不发**（`nextCheckAtMs` 冷却，见 [`listenerIdle`]）——
-//   否则每 10 秒就重跑一次"三发换票"，一天两万多发请求，那是不可接受的。
+// 否则每 10 秒就重跑一次"三发换票"，一天两万多发请求，那是不可接受的。
 // * JWT 与 WS 句柄都**只在窗口内活**，窗口结束就 `ws_close` + 抹掉状态。
 
 
@@ -71,25 +69,26 @@ export const STATE_LISTEN = 'mcloud.live.listen';
 /** WS 主机基址（**CI 的口子**，与门的 `gateBase` 同一套路）。 */
 export const STATE_WS_BASE = 'mcloud.live.ws_base';
 
-/** "收到 SockJS 心跳帧 `h` 回什么" 的口子（空串 = 不回）。
- *
- *  ⚠ 抓包答不了这件事（`h` 只在连接静默满 25 秒后才发，而那次 73.6 秒里发了 133 帧、
- *  从未静默满 25 秒 ⇒ **零样本**）。2026-10-14 实机第一次拿到样本：
- *  房间安静满 25 秒 ⇒ 服务端真的发了 `h`，**回一帧 `h` 之后连接继续可用**
- *  （96 秒里帧数 3→10、`closedReason` 一直空）。
- *  ⇒ 默认就是 `'h'`。留这个口子是为了让"**不回**会怎样"那一支也能在真机上被验一次
- *  （F-039），而不是靠猜。 */
+/**
+ * "收到 SockJS 心跳帧 `h` 回什么" 的口子（空串 = 不回）。
+ * 注意：抓包答不了这件事（`h` 只在连接静默满 25 秒后才发，而那次 73.6 秒里发了 133 帧、
+ * 从未静默满 25 秒 ⇒ **零样本**）。2026-10-14 实机第一次拿到样本：
+ * 房间安静满 25 秒 ⇒ 服务端真的发了 `h`，**回一帧 `h` 之后连接继续可用**
+ * （96 秒里帧数 3→10、`closedReason` 一直空）。
+ * ⇒ 默认就是 `'h'`。留这个口子是为了让"**不回**会怎样"那一支也能在实际环境上被验一次
+ * （F-039），而不是靠猜。
+ */
 export const STATE_WS_HEARTBEAT = 'mcloud.live.ws_heartbeat_reply';
 
-/** "听哪一间房" 的**诊断口子**（空 = 按主播昵称选，正常路径）。
- *
- *  ⚠ 为什么要有它：`h`（SockJS 心跳帧）只在**服务端**静默满 25 秒后才发 ——
- *  正常那间房一直有人说话，这个分支**根本走不到**（F-039 里就这么"没复现"了一次）。
- *  指定一间**安静的房间**就能把它逼出来。
- *
- *  它与 `gateBase` / `wsBase` / `imBase` 是同一族（**测试/诊断用**，界面上照实标出），
- *  不影响"按主播选房"那条正常路径 —— 那种选房判据（昵称精确匹配 + 只算在播）
- *  是业务判据，不该被一个诊断口子替掉。 */
+/**
+ * "听哪一间房" 的**诊断口子**（空 = 按主播昵称选，正常路径）。
+ * 注意：为什么要有它：`h`（SockJS 心跳帧）只在**服务端**静默满 25 秒后才发 ——
+ * 正常那间房一直有人说话，这个分支**根本走不到**（F-039 里就这么"没复现"了一次）。
+ * 指定一间**安静的房间**就能把它逼出来。
+ * 它与 `gateBase` / `wsBase` / `imBase` 是同一族（**测试/诊断用**，界面上照实标出），
+ * 不影响"按主播选房"那条正常路径 —— 那种选房判据（昵称精确匹配 + 只算在播）
+ * 是业务判据，不该被一个诊断口子替掉。
+ */
 export const STATE_LISTEN_ROOM = 'mcloud.live.listen_room';
 
 export function loadListenRoom(store: Pick<Store, 'getState'>): number | undefined {
@@ -106,7 +105,7 @@ export const DEFAULT_WS_HEARTBEAT = 'h';
 
 export function loadWsHeartbeat(store: Pick<Store, 'getState'>): string {
   const v = store.getState(STATE_WS_HEARTBEAT);
-  // ⚠ 没配过（`null`）⇒ 用默认；配成**空串** ⇒ 就是"不回"（那是用户的显式选择）
+  // 注意：没配过（`null`）⇒ 用默认；配成**空串** ⇒ 就是"不回"（那是用户的显式选择）
   return v === null || v === undefined ? DEFAULT_WS_HEARTBEAT : v;
 }
 
@@ -122,30 +121,34 @@ export const DEFAULT_LISTEN_SECONDS = 600;
 /** 直播页上「听弹幕时长」的范围（照 mcloud Rust 的 ParamSpec：5–1800 秒）。 */
 export const MIN_TASK_LISTEN_SECONDS = 5;
 export const MAX_TASK_LISTEN_SECONDS = 1800;
-/** 没开播时**默认**过多久再看一次（毫秒）。
- *
- *  ⚠ 它只是**兜底**。有「直播自动定时」的计划时，冷却会睡到那一刻
- *  （`live-auto` 按「下一场」+1 小时算出来，mcloud 的口径）——
- *  固定 5 分钟的话，一天要白问 288 次门。 */
+/**
+ * 没开播时**默认**过多久再看一次（毫秒）。
+ * 注意：它只是**兜底**。有「直播自动定时」的计划时，冷却会睡到那一刻
+ * （`live-auto` 按「下一场」+1 小时算出来，mcloud 的口径）——
+ * 固定 5 分钟的话，一天要白问 288 次门。
+ */
 export const IDLE_RECHECK_MS = 5 * 60 * 1000;
 /** 冷却的上限（毫秒）：没有计划时不许比这个更久，有计划时也不许睡过头（12 小时）。 */
 export const MAX_IDLE_RECHECK_MS = 12 * 60 * 60 * 1000;
 
-/** **这一次**该隔多久再看门。
- *
- *  有「下一场」的计划 ⇒ 睡到那一刻（那是 `live-auto` 算的，mcloud 口径）；
- *  没有/计划已到点 ⇒ 退回默认的 [`IDLE_RECHECK_MS`]。
- *  ⚠ 上限 [`MAX_IDLE_RECHECK_MS`]：日程可能被平台改成很久以后，
- *  但"睡 12 小时以上"这件事本身就该被怀疑（上游日程是几天前的读数）。 */
+/**
+ * **这一次**该隔多久再看门。
+ * 有「下一场」的计划 ⇒ 睡到那一刻（那是 `live-auto` 算的，mcloud 口径）；
+ * 没有/计划已到点 ⇒ 退回默认的 [`IDLE_RECHECK_MS`]。
+ * 注意：上限 [`MAX_IDLE_RECHECK_MS`]：日程可能被平台改成很久以后，
+ * 但"睡 12 小时以上"这件事本身就该被怀疑（上游日程是几天前的读数）。
+ */
 function idleCooldownMs(deps: ListenDeps, nowMs: number): number {
   const sleep = wakeSleepMs(deps.store, nowMs, loadListenSeconds(deps.store) * 1000);
   if (sleep === undefined || sleep <= 0) return IDLE_RECHECK_MS;
   return Math.min(sleep, MAX_IDLE_RECHECK_MS);
 }
 /** 单次调用里最多读多久（毫秒）—— 预算是 2000ms，留出余量给心跳/落库/日志。 */
-/** 空听止损：这么久一帧都没来（连 SockJS 的 `h` 心跳都没有）⇒ 判定"连接没被喂数据"，
- *  不再干等满窗口。判据：帧 ≤ 1（只有 open 帧）且一帧 `h` 都没有 ——
- *  真安静的房间也会 25 秒来一帧 `h`（liveGate 的实测），所以"零心跳"是强信号。 */
+/**
+ * 空听止损：这么久一帧都没来（连 SockJS 的 `h` 心跳都没有）⇒ 判定"连接没被喂数据"，
+ * 不再干等满窗口。判据：帧 ≤ 1（只有 open 帧）且一帧 `h` 都没有 ——
+ * 真安静的房间也会 25 秒来一帧 `h`（liveGate 的验证），所以"零心跳"是强信号。
+ */
 export const EMPTY_GIVEUP_MS = 90_000;
 export const READ_BURST_MS = 1600;
 /** 一次 `ws_recv` 等多久（毫秒）。loop 起来凑满 [`READ_BURST_MS`]。 */
@@ -156,7 +159,7 @@ export const WS_OPEN_TIMEOUT_MS = 8000;
 export type ListenStep =
   | 'handshake'
   | 'rooms'
-  /** 取 WS 凭据（`userToken`）—— ⚠ 不是门那个 JWT（见 `liveGate.userTokenRequest`）。 */
+  /** 取 WS 凭据（`userToken`）—— 注意：不是门那个 JWT（见 `liveGate.userTokenRequest`）。 */
   | 'userToken'
   | 'roomBeat'
   /** 进聊天室（`member/apply`）—— **不发给房间推消息**，这是"听不到"的根因。 */
@@ -165,8 +168,10 @@ export type ListenStep =
   | 'listen'
   | 'done';
 
-/** 这个任务**额外**需要宿主的长连接能力（`ws_*`）。
- *  用"交叉类型"而不是往公共 `TaskDeps` 里加字段：这样只有它自己知道这个前提。 */
+/**
+ * 这个任务**额外**需要宿主的长连接能力（`ws_*`）。
+ * 用"交叉类型"而不是往公共 `TaskDeps` 里加字段：这样只有它自己知道这个前提。
+ */
 export type ListenDeps = TaskDeps & {
   host: HostWs;
   /** 每读到一条弹幕就回调一次（界面日志用；测试不传）。 */
@@ -188,41 +193,45 @@ export interface ListenState {
   applied?: boolean;
   /** 按 `command` 分的收帧计数（`{"0":n,"1":n,"2":n,...}`）—— 诊断用。 */
   kinds?: Record<string, number>;
-  /** 上一帧是"口令头"（`复制口令1：` 结尾），口令内容在**下一帧**。
-   *
-   *  ⚠ 这一格必须**落盘**：两次调用之间服务端可能已经把下一帧推过来了，
-   *  而我们的调用是分拍的（一拍照 1.6 秒）。只在内存里记 = 一跨拍就丢。
-   *  ⚠ 参考实现（`mcloud-sign` 的 `live-room-kouling.ts:245-260`）就是这么做的：
-   *  `pendingKouling` 标记 + 下一帧"不是口令头、不是标记词"就当作口令收下。 */
+  /**
+   * 上一帧是"口令头"（`复制口令1：` 结尾），口令内容在**下一帧**。
+   * 注意：这一格必须**落盘**：两次调用之间服务端可能已经把下一帧推过来了，
+   * 而插件的调用是分拍的（一拍照 1.6 秒）。只在内存里记 = 一跨拍就丢。
+   * 注意：参考实现（`mcloud-sign` 的 `live-room-kouling.ts:245-260`）就是这么做的：
+   * `pendingKouling` 标记 + 下一帧"不是口令头、不是标记词"就当作口令收下。
+  */
   pendingHead?: boolean;
   /** 连"是不是 SockJS 数据帧"都没认出来的文本帧条数（探针自己的失败计数）。 */
   decodeFail?: number;
-  /** **上次真的去探门**是什么时候（ISO）。
-   *
-   *  ⚠ 它存在的理由：空闲时这条任务每 10 秒醒一次、每次都返回同一句"门关着"，
-   *  而"在探门"与"只是把旧读数重复说一遍"在**日志**里长得一样
-   *  （2026-10-14 soak 里我就是靠数 ①/② 那两行才分清的）。把时刻摆进读数，
-   *  一眼就能看出最后一次真探是什么时候。 */
+  /**
+   * **上次真的去探门**是什么时候（ISO）。
+   * 注意：它存在的理由：空闲时这条任务每 10 秒醒一次、每次都返回同一句"门关着"，
+   * 而"在探门"与"只是把旧读数重复说一遍"在**日志**里长得一样
+   * 把时刻摆进读数，
+   * 一眼就能看出最后一次真探是什么时候。
+  */
   probedAt?: string;
-  /** 收到过几帧 SockJS 心跳 `h`。
-   *
-   *  ⭐ 这一格是"实验有没有真的走到那个分支"的判据 —— 没有它，
-   *  一次"没复现"与一次"复现了但没事"在读数上**长得一样**（F-039 就吃过这个亏）。 */
+  /**
+   * 收到过几帧 SockJS 心跳 `h`。
+   * 这一格是"实验有没有真的走到那个分支"的判据 —— 没有它，
+   * 一次"没复现"与一次"复现了但没事"在读数上**长得一样**（F-039 就吃过这个亏）。
+  */
   sockjsHb?: number;
-  /** 收到的**服务端回执帧**（`cmd=0`）条数。
-   *
-   *  ⭐ 这是"我们那条**缩短过的 ack** 服务端认不认"的**证据位**：
-   *  我们每收到一条弹幕就回一条 `{1:{1:msgId}}`（实拍客户端回的是 464 B 整条回显），
-   *  服务端如果**明白**我们在确认，就会回一条 94 B 的 `cmd=0`。
-   *  所以这个数只要在涨，就说明短 ack 是被理解的（F-032 里那一支"未判定"）。
-   *  ⚠ 它**不涨**也可能是"服务端不回执"，不能单凭它下结论说 ack 被拒。 */
+  /**
+   * 收到的**服务端回执帧**（`cmd=0`）条数。
+   * 这是"插件那条**缩短过的 ack** 服务端认不认"的**证据位**：
+   * 插件每收到一条弹幕就回一条 `{1:{1:msgId}}`（实拍客户端回的是 464 B 整条回显），
+   * 服务端如果**明白**插件在确认，就会回一条 94 B 的 `cmd=0`。
+   * 所以这个数只要在涨，就说明短 ack 是被理解的（F-032 里那一支"未判定"）。
+   * 注意：它**不涨**也可能是"服务端不回执"，不能单凭它下结论说 ack 被拒。
+  */
   serverAcks?: number;
   /** WS 句柄（宿主侧的编号；**面板重启后就失效** ⇒ 那时必须重新 `ws_open`）。 */
   handle?: number;
   /** 这条 WS 是什么时候开的（`Date.now()`）—— 空听止损按它算「静默了多久」。 */
   openedAtMs?: number;
   lastHeartbeatAtMs?: number;
-  /** 这一轮的读数。 */
+  /** 该次的读数。 */
   frames: number;
   danmakuFrames: number;
   acks: number;
@@ -256,15 +265,19 @@ export function saveWsBase(store: Store, base: string, nowIso: string): void {
   store.setState(STATE_WS_BASE, base.trim().replace(/\/+$/, ''), nowIso);
 }
 
-/** 拼 SockJS 端点。**形状逐字来自抓包 §一**
- *  （`wss://videoim.cmcc-cs.cn:20102/ws/<serverId 0-999>/<sessionId>/websocket`）。 */
+/**
+ * 拼 SockJS 端点。**形状逐字来自抓包 §一**
+ * （`wss://videoim.cmcc-cs.cn:20102/ws/<serverId 0-999>/<sessionId>/websocket`）。
+ */
 export function liveWsUrl(base: string, serverId: number, sessionId: string): string {
   return `${base.replace(/\/+$/, '')}/ws/${serverId}/${sessionId}/websocket`;
 }
 
-/** 随机 sessionId（8 字符）。**它不参与鉴权**（抓包 §一：路径里两段都是随机的），
- *  所以这里用 `Math.random` 就够 —— 唯一的代价是"可复现性"，而那是测试的事：
- *  测试一律显式把 url 传进来，不走这个函数。 */
+/**
+ * 随机 sessionId（8 字符）。**它不参与鉴权**（抓包 §一：路径里两段都是随机的），
+ * 所以这里用 `Math.random` 就够 —— 唯一的代价是"可复现性"，而那是测试的事：
+ * 测试一律显式把 url 传进来，不走这个函数。
+ */
 export function sockjsSessionId(rand: () => number = Math.random): string {
   const alpha = 'abcdefghijklmnopqrstuvwxyz0123456789';
   let out = '';
@@ -276,22 +289,24 @@ export function randomServerId(rand: () => number = Math.random): number {
   return Math.floor(rand() * 1000);
 }
 
-/** WS 升级请求要带的头。
- *
- *  ⚠ 抓包 §一那三条判据：**不带** `systemmd5`/`tokenmd5`（身份只在 PROVISION 的
- *  `auth` 里）、UA 用 **iPad** 那个、`Origin` 必须是直播页那个。 */
+/**
+ * WS 升级请求要带的头。
+ * 注意：抓包 §一那三条判据：**不带** `systemmd5`/`tokenmd5`（身份只在 PROVISION 的
+ * `auth` 里）、UA 用 **iPad** 那个、`Origin` 必须是直播页那个。
+ */
 export function wsHandshakeHeaders(): Record<string, string> {
   return { origin: LIVE_ORIGIN, 'user-agent': LIVE_USER_AGENT };
 }
 
-/** 现在该不该**啥也不干**（冷却里）。
- *
- *  它存在的理由只有一个：门关着时**不能**每 10 秒重跑一次"三发换票"。
- *  返回一句话给日志，`undefined` = 该干活了。 */
+/**
+ * 现在该不该**啥也不干**（冷却里）。
+ * 它存在的理由只有一个：门关着时**不能**每 10 秒重跑一次"三发换票"。
+ * 返回一句话给日志，`undefined` = 该干活了。
+ */
 export function listenerIdle(st: ListenState, nowMs: number): string | undefined {
   if (st.nextCheckAtMs !== undefined && nowMs < st.nextCheckAtMs) {
-    // ⚠ 说**本地时间**。`toISOString()` 是 UTC —— 用户在日志里看到 `03:54Z`
-    //   会以为那是"凌晨三点"（本地是 11:54），这种时间戳比没有还糟。
+    // 注意：说**本地时间**。`toISOString()` 是 UTC —— 用户在日志里看到 `03:54Z`
+    // 会以为那是"凌晨三点"（本地是 11:54），这种时间戳比没有还糟。
     const d = new Date(st.nextCheckAtMs);
     const pad = (n: number) => String(n).padStart(2, '0');
     const at = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -300,19 +315,17 @@ export function listenerIdle(st: ListenState, nowMs: number): string | undefined
   return undefined;
 }
 
-/** 把上一轮留下的冷却**清掉**。收口令那一趟在**门刚说"在播"**之后调它。
- *
- *  # 为什么要清
- *
- *  冷却的本意是"门说没在播就别反复探门"——它是**与门结论绑着**的。上一趟的
- *  冷却可能还挂着（比如 `wakeSleepMs` 一睡到下一场），而这一趟的门已经**真探过**、
- *  说在播：两个结论矛盾时该信新的。不清的话，收口令循环第一拍就被冷却
- *  `idle` 收手 ⇒ 一场在播的直播被一个过期的"没在播"跳过（findings F-145）。
- *
- *  清了也不会有副作用：万一门是误报，roomBeat 自己会发现没有聊天室、
- *  重新把冷却种回去 —— 自愈。
- *
- *  @returns 有没有真的清掉一格（给日志用）。 */
+/**
+ * 清除此前留下的冷却记录。获取口令流程在**门返回“在播”**之后调用它。
+ * # 为什么要清
+ * 冷却的本意是"门说没在播就别反复探门"——它是**与门结论绑着**的。上一趟的
+ * 冷却可能仍有效（例如 `wakeSleepMs` 休眠到下一场），而该房间的门已经**实际探测**并
+ * 返回在播：两个结论矛盾时采用新结论。不清除时，获取口令循环第一拍就会因冷却
+ * 返回 `idle` 并提前结束，导致一场正在直播的节目被过期的“未在播”状态跳过（findings F-145）。
+ * 清了也不会有副作用：万一门是误报，roomBeat 自己会发现没有聊天室、
+ * 重新把冷却种回去 —— 自愈。
+ * @returns 有没有真的清掉一格（给日志用）。
+ */
 export function clearListenCooldown(store: Store, nowIso: string): boolean {
   const st = loadListenState(store);
   if (st === null || st.nextCheckAtMs === undefined) return false;
@@ -322,32 +335,31 @@ export function clearListenCooldown(store: Store, nowIso: string): boolean {
   return true;
 }
 
-// ── 当前这条连接上的那个"听"对象 ────────────────────────────────────────────
+// 当前这条连接上的那个"听"对象
 //
-// ⚠⚠ **它必须在两次调用之间活着**，不能每拍新建一个：状态机里那些字段
+// 注意： **它必须在两次调用之间活着**，不能每拍新建一个：状态机里那些字段
 // （`provisionSent` / `enteredRoom` / 心跳时刻 / 已 ack 过的 msgId）就是
-// "对面认不认我们"的全部记忆。每拍新建 ⇒ 每次都是"还没进房间"⇒ 不回 ack、
-// 不发心跳（第一版就是这么写的，测试里那条 ack 断言当场红）。
+// "对面认不认插件"的全部记忆。每拍新建 ⇒ 每次都是"还没进房间"⇒ 不回 ack、
+// 不发心跳（早期实现就是这么写的，测试里那条 ack 断言当场红）。
 //
 // 它能活的原因：插件的模块在 QuickJS 上下文里**只加载一次**，cron 回调之间
 // 是同一个上下文 ⇒ 模块级的这个变量跨调用有效。
 //
-// ⚠ 面板重启后它会没（进程没了），而**句柄也会跟着失效** —— 两件事同生共死，
+// 注意：面板重启后它会没（进程没了），而**句柄也会跟着失效** —— 两件事同生共死，
 // 所以"句柄不在 ⇒ 重新走一遍门"这条判据同时也覆盖了它。
 let current:
   | { handle: number; windowStartMs: number; chatRoomId: string; listener: Listener }
   | undefined;
 
-/** `h`（SockJS 心跳）的处置档位 —— **两档**（2026-10-14 实测定下来的）。
- *
- *  * `reply` —— 回一帧 `h`（默认）
- *  * `none`  —— 不回
- *
- *  ⚠⚠ 原来还有第三档"不回且收尾"，**实测之后删掉了**：在那间安静的房里 90 秒里
- *  服务端发了 **6 拍 `h`**，我们**一次都没回**，连接**一直活着**（`closedReason` 始终空）
- *  ⇒ "不回会被踢"这个担心不成立 ⇒ 收到 `h` 收尾是白白丢掉听的时间。
- *
- *  ⇒ 现在**两档都不把 `h` 当成收尾理由**（只记进读数 `sockjsHb`），差别只在"回不回那一帧"。 */
+/**
+ * `h`（SockJS 心跳）的处置档位 —— **两档**。
+ * * `reply` —— 回一帧 `h`（默认）
+ * * `none` —— 不回
+ * 注意： 第三档"不回且收尾"已移除：在那间安静的房里 90 秒里
+ * 服务端发了 **6 拍 `h`**，插件**一次都没回**，连接**一直活着**（`closedReason` 始终空）
+ * ⇒ "不回会被踢"这个担心不成立 ⇒ 收到 `h` 收尾是白白丢掉听的时间。
+ * ⇒ 现在**两档都不把 `h` 当成收尾理由**（只记进读数 `sockjsHb`），差别只在"回不回那一帧"。
+ */
 export type HbPolicy = 'reply' | 'none';
 
 export function hbPolicyOf(v: string): HbPolicy {
@@ -378,12 +390,12 @@ function listenerFor(
     accessToken: opts.accessToken,
     chatRoomId: opts.chatRoomId,
     phone: opts.phone,
-    // ⚠ 这一格照抓包给**空串**（§5.5：字段在、长度为 0），不是毫秒串。
+    // 注意：这一格照抓包给**空串**（§5.5：字段在、长度为 0），不是毫秒串。
     deviceUuid: '',
-    // ⚠⚠ `h`（SockJS 心跳）抓包**零样本**（§四 4.1），所以这一格是**实机试出来的**：
-    //   2026-10-14 那场房间里安静满 25 秒 ⇒ 服务端真的发了 `h`；回一帧 `h`
-    //   之后连接继续可用（读数与判据见 docs/findings.md F-032）。
-    //   回 `[""]` 是**错的**：那是 SockJS 的**关闭**帧（抓包 §二 末帧）。
+    // 注意： `h`（SockJS 心跳）抓包**零样本**（§四 4.1），所以这一格是**实机试出来的**：
+    // 那场房间里安静满 25 秒 ⇒ 服务端真的发了 `h`；回一帧 `h`
+    // 之后连接继续可用（读数与判据见 docs/findings.md F-032）。
+    // 回 `[""]` 是**错的**：那是 SockJS 的**关闭**帧（抓包 §二 末帧）。
     sockjsHeartbeatReply: parseHeartbeatReply(loadWsHeartbeat(deps.store)),
   });
   current = {
@@ -401,27 +413,27 @@ export async function runLiveListen(deps: ListenDeps): Promise<TaskOutcome> {
   const prev = loadListenState(deps.store);
   const windowMs = loadListenSeconds(deps.store) * 1000;
 
-  // ① **冷却优先，而且优先于"重置状态"**：上一轮判完"门关着"之后，
-  //    状态里那个 `nextCheckAtMs` 就是这一段时间里唯一要记住的东西。
-  //    ⚠ 先重置再判冷却的话，冷却会被**自己抹掉** —— 于是每 10 秒重跑一次三发换票。
-  //    （这个坑我在写第一版时真的踩了：见测试「门关着 ⇒ 冷却期内一发请求都不发」。）
+  // ① **冷却优先，而且优先于"重置状态"**：此前判完"门关着"之后，
+  // 状态里那个 `nextCheckAtMs` 就是这一段时间里唯一要记住的东西。
+  // 注意：先重置再判冷却的话，冷却会被**自己抹掉** —— 于是每 10 秒重跑一次三发换票。
+  // （这个坑插件曾在写早期实现时真的踩了：见测试「门关着 ⇒ 冷却期内一发请求都不发」。）
   if (prev !== null && prev.step === 'done') {
     const idle = listenerIdle(prev, nowMs);
     if (idle !== undefined) {
-      // ⚠ 冷却要带 **`idle: true`**：收口令的循环（collect/CLI）靠 `r.idle` 收手，
-      //   只回 `ok:true` 的话循环会一直转到窗口结束 —— 一发请求没有，
-      //   却把整趟预算烧光，后面的领取全被挤掉（F-137 的病灶在换了个宿主后复发，
-      //   findings F-145）。这个冷却本来是给旧的独立 `@every 10s` cron 设计的。
+      // 注意：冷却响应必须带 **`idle: true`**：获取口令循环（采集/CLI）依靠 `r.idle` 提前结束；
+      // 只返回 `ok:true` 会让循环持续到窗口结束，期间不发送任何请求。
+      // 却把整趟预算烧光，后面的领取全被挤掉（F-137 的病灶在换了个宿主后复发，
+      // findings F-145）。这个冷却本来是给旧的独立 `@every 10s` cron 设计的。
       return { ok: true, idle: true, note: idle };
     }
   }
 
-  // ② 只有这三种情况才算"新的一轮"：没状态 / 上一轮已收尾 / 窗口过时。
-  //    ⚠ **别把"进度中"也算成过时** —— 那会让 handshake → rooms → roomBeat 这条链
-  //      永远停在第一步（每一步都被重置回去）。
-  //    ⚠⚠ `listen` / `open` 例外：那两个阶段的"窗口到点"必须由**它们自己**处置
-  //      （要先 `ws_close` 再收尾）。用这里的外层判据去重置，会让"主动断开"那一支
-  //      永远走不到 —— 句柄就一直挂在那儿。
+  // ② 只有这三种情况才算"新的一轮"：没状态 / 此前已收尾 / 窗口过时。
+  // 注意：**别把"进度中"也算成过时** —— 那会让 handshake → rooms → roomBeat 该链路
+  // 永远停在第一步（每一步都被重置回去）。
+  // 注意： `listen` / `open` 例外：那两个阶段的"窗口到点"必须由**它们自己**处置
+  // （要先 `ws_close` 再收尾）。用这里的外层判据去重置，会让"主动断开"那一支
+  // 永远走不到 —— 句柄就一直挂在那儿。
   const inWindow = prev !== null && (prev.step === 'listen' || prev.step === 'open');
   const stale =
     prev === null ||
@@ -489,12 +501,12 @@ function persist(deps: ListenDeps, st: ListenState): void {
 
 function stepFail(deps: ListenDeps, st: ListenState, note: string): TaskOutcome {
   recordError(deps.store, 'live-listen', note, deps.nowIso);
-  // ⚠ 失败时**不丢状态**：下一拍还能接着推（换票这步可重试）。
+  // 注意：失败时**不丢状态**：下一拍还能接着推（换票这步可重试）。
   persist(deps, st);
   return { ok: false, note };
 }
 
-/** ①+②：换 SSO 再换直播门户票。**必须同一次调用**（SSO 只活几分钟 —— 门那边实测过）。 */
+/** ①+②：换 SSO 再换直播门户票。**必须同一次调用**（SSO 只活几分钟 —— 门那边验证过）。 */
 async function handshakeStep(deps: ListenDeps, st: ListenState): Promise<TaskOutcome> {
   const base = loadGateBaseOf(deps.store);
   const auth = loadAuthRaw(deps.store);
@@ -547,18 +559,18 @@ async function roomsStep(deps: ListenDeps, st: ListenState, nowMs: number): Prom
     }
     groups.push([...parsed.value]);
   }
-  // ⚠ 去重交给 `mergeRooms`（**两个页签里同一间房会出现两次**：实机确认过）
+  // 注意：去重交给 `mergeRooms`（**两个页签里同一间房会出现两次**：实机确认过）
   const merged = mergeRooms(groups);
   void nowMs;
 
-  // 门那条判据：**按主播昵称精确匹配 + 只算在播**（同一刻可能有两间房在播，实测过）
+  // 门那条判据：**按主播昵称精确匹配 + 只算在播**（同一刻可能有两间房在播，验证过）
   //
-  // ⚠ 诊断口子优先：指定了房间号就直接用那一间（`status` 不筛 —— 用它就是为了
-  //   去一间"可能在播但没人说话"的房，把 `h` 那个分支逼出来）。房号不在列表里也算数：
-  //   `roomBeat` 会自己告诉我们那间房有没有聊天室（那一步的判据不该被这里预先否决）。
+  // 注意：诊断口子优先：指定了房间号就直接用那一间（`status` 不筛 —— 用它就是为了
+  // 去一间"可能在播但没人说话"的房，把 `h` 那个分支逼出来）。房号不在列表里也算数：
+  // `roomBeat` 会自己告诉插件那间房有没有聊天室（那一步的判据不该被这里预先否决）。
   const forced = loadListenRoom(deps.store);
-  // ⚠ 两条路只在"选哪一间"上不同，**后面的所有判据都共用**（roomBeat 才是"有没有聊天室"
-  //   的唯一判据，见 liveGate 的注释）。所以这里收敛成一个 `chosen`，而不是分叉整段逻辑。
+  // 注意：两条路只在"选哪一间"上不同，**后面的所有判据都共用**（roomBeat 才是"有没有聊天室"
+  // 的唯一判据，见 liveGate 的注释）。所以这里收敛成一个 `chosen`，而不是分叉整段逻辑。
   const chosen: number | undefined =
     forced !== undefined ? forced : koulingRooms(merged)[0]?.id;
   if (chosen === undefined) {
@@ -575,16 +587,16 @@ async function roomsStep(deps: ListenDeps, st: ListenState, nowMs: number): Prom
           // 「门」是内部说法；用户看到的是"现在没在听，为什么、什么时候再看"
           ? `现在没在听（看到 ${merged.length} 间房，但没有「${KOULING_ANCHOR}」的）—— 到下一场之后再去看（${hours(coolMs)}）`
           : `现在没在听（看到 ${merged.length} 间房，但没有「${KOULING_ANCHOR}」的）—— 隔 ${hours(coolMs)}再看` +
-            // ⚠ 带上"上次真探"的时刻：空闲时这条任务每 10 秒醒一次、读数**一模一样**，
-            //   日志去重之后一个窗口只会留一行 —— 那一行必须能回答"这次是真探过，还是
-            //   只是把旧读数重复了一遍"（2026-10-14 soak 里我就是靠数 ①/② 那两行才分清的）。
+            // 注意：带上"上次真探"的时刻：空闲时这条任务每 10 秒醒一次、读数**一模一样**，
+            // 日志去重之后一个窗口只会留一行 —— 那一行必须能回答"这次是真探过，还是
+            // 只是把旧读数重复了一遍"。
             `（上次真探 ${deps.nowIso.slice(11, 19)}）`;
     persist(deps, st);
-    // ⚠ 这句是**存下来的**（冷却期十几小时，不会重写）—— 出日志前统一翻一遍
+    // 注意：这句是**存下来的**（冷却期十几小时，不会重写）—— 出日志前统一翻一遍
     return { ok: true, note: humanNote(st.note) };
   }
   st.roomId = chosen;
-  // ⚠ 顺序照 mcloud 的 `listen_danmaku_with`：先取 **WS 凭据**，再问聊天室号，再进房间。
+  // 注意：顺序照 mcloud 的 `listen_danmaku_with`：先取 **WS 凭据**，再问聊天室号，再进房间。
   st.step = 'userToken';
   st.probedAt = deps.nowIso;
   persist(deps, st);
@@ -615,10 +627,11 @@ function hours(ms: number): string {
   return `${h} 小时`;
 }
 
-/** ③ 取 WS 凭据（`userToken`）。
- *
- *  ⚠⚠ 2026-10-14 实机：漏了这一步（拿门的 JWT 当 WS 凭据）⇒ **一条弹幕都收不到**
- *  （只有自己的心跳回包）。表现与"这间房没人说话"完全一样，所以我先误判成后者。 */
+/**
+ * ③ 取 WS 凭据（`userToken`）。
+ * 注意： 实机：漏了这一步（拿门的 JWT 当 WS 凭据）⇒ **一条弹幕都收不到**
+ * （只有自己的心跳回包）。表现与"这间房没人说话"完全一样，所以插件先误判成后者。
+ */
 async function userTokenStep(deps: ListenDeps, st: ListenState): Promise<TaskOutcome> {
   const base = loadGateBaseOf(deps.store);
   const jwt = st.jwt ?? '';
@@ -650,8 +663,8 @@ async function roomBeatStep(deps: ListenDeps, st: ListenState, nowMs: number): P
     return stepFail(deps, st, `④ roomBeat 失败：${parsed.error ?? '响应解不出来'}`);
   }
   const beat = parsed.value;
-  // ⚠ 空/缺 `chatRoomId` = **没有聊天室** ⇒ 这里就停下，不发 WS。
-  //   用"没有"而不是"给了个空串"是因为后面的动作完全相反（见 liveGate 的注释）。
+  // 注意：空/缺 `chatRoomId` = **没有聊天室** ⇒ 这里就停下，不发 WS。
+  // 用"没有"而不是"给了个空串"是因为后面的动作完全相反（见 liveGate 的注释）。
   if (beat.chatRoomId === undefined) {
     st.step = 'done';
     st.nextCheckAtMs = Date.parse(deps.nowIso) + idleCooldownMs(deps, Date.parse(deps.nowIso));
@@ -670,13 +683,13 @@ async function roomBeatStep(deps: ListenDeps, st: ListenState, nowMs: number): P
   };
 }
 
-/** ⑤ 进聊天室（`member/apply`）—— **建 WS 之前**那一步。
- *
- *  ⚠⚠ 这是"听不到弹幕"的**根因**：连得上、心跳通、PROVISION 也回了，但服务端
- *  不往这条连接推房间消息（2026-10-14 实机对照：补上这一步之前 96 秒零弹幕）。
- *
- *  ⚠ 两个签名头**服务端不校验**（抓包 §8.6 反证实验：打全 0 照样 `code:0`），
- *  但仍然按实拍算式算出来 —— 报文与原客户端一致，别的地方才不会在某天突然露出来。 */
+/**
+ * ⑤ 进聊天室（`member/apply`）—— **建 WS 之前**那一步。
+ * 注意： 这是"听不到弹幕"的**根因**：连得上、心跳通、PROVISION 也回了，但服务端
+ * 不往这条连接推房间消息（2026-10-14 实机对照：补上这一步之前 96 秒零弹幕）。
+ * 注意：两个签名头**服务端不校验**（抓包 §8.6 反证实验：打全 0 照样 `code:0`），
+ * 但仍然按实拍算式算出来 —— 报文与原客户端一致，别的地方才不会在某天突然露出来。
+ */
 async function applyStep(deps: ListenDeps, st: ListenState, nowMs: number): Promise<TaskOutcome> {
   const auth = loadAuthRaw(deps.store);
   const parsed = parseAuthorization(auth);
@@ -684,7 +697,7 @@ async function applyStep(deps: ListenDeps, st: ListenState, nowMs: number): Prom
   if (st.chatRoomId === undefined || st.accessToken === undefined) {
     return stepFail(deps, st, '⑤ 进房间缺聊天室号或 WS 凭据（上一拍的状态不完整）');
   }
-  // ⚠ `userName` 与 `invoker` **同一个串**（照 mcloud 的调用点）。
+  // 注意：`userName` 与 `invoker` **同一个串**（照 mcloud 的调用点）。
   const userName = `cmlive_c_${parsed.phone}`;
   const req = applyRoomRequest(st.chatRoomId, userName, userName, st.accessToken, String(nowMs), {
     // 没配口子 ⇒ `applyRoomRequest` 自己用真主机（`BASE_VIDEO_IM`）
@@ -703,8 +716,10 @@ async function applyStep(deps: ListenDeps, st: ListenState, nowMs: number): Prom
   };
 }
 
-/** 开 WS + 等 `o` + 发 PROVISION。**这三件事必须同一次调用**：
- *  `o` 是立刻到的（握手响应），而 PROVISION 只能**在收到 `o` 之后**发。 */
+/**
+ * 开 WS + 等 `o` + 发 PROVISION。**这三件事必须同一次调用**：
+ * `o` 是立刻到的（握手响应），而 PROVISION 只能**在收到 `o` 之后**发。
+ */
 function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome {
   const auth = loadAuthRaw(deps.store);
   const parsed = parseAuthorization(auth);
@@ -720,10 +735,10 @@ function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome
     headers: wsHandshakeHeaders(),
     timeout_ms: WS_OPEN_TIMEOUT_MS,
   };
-  // ⚠ 这条守卫与 HTTP 那条（`hostFetchOptions`）**同一个理由**，别省：
-  //   宿主对 `tls:"native"` 是**先校验选项再连接** ⇒ 给 `ws://`（CI 的 mock 就是这个）
-  //   填它，在没有 `legacy-tls` 的宿主上会**直接报错**，连"反正明文用不上"的机会都没有。
-  //   有它，e2e 才能在**默认构建**的面板上跑（否则每次 e2e 都得挂一个 feature 构建）。
+  // 注意：这条守卫与 HTTP 那条（`hostFetchOptions`）**同一个理由**，别省：
+  // 宿主对 `tls:"native"` 是**先校验选项再连接** ⇒ 给 `ws://`（CI 的 mock 就是这个）
+  // 填它，在没有 `legacy-tls` 的宿主上会**直接报错**，连"反正明文用不上"的机会都没有。
+  // 有它，e2e 才能在**默认构建**的面板上跑（否则每次 e2e 都得挂一个 feature 构建）。
   if (url.startsWith('wss:')) opts.tls = 'native'; // 真主机只给 CBC 套件 ⇒ 必须平台 TLS
   let handle: number;
   try {
@@ -745,7 +760,7 @@ function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome
   try {
     first = deps.host.wsRecv(handle, RECV_SLICE_MS);
   } catch (e) {
-    // ⚠ 宿主对**句柄不存在**是**抛**（不是返回 close）—— 见 listen 步那段同样的说明。
+    // 注意：宿主对**句柄不存在**是**抛**（不是返回 close）—— 见 listen 步那段同样的说明。
     try {
       deps.host.wsClose(handle);
     } catch {
@@ -828,17 +843,17 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
   const deadline = Date.now() + READ_BURST_MS;
   const found: string[] = [];
   let endReason: string | undefined;
-  // ⚠ 循环的**唯一**退出条件：读满这一段墙钟。`timeout` 是正常结果，
-  //   不是错误（宿主 API 的语义），所以这里不停地在 timeout 上继续。
+  // 注意：循环的**唯一**退出条件：读满这一段墙钟。`timeout` 是正常结果，
+  // 不是错误（宿主 API 的语义），所以这里不停地在 timeout 上继续。
   while (Date.now() < deadline) {
     const sliceMs = Math.min(RECV_SLICE_MS, Math.max(120, deadline - Date.now()));
     let frame;
     try {
       frame = deps.host.wsRecv(handle, sliceMs);
     } catch (e) {
-      // ⚠ 宿主对**句柄不存在**是**抛**（不是返回 close）—— 面板重启过 / 已经关过
-      //   都会走到这里。不接住的话异常会冒到路由上（现象是一个 500，
-      //   而真正该看见的是"这条连接没了，重新走一遍门"）。
+      // 注意：宿主对**句柄不存在**是**抛**（不是返回 close）—— 面板重启过 / 已经关过
+      // 都会走到这里。不接住的话异常会冒到路由上（现象是一个 500，
+      // 而真正该看见的是"这条连接没了，重新走一遍门"）。
       endReason = `句柄失效（${e instanceof Error ? e.message : String(e)}）`;
       break;
     }
@@ -853,15 +868,15 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
     if (frame.type !== 'text') continue; // timeout / binary：继续等
     st.frames += 1;
     if (frame.data === 'h') st.sockjsHb = (st.sockjsHb ?? 0) + 1;
-    // ⚠ 这里自己解一遍**只是为了计数**（状态机那边已经解过了）。按 `command` 分类记：
+    // 注意：这里自己解一遍**只是为了计数**（状态机那边已经解过了）。按 `command` 分类记：
     //
-    //   `cmd=0` = 服务端对我们 ack 的**回执** ⇒ 这一格只要在涨，就说明
-    //   **我们那条缩短过的 ack 是被理解的**（实拍客户端回 464 B 整条回显，
-    //   我们只回 `{1:{1:msgId}}` —— F-032 里这一支标的是"未判定"）。
+    // `cmd=0` = 服务端对插件 ack 的**回执** ⇒ 这一格只要在涨，就说明
+    // **插件那条缩短过的 ack 是被理解的**（实拍客户端回 464 B 整条回显，
+    // 插件只回 `{1:{1:msgId}}` —— F-032 里这一支标的是"未判定"）。
     //
-    //   ⚠⚠ 探针**不许影响主流程**：`sockjsDataFrames` 只认 `a[...]`，遇到 `h`/`o`/`c[`
-    //   会抛 ⇒ 必须自己接住。第一版没接住、而且接错了位置（那段替换没落在循环里），
-    //   现象是"回执恒 0 而主流程看着正常" —— 探针把自己的读数弄坏了两次。
+    // 注意： 探针**不许影响主流程**：`sockjsDataFrames` 只认 `a[...]`，遇到 `h`/`o`/`c[`
+    // 会抛 ⇒ 必须自己接住。早期实现没接住、而且接错了位置（那段替换没落在循环里），
+    // 现象是"回执恒 0 而主流程看着正常" —— 探针把自己的读数弄坏了两次。
     try {
       for (const bytes of sockjsDataFrames(frame.data)) {
         const cmd = decodeMsync(bytes).command;
@@ -883,7 +898,7 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
         // 把日志切碎。
         deps.onDanmaku?.(text.replace(/\r?\n/g, '\\n').slice(0, 200));
         // ① 上一帧是"口令头"（`复制口令1：`）⇒ 这一帧就是口令内容
-        //   （参考实现同一套：`pendingKouling` → 下一帧直接收下）
+        // （参考实现同一套：`pendingKouling` → 下一帧直接收下）
         if (st.pendingHead === true) {
           const t = text.trim();
           // 不是"又一句口令头"、也不是标记词，才算内容（否则会把下一句弹幕当口令）
@@ -901,8 +916,8 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
       }
     }
     if (actions.closed !== undefined) {
-      // ⚠ 收到 SockJS 心跳 `h` **不是**收尾理由（2026-10-14 实测：不回也活了 6 拍 / 90 秒）。
-      //   只把它记进读数（`sockjsHb`），继续听 —— 原来那一版收到就收尾，是在白丢听的时间。
+      // 注意：收到 SockJS 心跳 `h` **不是**收尾理由。
+      // 只把它记进读数（`sockjsHb`），继续听 —— 原来那一版收到就收尾，是在白丢听的时间。
       if (actions.closed.includes('SockJS 心跳帧')) continue;
       endReason = actions.closed;
       break;
@@ -910,15 +925,15 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
   }
 
   if (found.length > 0) {
-    // ⚠ 来源写 `danmaku` —— 池里这一档早就留好了（`xiaohongshu` 是另一档），
-    //   它让"这条口令是从弹幕里听来的"与"从小红书主页抓来的"在池里分得开。
+    // 注意：来源写 `danmaku` —— 池里这一档早就留好了（`xiaohongshu` 是另一档），
+    // 它让"这条口令是从弹幕里听来的"与"从小红书主页抓来的"在池里分得开。
     const { pool } = loadFreshPool(deps.store, Date.now());
     note(pool, found, 'danmaku', Date.now());
     savePoolTo(deps.store, pool, deps.nowIso);
     for (const code of found) if (!st.codes.includes(code)) st.codes.push(code);
   }
 
-  // 心跳：**每一拍都要看一眼**它到点没（15 秒一拍，而我们的调用间隔是 10 秒）
+  // 心跳：**每一拍都要看一眼**它到点没（15 秒一拍，而插件的调用间隔是 10 秒）
   const due = listener.dueHeartbeat(Date.now());
   if (due.length > 0) {
     flush(deps, handle, due);
@@ -997,12 +1012,13 @@ function finish(deps: ListenDeps, st: ListenState, note: string): TaskOutcome {
   return { ok: true, note };
 }
 
-/** 进房间那一台（`videoim.cmcc-cs.cn:20103`）的口子。
- *
- *  ⚠ 与门的 `gateBase` **不是同一个键**：门在 `v.cmcc-cs.cn`（HTTPS，直播侧），
- *  进房间在 `videoim`（HTTPS，**带端口 20103**）。混成一个的后果是 CI 里
- *  `member/apply` 打到真主机上 —— 现象是一个 **401**（我第一版就是这样，
- *  而 401 看起来像"凭据不对"，会让人去查 token 而不是查配置）。 */
+/**
+ * 进房间那一台（`videoim.cmcc-cs.cn:20103`）的口子。
+ * 注意：与门的 `gateBase` **不是同一个键**：门在 `v.cmcc-cs.cn`（HTTPS，直播侧），
+ * 进房间在 `videoim`（HTTPS，**带端口 20103**）。混成一个的后果是 CI 里
+ * `member/apply` 打到真主机上 —— 现象是一个 **401**（早期实现曾因此出错，
+ * 而 401 看起来像"凭据不对"，会让人去查 token 而不是查配置）。
+ */
 export const STATE_IM_BASE = 'mcloud.live.im_base';
 
 export function loadImBase(store: Pick<Store, 'getState'>): string | undefined {
@@ -1036,8 +1052,8 @@ export function listenReadingLine(st: ListenState | null): string {
     return `正在听（${bits.join('、')}）`;
   }
   if (st.step === 'done') {
-    // ⚠ 老记录里存的是旧说法（「门关着（合并后 N 间房）」）。冷却期长达十几小时，
-    //   期间一直显示**存下来的那句** —— 所以在这里就地翻一遍，不等下次真探。
+    // 注意：老记录里存的是旧说法（「门关着（合并后 N 间房）」）。冷却期长达十几小时，
+    // 期间一直显示**存下来的那句** —— 所以在这里就地翻一遍，不等下次真探。
     return humanNote(st.note ?? '这一轮结束');
   }
   return `准备中（${st.step}）`;

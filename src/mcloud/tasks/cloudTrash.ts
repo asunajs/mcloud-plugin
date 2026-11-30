@@ -1,9 +1,9 @@
-// 云盘收尾：把**我们自己造的**文件移进回收站。
+// 云盘收尾：把**插件自身造的**文件移进回收站。
 //
-// ⚠ 只允许传我们自己造的 fileId（撞同名那一档是用户的文件，绝不能进来）。
-// ⚠ 空数组**不发** —— 上游对空 fileIds 的行为没有读数，发了就是白打一枪。
-// ⚠ 这一口在云盘主机（personal-kd-njs.yun.139.com）上，要云盘族的头；
-//    Authorization 由传输层按主机注入。
+// 注意：只允许传插件自身造的 fileId（撞同名那一档是用户的文件，绝不能进来）。
+// 注意：空数组**不发** —— 上游对空 fileIds 的行为没有读数，发了就是白打一枪。
+// 注意：这一口在云盘主机（personal-kd-njs.yun.139.com）上，要云盘族的头；
+// Authorization 由传输层按主机注入。
 
 import { cloudFileOpHeaders } from '../cloudUpload.ts';
 import type { BuiltRequest } from '../h5.ts';
@@ -21,11 +21,12 @@ export function trashRequest(fileIds: string[]): BuiltRequest {
   };
 }
 
-/** 收尾响应是不是**真的成了**（HTTP 200 不够）。
- *
- *  真机这一口的信封是**字符串 code + `success`**（与 `rabactive/*` 那套不同）；
- *  只看 HTTP 会把「被拒」记成已清理，然后把它从登记表里注销掉 —— 文件就留在
- *  用户网盘里再也没人认领。解不出也按没成处理（宁可下一趟重试）。 */
+/**
+ * 收尾响应是不是**真的成了**（HTTP 200 不够）。
+ * 实际环境这一口的信封是**字符串 code + `success`**（与 `rabactive/*` 那套不同）；
+ * 只看 HTTP 会把「被拒」记成已清理，然后把它从登记表里注销掉 —— 文件就留在
+ * 用户网盘里再也没人认领。解不出也按没成处理（宁可后续运行重试）。
+ */
 export function parseTrashResult(text: string): { ok: boolean; code: string; why: string } {
   let v: Record<string, unknown>;
   try {

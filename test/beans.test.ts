@@ -1,12 +1,12 @@
 // 「今日AI豆」账本 —— 逐条对着 `mcloud/crates/mcloud-tasks/src/beans.rs` 核。
 //
 // 守的是那些"照直觉会写错"的地方：
-//   · 日界是**东八区自然日**，不是运行机器时区，也不是 24 小时滑窗
-//   · `insertTime` 解不出 ⇒ **抛错 / `undefined`**，绝不"按本地时区猜一下"
-//   · 翻页翻到短页为止；撞 `MAX_PAGES` 还没到底 ⇒ 今日那条**如实报错**，
-//     明细那条**如实标 `hasMore`**（两种"不全"的处理方式**故意不同**）
-//   · `MAX_DETAIL_RECORDS` 截断也标 `hasMore`（不静默丢）
-//   · `undated` 那一档：**已经在 `records` 里**，只是"不知道哪天"（≠"不是一笔"）
+// · 日界是**东八区自然日**，不是运行机器时区，也不是 24 小时滑窗
+// · `insertTime` 解不出 ⇒ **抛错 / `undefined`**，绝不"按本地时区猜一下"
+// · 翻页翻到短页为止；撞 `MAX_PAGES` 还没到底 ⇒ 今日那条**如实报错**，
+// 明细那条**如实标 `hasMore`**（两种"不全"的处理方式**故意不同**）
+// · `MAX_DETAIL_RECORDS` 截断也标 `hasMore`（不静默丢）
+// · `undated` 那一档：**已经在 `records` 里**，只是"不知道哪天"（≠"不是一笔"）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,27 +34,26 @@ import {
   type CloudRecord,
 } from '../src/mcloud/beans.ts';
 
-// ── 参考时刻：东八区 2026-10-17 12:00:00（UTC 04:00:00）
+// 参考时刻：东八区 （UTC 04:00:00）
 const NOW_UTC_MS = Date.UTC(2026, 9, 17, 4, 0, 0);
 const bj = (day: number, h = 12, m = 0, s = 0, ms = 0): string => {
   const pad = (n: number, w = 2): string => String(n).padStart(w, '0');
   return `2026-10-${pad(day)}T${pad(h)}:${pad(m)}:${pad(s)}.${pad(ms, 3)}+08:00`;
 };
 
-// ══════════════════════════ 日界（东八区自然日）══════════════════════════
+// 日界（东八区自然日）══════════════════════════
 
 test('dayStartMs：东八区日界，不是运行机器时区', async () => {
   const start = dayStartMs(NOW_UTC_MS);
-  // NOW_UTC_MS = 东八区 2026-10-17 12:00 ⇒ 日界 = 东八区 10-17 00:00 = UTC 10-16 16:00
+  // NOW_UTC_MS = 东八区 ⇒ 日界 = 东八区 10-17 00:00 = UTC 10-16 16:00
   assert.equal(start, Date.UTC(2026, 9, 16, 16, 0, 0));
   assert.ok(BEIJING_OFFSET_SECS === 8 * 3600);
 });
 
 test('isToday：东八区左闭右开，跨 UTC 零点但仍在同一天', async () => {
-  // 东八区 2026-10-17 07:30 = UTC 2026-10-16 23:30 ⇒ UTC 上还是"昨天"，东八区上是"今天"
+  // 东八区 = UTC ⇒ UTC 上还是"昨天"，东八区上是"今天"
   const ts = Date.UTC(2026, 9, 16, 23, 30, 0);
   assert.equal(isToday(ts, NOW_UTC_MS), true);
-  // 东八区 2026-10-18 00:00（明天日界那一刻）⇒ 右开，**不算今天**
   assert.equal(isToday(dayStartMs(NOW_UTC_MS) + 86_400_000, NOW_UTC_MS), false);
 });
 
@@ -63,7 +62,7 @@ test('rangeSinceMs：`days=1` 从今天 0 点起、`days=7` 从上周同日 0 �
   assert.equal(rangeSinceMs(1, NOW_UTC_MS), today);
   // 含今天共 7 天 ⇒ 回退 6 个自然日
   assert.equal(rangeSinceMs(7, NOW_UTC_MS), today - 6 * 86_400_000);
-  // ⚠ "近 7 天"不是"最近 7×24 小时" —— 界面上那一档写的是自然日
+  // 注意："近 7 天"不是"最近 7×24 小时" —— 界面上那一档写的是自然日
   assert.notEqual(rangeSinceMs(7, NOW_UTC_MS), NOW_UTC_MS - 7 * 86_400_000);
   assert.equal(rangeSinceMs(0, NOW_UTC_MS), undefined);
   assert.equal(rangeSinceMs(-1, NOW_UTC_MS), undefined);
@@ -74,7 +73,7 @@ test('beanQuery：参数逐字（`aiDou=1`、`type=0`、`pageNumber`、`pageSize
   assert.equal(beanQuery(7), 'aiDou=1&type=0&pageNumber=7&pageSize=100');
 });
 
-// ══════════════════════════ insertTime 归一（不猜时区）═══════════════════
+// insertTime 归一（不猜时区）═══════════════════
 
 test('parseInsertTimeMs：认 Z / 认 ±HH:MM / 无偏移 ⇒ undefined（不猜）', async () => {
   assert.equal(parseInsertTimeMs('2026-10-16T16:00:00.000Z'), Date.UTC(2026, 9, 16, 16));
@@ -84,7 +83,7 @@ test('parseInsertTimeMs：认 Z / 认 ±HH:MM / 无偏移 ⇒ undefined（不猜
     parseInsertTimeMs('2026-10-17T04:00:00.000-05:00'),
     Date.UTC(2026, 9, 17, 9),
   );
-  // ⚠ 无偏移 ⇒ **不猜**：JS 的 `Date.parse` 会当本地时间解，那正是参考实现明令禁止的路径
+  // 注意：无偏移 ⇒ **不猜**：JS 的 `Date.parse` 会当本地时间解，那正是参考实现明令禁止的路径
   assert.equal(parseInsertTimeMs('2026-10-17 12:00:00'), undefined);
   assert.equal(parseInsertTimeMs('2026-10-17T12:00:00'), undefined);
   // 非法日期（月份 13、2 月 30 日）
@@ -100,7 +99,7 @@ test('parseInsertTimeMs：闰年 2-29 认得、非闰年 2-29 拒', async () => 
   assert.ok(parseInsertTimeMs('2000-02-29T00:00:00Z') !== undefined);
 });
 
-// ══════════════════════════ 解 result.records ════════════════════════════
+// 解 result.records
 
 test('parseCloudRecords：认 `result.records`；`insertTime` 与 `inserttime` 两种键都收', async () => {
   const one = parseCloudRecords({
@@ -124,7 +123,7 @@ test('parseCloudRecords：**没有 result.records 就抛**（不"两种形状都
   assert.throws(() => parseCloudRecords({ list: [] }), /result\.records/);
 });
 
-// ══════════════════════════ 今日汇总（纯函数）═══════════════════════════
+// 今日汇总（纯函数）═══════════════════════════
 
 const rec = (n: Partial<CloudRecord> & Pick<CloudRecord, 'num'>): CloudRecord => ({
   summary: '',
@@ -139,7 +138,6 @@ test('aggregateToday：进 `>=0` 走 gained、`<0` 走 spent（取正数），ne
       rec({ num: 10, insertTime: bj(17, 8) }),
       rec({ num: -3, insertTime: bj(17, 9) }),
       rec({ num: 0, insertTime: bj(17, 10) }),
-      // 昨天的：跳过
       rec({ num: 100, insertTime: bj(16, 22) }),
     ],
     NOW_UTC_MS,
@@ -163,7 +161,7 @@ test('aggregateToday：解不出的流水 ⇒ **抛**，不静默丢', async () 
   );
 });
 
-// ══════════════════════════ readDay（今日，翻页翻到底）══════════════════
+// readDay（今日，翻页翻到底）══════════════════
 
 test('readDay：不满一页只取第一页；装满就取下一页', async () => {
   const calls: number[] = [];
@@ -196,7 +194,7 @@ test('readDay：翻满 `MAX_PAGES` 还是满页 ⇒ 抛（不报可能少算的�
   await assert.rejects(async () => await readDay(fetch, NOW_UTC_MS), /翻满 20 页/);
 });
 
-// ══════════════════════════ readRecords（明细，倒序 / undated / hasMore）═
+// readRecords（明细，倒序 / undated / hasMore）═
 
 test('readRecords：解不出时间的**照样列**（排最后），窗口外才丢', async () => {
   const all: CloudRecord[] = [
@@ -258,7 +256,7 @@ test('readRecords：解不出的那一笔**已经在 records 里**（只是 `atM
   assert.equal(r.undated, 1);
 });
 
-// ══════════════════════════ 路由的执行预算（面板默认 2 秒会打断它）══════════
+// 路由的执行预算（面板默认 2 秒会打断它）══════════
 //
 // 表现过一次线上故障：点「取一次」回 `500 路由处理超过预算 2s，被强制中断`。
 // 根因不是逻辑错，是**预算**——面板对没声明 `budget_ms` 的路由只给 2 秒，

@@ -32,10 +32,11 @@ export interface Runtime {
   close(): void;
 }
 
-/** 把配置里的账号种进 store（面板/CLI 同一套 id 与平台规则）。
- *
- *  ⚠ `config.accounts` 为空时**不要调**它：它会把账号表整份替换成空 —— 统一配置模式下
- *  账号本来就不在配置里（在 `shared.json`），那种情况跳过是唯一正确的做法。 */
+/**
+ * 把配置里的账号种进 store（面板/CLI 同一套 id 与平台规则）。
+ * 注意：`config.accounts` 为空时**不要调**它：它会把账号表整份替换成空 —— 统一配置模式下
+ * 账号本来就不在配置里（在 `shared.json`），那种情况跳过是唯一正确的做法。
+ */
 // `seedAccounts` 搬到业务层了（`mcloud/legacyImport.ts`）：面板的「导入旧配置」也要用它，
 // 而那个文件顶层 import 了 `node:fs`/`node:path`，沙箱里一 import 就炸。
 // 这里只 re-export，老的调用点（`configImport.ts` / 测试）一行不用改。

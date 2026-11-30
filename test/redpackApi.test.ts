@@ -2,13 +2,13 @@
 //
 // 这一层要钉住的都是"看不见就会写错、而且写错了只会得到一个含糊的拒绝"的东西：
 //
-//   · 签名的**五项顺序**（`requestId + appId + token + salt + timestamp`，中间没分隔符）
-//     —— 判据不能是我们自己的 `md5Hex`，否则改错顺序时测试跟着一起改，永远不红；
-//     所以这里同时对照 **Node 自带的 md5** 与一个**手算好写死的摘要**。
-//   · `tokenValidate` 的 `version` 是 `1.0`，其余 16 条是 `SYS_CONFIG_Y`
-//     —— 参照实现那里是"两次展开、后面那次赢"才得到的，一眼看不出来。
-//   · 换票那一枪的头里 `token` 与签名都按**空串**算（票还没有，签名却按有票算 ⇒ 上游拒）。
-//   · 判成功看 `String(header.status)==="200"`，**不是**签到族那套 `code`。
+// · 签名的**五项顺序**（`requestId + appId + token + salt + timestamp`，中间没分隔符）
+// —— 判据不能是插件自身的 `md5Hex`，否则改错顺序时测试跟着一起改，永远不红；
+// 所以这里同时对照 **Node 自带的 md5** 与一个**手算好写死的摘要**。
+// · `tokenValidate` 的 `version` 是 `1.0`，其余 16 条是 `SYS_CONFIG_Y`
+// —— 参照实现那里是"两次展开、后面那次赢"才得到的，一眼看不出来。
+// · 换票那一枪的头里 `token` 与签名都按**空串**算（票还没有，签名却按有票算 ⇒ 上游拒）。
+// · 判成功看 `String(header.status)==="200"`，**不是**签到族那套 `code`。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ test('签名：五项顺序由 Node 的 md5 与写死的摘要共同钉住', asy
   assert.equal(redpackSign(REQ_ID, 'TKN', NOW_MS), 'bf201e182b662a57fd0a11f693fef21c');
   // ③ 空 token 也钉住（换票那一枪用的就是它）
   assert.equal(redpackSign(REQ_ID, '', NOW_MS), 'c8e4c8f3feee7ee10251ff0afdb4a413');
-  // ④ 那颗盐就是 `md5("123456")` —— 参照实现里明文写死的值，钉住它免得被人"顺手换成随机串"
+  // ④ 那颗盐就是 `md5("123456")` —— 参照实现里明文写死的值，钉住它免得被人"同时换成随机串"
   assert.equal(REDPACK_SIGN_SALT, md5('123456'));
 });
 
@@ -97,7 +97,7 @@ test('换票那一枪：头与签名按空 token 算，体里的 `version` 是 1
   assert.equal(req.headers.sign, redpackSign(REQ_ID, '', NOW_MS));
   assert.equal(req.headers.deviceid, 'DEV-1');
   const body = JSON.parse(req.body ?? '{}') as Record<string, unknown>;
-  // ⚠ 这一条**不是** `SYS_CONFIG_Y`（其余 16 条才是）：参照实现那两次展开后者赢
+  // 注意：这一条**不是** `SYS_CONFIG_Y`（其余 16 条才是）：参照实现那两次展开后者赢
   assert.equal(body.version, REDPACK_TOKEN_VALIDATE_VERSION);
   assert.notEqual(body.version, REDPACK_VERSION);
   assert.equal(body.token, 'SSO-TOKEN', 'SSO 票在**体**里，不在头里');
@@ -114,7 +114,7 @@ test('其余请求：默认体里带 `SYS_CONFIG_Y`，路径逐字照参照实�
   const acc = accountInfoRequest(call);
   assert.equal(acc.url, `${REDPACK_BASE}/redpacket/userAccountInfo`);
   assert.deepEqual(JSON.parse(acc.body ?? '{}'), { version: REDPACK_VERSION, platformType: 1 });
-  // ⚠ 这一族**不**用签到族的 `toSourceId`：换 SSO 票时用的是它自己那一个
+  // 注意：该协议族**不**用签到族的 `toSourceId`：换 SSO 票时用的是它自己那一个
   assert.equal(REDPACK_SSO_SOURCE_ID, '001216');
 });
 
@@ -133,7 +133,7 @@ test('信封：判成功看 `header.status`，错误文案按 data → header �
   assert.equal(parseRedpackEnvelope('{"header":{"status":200},"data":{}}').ok, true);
   assert.equal(parseRedpackEnvelope('{"header":{"status":"200"}}').ok, true);
   assert.equal(parseRedpackEnvelope('{"header":{"status":500}}').ok, false);
-  // ⚠ 没有 `header` 也不许当成功（签到族那套解析器会在这里悄悄放行）
+  // 注意：没有 `header` 也不许当成功（签到族那套解析器会在这里悄悄放行）
   assert.equal(parseRedpackEnvelope('{"code":"0000","data":{}}').ok, false);
   // 但 `data` 照样原样给出去 —— 判失败与"能不能读到内容"是两件事，别在这里替调用方丢掉
   assert.deepEqual(parseRedpackEnvelope('{"code":"0000","data":{"canAmount":300}}').data, { canAmount: 300 });

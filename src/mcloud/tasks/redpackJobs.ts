@@ -9,7 +9,7 @@
 // 每个 `stage` 最多发两枪（`phones` 那一段是 ACTIVE + PENDING 两发**只读**，
 // 因为它们必须成对才有意义）。等待（浏览那 15 秒、装机轮询那 1 秒）切成小口，
 // 一口一步 —— 这样每次触发都能在**等待期间**收手（现在靠 `maxSteps`，不是时间），
-// 而不是等我们睡满 15 秒才发现早就超时了。
+// 而不是等插件睡满 15 秒才发现早就超时了。
 //
 // # 文案就是参照实现让用户看到的那几句
 //
@@ -18,18 +18,18 @@
 // （行首的「红包派对」由日志层补，见 `tasks/stepLog.ts::userLine`）。
 //
 // 同一句"没做成"在不同任务里说法**不一样**，这不是啰嗦，是上游给的事实不一样：
-//   · 普通任务登记过、表里还是 0 ⇒ `已登记: X (未完成)`；
-//   · 「每日使用云机」⇒ `需手动完成: X (需云机内实际使用)`（哪怕一台云机都没有 ——
-//     参照实现与真机读数都是这一句，「无云手机」那句只属于装机那一条）；
-//   · 装机装上了、表里还是 0 ⇒ `已安装应用: <apk>`（做成了什么，不是没做成）；
-//   · 装机把列表问完也没成 ⇒ `未找到可安装应用: X`。
+// · 普通任务登记过、表里还是 0 ⇒ `已登记: X (未完成)`；
+// · 「每日使用云机」⇒ `需手动完成: X (需云机内实际使用)`（哪怕一台云机都没有 ——
+// 参照实现与实际环境读数都是这一句，「无云手机」那句只属于装机那一条）；
+// · 装机装上了、表里还是 0 ⇒ `已安装应用: <apk>`（做成了什么，不是没做成）；
+// · 装机把列表问完也没成 ⇒ `未找到可安装应用: X`。
 //
-// ⚠ 两处**刻意**的不同：
-//   · 读到没见过的状态码时这里不发写请求，只按「暂不可做」说一句，
-//     判据在 `redpackRules.classify`，理由写在那儿；
-//   · 每行的**着色**由 `stepLog.lineLevel` 按整仓库统一的规矩判，
-//     跟参照实现逐行写的 `debug/success/info` 可能有出入 —— 句子与句子的**有无**
-//     照它，颜色不照它（那边的 debug 与 info 在我们这边都出线，只是标签不同）。
+// 注意：两处**刻意**的不同：
+// · 读到没见过的状态码时这里不发写请求，只按「暂不可做」说一句，
+// 判据在 `redpackRules.classify`，理由写在那儿；
+// · 每行的**着色**由 `stepLog.lineLevel` 按整仓库统一的规矩判，
+// 跟参照实现逐行写的 `debug/success/info` 可能有出入 —— 句子与句子的**有无**
+// 照它，颜色不照它（那边的 debug 与 info 在插件侧都出线，只是标签不同）。
 
 import {
   accountInfoRequest,
@@ -81,11 +81,12 @@ import type { TaskDeps } from './base.ts';
 import { alreadyWritten, markWritten, rpLine, saveRedpackState } from './redpackState.ts';
 import type { RedpackJob, RedpackQueueApp, RedpackStage, RedpackState } from './redpackState.ts';
 
-/** 这一族三处等待的时长（参照实现里是三个写死的 `sleep`）。
- *
- *  ⚠ `browseSliceMs` 是**我们自己切的**：参照实现一口气睡 15 秒（那边是异步的），
- *  我们这边没有可用的计时器（沙箱里不算），只能像 `appTask` 那样忙等 ——
- *  忙等一整个 15 秒会让"到点收手"在等待期间完全不生效。 */
+/**
+ * 该协议族三处等待的时长（参照实现里是三个写死的 `sleep`）。
+ * 注意：`browseSliceMs` 是**插件自身切的**：参照实现一口气睡 15 秒（那边是异步的），
+ * 插件侧没有可用的计时器（沙箱里不算），只能像 `appTask` 那样忙等 ——
+ * 忙等一整个 15 秒会让"到点收手"在等待期间完全不生效。
+ */
 export const REDPACK_PLAN = {
   browseWaitMs: 15_000,
   browseSliceMs: 3_000,
@@ -139,9 +140,8 @@ export async function runRedpackJob(ctx: RedpackCtx): Promise<JobStep> {
       }
       if (alreadyWritten(ctx.st, job.taskCode)) {
         // 今天已经为它发过写请求 ⇒ 不再发，但**照样回查一次**，句子按这一条的种类说。
-        // ⚠ 这里直接印「已登记」就收工的话，「每日使用云机」那一会在后一趟变成
-        //   「已登记: … (未完成)」—— 而它的人话口径是「需云机内实际使用」（见 `confirmUse`），
-        //   一天跑多趟的用户会看到同一件事换了一种说法。
+        // 注意：这里直接印「已登记」就收工的话，「每日使用云机」那一会在后一趟变成
+        // 「已登记: … (未完成)」—— 而它的人话口径是「需云机内实际使用」（见 `confirmUse`），
         const recheck = readOnlyConfirm(job.kind);
         if (recheck === undefined) {
           // 装机那一支**没有**只读的出路：它的回查链要问应用列表、要装包 ⇒ 只能说登记过了
@@ -153,8 +153,8 @@ export async function runRedpackJob(ctx: RedpackCtx): Promise<JobStep> {
       const env = await send(ctx, completeTaskRequest(callOf(ctx), id, ctx.base));
       if (!env.ok) return fail(ctx, `任务失败: ${job.taskName} ${env.error ?? '接口没回来'}`);
       const status = readWriteStatus(env.data);
-      // ⚠ 这一枪**宽松**：缺 `status` 不当失败（参照实现也是 `!isNil(status) && status!==1`）。
-      //   事实是"我们已经把这条报上去了"，回执不给状态不等于没做成。
+      // 注意：这一枪**宽松**：缺 `status` 不当失败（参照实现也是 `!isNil(status) && status!==1`）。
+      // 事实是"插件已经把这条报上去了"，回执不给状态不等于没做成。
       if (status !== undefined && status !== 1) {
         return fail(ctx, `任务失败: ${job.taskName} ${env.error ?? '活动站说没成'}`);
       }
@@ -226,8 +226,8 @@ export async function runRedpackJob(ctx: RedpackCtx): Promise<JobStep> {
         reportInstallRequest(callOf(ctx), taskId, appId, job.reportedExists === true ? 1 : undefined, ctx.base),
       );
       if (env.ok) ctx.st.board.writes += 1;
-      // ⚠ `reportedExists` **留着**：下一段要靠它区分「已经装好、只上报」与「这次真装了」
-      //   —— 前者没成要换下一个应用，后者没成要说「已安装应用: X」
+      // 注意：`reportedExists` **留着**：下一段要靠它区分「已经装好、只上报」与「这次真装了」
+      // —— 前者没成要换下一个应用，后者没成要说「已安装应用: X」
       return go(ctx, job, 'confirmInstall');
     }
 
@@ -285,23 +285,25 @@ function nextAfterComplete(kind: RedpackJob['kind']): RedpackJob['stage'] {
   return 'phones';
 }
 
-/** 「这条今天已经写过了」之后还能走的**只读**回查段。
- *
- *  ⚠ 装机那一支给 `undefined`：它的回查链（问云机 → 问应用列表 → 装包 → 上报）
- *  整条都是往用户的云机里做事，不能因为"再确认一下"就走一遍。 */
+/**
+ * 「这条今天已经写过了」之后还能走的**只读**回查段。
+ * 注意：装机那一支给 `undefined`：它的回查链（问云机 → 问应用列表 → 装包 → 上报）
+ * 整条都是往用户的云机里做事，不能因为"再确认一下"就走一遍。
+ */
 function readOnlyConfirm(kind: RedpackJob['kind']): RedpackStage | undefined {
   if (kind === 'install') return undefined;
   if (kind === 'cloudUse') return 'confirmUse';
   return 'confirm';
 }
 
-/** ACTIVE + PENDING 两发只读（只问一档会把待激活那台漏掉）。
- *
- * ⚠ 两条链对"没有云机"的反应**不一样**，而且这是用户看得到的一行：
- *   · 装机（`MONTHLY_2`）没云机就没法装 ⇒ 「需手动完成: X (无云手机)」，这一条到此为止；
- *   · 使用云机（`DAILY_1`）**照样走到底**：登记那一枪已经发出去了，之后只是回查，
- *     表里还是 0 就说「需手动完成: X (需云机内实际使用)」——真机读数里那一次没有云机，
- *     打的正是这一句（不是「无云手机」）。 */
+/**
+ * ACTIVE + PENDING 两发只读（只问一档会把待激活那台漏掉）。
+ * 注意：两条链对"没有云机"的反应**不一样**，而且这是用户看得到的一行：
+ * · 装机（`MONTHLY_2`）没云机就没法装 ⇒ 「需手动完成: X (无云手机)」，这一条到此为止；
+ * · 使用云机（`DAILY_1`）**照样走到底**：登记那一枪已经发出去了，之后只是回查，
+ * 表里还是 0 就说「需手动完成: X (需云机内实际使用)」——实际环境读数里那一次没有云机，
+ * 打的正是这一句（不是「无云手机」）。
+ */
 async function phones(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   const found: ReturnType<typeof parsePhones> = [];
   for (const status of ['ACTIVE', 'PENDING'] as const) {
@@ -400,7 +402,7 @@ async function topicAnswer(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   if (!Number.isFinite(taskId) || !Number.isFinite(topicId)) {
     return fail(ctx, `答题失败: ${job.taskName} 活动站给的编号不是数字`);
   }
-  // ⚠ 答题是**严格**判据：只有 `status === 1` 才算做成（参照实现也这样）
+  // 注意：答题是**严格**判据：只有 `status === 1` 才算做成（参照实现也这样）
   const env = await send(ctx, topicAnswerRequest(callOf(ctx), taskId, topicId, letter, ctx.base));
   const status = env.ok ? readWriteStatus(env.data) : undefined;
   if (!env.ok || status !== 1) return fail(ctx, `答题失败: ${job.taskName} ${env.error ?? '活动站说没成'}`);
@@ -410,11 +412,12 @@ async function topicAnswer(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   return go(ctx, job, 'reward');
 }
 
-/** 回查：写完再读一次表，**用表里的状态说话**。
- *
- *  ⚠ 这是"这一条到底做成没有"的唯一判据 —— 写请求的回执只说明请求被接受了
- *  （App 任务那边踩过同一课：三枪全回 200 而状态一条没变）。
- *  回查本身失败**不判失败**：照登记过的事实说一句（参照实现 `?? task` 同一个选择）。 */
+/**
+ * 回查：写完再读一次表，**用表里的状态说话**。
+ * 注意：这是"这一条到底做成没有"的唯一判据 —— 写请求的回执只说明请求被接受了
+ * （App 任务那边已知问题同一课：三枪全回 200 而状态一条没变）。
+ * 回查本身失败**不判失败**：照登记过的事实说一句（参照实现 `?? task` 同一个选择）。
+ */
 async function confirm(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   const status = await reRead(ctx, job);
   if (status === 1) {
@@ -425,11 +428,12 @@ async function confirm(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   return { kind: 'done' };
 }
 
-/** 「每日使用云机」那一条的回查。
- *
- *  ⚠ 它**不说**「已登记」：这一条的实情是"要人在云机里真用过"，所以我们发完登记、
- *  发完"进过一次云机"那一枪之后，表里还是 0 就是**还没被用过** ——
- *  参照实现说的正是「需手动完成: X (需云机内实际使用)」，真机读数也是这一句。 */
+/**
+ * 「每日使用云机」那一条的回查。
+ * 注意：它**不说**「已登记」：这一条的实情是"要人在云机里真用过"，所以插件发完登记、
+ * 发完"进过一次云机"那一枪之后，表里还是 0 就是**还没被用过** ——
+ * 参照实现说的正是「需手动完成: X (需云机内实际使用)」，实际环境读数也是这一句。
+ */
 async function confirmUse(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   const status = await reRead(ctx, job);
   if (status === 1) {
@@ -441,13 +445,14 @@ async function confirmUse(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   return { kind: 'done' };
 }
 
-/** 装机那一条的回查：三条出路，都照参照实现让用户看到不同的句子。
- *
- *   · 表里 1 ⇒ 「已完成: X」+ 那条奖；
- *   · **这次真装了**但表里还是 0 ⇒ 「已安装应用: <包名>」（装是装上了，
- *     活动站那边还没认 —— 这一句说的是我们做成了什么，不是"没做成"）；
- *   · 只上报过"这台云机上早装好了"而表里还是 0 ⇒ **换下一个应用**（参照实现的
- *     `continue`）；应用问完了还没成 ⇒ 「未找到可安装应用: X」。 */
+/**
+ * 装机那一条的回查：三条出路，都照参照实现让用户看到不同的句子。
+ * · 表里 1 ⇒ 「已完成: X」+ 那条奖；
+ * · **这次真装了**但表里还是 0 ⇒ 「已安装应用: <包名>」（装是装上了，
+ * 活动站那边还没认 —— 这一句说的是插件做成了什么，不是"没做成"）；
+ * · 只上报过"这台云机上早装好了"而表里还是 0 ⇒ **换下一个应用**（参照实现的
+ * `continue`）；应用问完了还没成 ⇒ 「未找到可安装应用: X」。
+ */
 async function confirmInstall(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   const status = await reRead(ctx, job);
   if (status === 1) {
@@ -472,9 +477,10 @@ function appName(app: RedpackQueueApp | undefined): string {
   return app.apkName !== '' ? app.apkName : app.packageName;
 }
 
-/** 重新读一次表，把这一条的状态更新回队列，**只回状态**（怎么说由调用方定）。
- *
- *  读不到 ⇒ 0（参照实现的 `refreshed?.userStatus === 1`：回查失败就不是"做成了"）。 */
+/**
+ * 重新读一次表，把这一条的状态更新回队列，**只回状态**（怎么说由调用方定）。
+ * 读不到 ⇒ 0（参照实现的 `refreshed?.userStatus === 1`：回查失败就不是"做成了"）。
+ */
 async function reRead(ctx: RedpackCtx, job: RedpackJob): Promise<number> {
   const env = await send(ctx, taskListRequest(callOf(ctx), ctx.base));
   if (!env.ok) return job.status ?? 0;
@@ -492,10 +498,11 @@ async function reward(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   return { kind: 'done' };
 }
 
-/** 「奖励: <名> +0.50元」那一行（只读一发 `userToastInfo`）。
- *
- *  上游没给金额 ⇒ `undefined`（参照实现这时**不打行** —— 少打一行也是改动可见输出，
- *  所以这里跟着不打）。`defaultName` 是奖品名缺格时的兜底（参照实现传任务名）。 */
+/**
+ * 「奖励: <名> +0.50元」那一行（只读一发 `userToastInfo`）。
+ * 上游没给金额 ⇒ `undefined`（参照实现这时**不打行** —— 少打一行也是改动可见输出，
+ * 所以这里跟着不打）。`defaultName` 是奖品名缺格时的兜底（参照实现传任务名）。
+ */
 export async function readRewardLine(
   ctx: RedpackCtx,
   taskCode: string,
@@ -508,10 +515,11 @@ export async function readRewardLine(
   return `奖励: ${prize.name === '' ? defaultName : prize.name} +${yuan2(prize.cents)}`;
 }
 
-/** 应用列表问完了还没成 ⇒ 「未找到可安装应用: X」。
- *
- *  ⚠ 参照实现这里**不**说「需手动完成」（那是给"人还能动"的出口留的措辞），
- *  也不折进上一句：装机这一条到此明确没成，后面整趟照旧往下走。 */
+/**
+ * 应用列表问完了还没成 ⇒ 「未找到可安装应用: X」。
+ * 注意：参照实现这里**不**说「需手动完成」（那是给"人还能动"的出口留的措辞），
+ * 也不折进上一句：装机这一条到此明确没成，后面整趟照旧往下走。
+ */
 function notFoundApp(ctx: RedpackCtx, job: RedpackJob): JobStep {
   return fail(ctx, `未找到可安装应用: ${job.taskName}`);
 }

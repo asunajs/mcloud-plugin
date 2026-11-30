@@ -26,13 +26,13 @@ export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<
 {
       // 某一次运行的**步骤**。列表只给摘要，点开才取这个 ——
       // 理由见 `runLog.ts` 的 `RunSummary`。
-      // ⚠ 走**查询串**而不是 `/runs/:id`：宿主给的是 `req.query`，
-      //   没有路径参数（见 `host-api.d.ts` 的 `RouteRequest`）。
+      // 注意：走**查询串**而不是 `/runs/:id`：宿主给的是 `req.query`，
+      // 没有路径参数（见 `host-api.d.ts` 的 `RouteRequest`）。
       path: `${base}/runs`,
       method: 'GET',
       handler: (req) => {
-        // ⚠ `req.query` 是**原始字符串** —— 要 `parseQuery` 才能按名取
-        //   （见 host-api.d.ts 里那段实测记录）
+        // 注意：`req.query` 是**原始字符串** —— 要 `parseQuery` 才能按名取
+        // （见 host-api.d.ts 里那段验证记录）
         const id = parseQuery(req.query)['id'] ?? '';
         if (id === '') return json(400, { error: '要带一个 id' });
         const r = readRun(deps.store, id);
@@ -50,8 +50,8 @@ export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // **面板一重启就空**。所以插件自己留了一份副本（`logRing.ts`），
       // 界面首屏先读这一份，再接流看新的。
       //
-      // ⚠ 这是"上一次跑到哪"的答案，不是日志系统本身：没有级别过滤、没有续传，
-      //   只留最近 400 行。别拿它当审计。
+      // 注意：这是"上一次跑到哪"的答案，不是日志系统本身：没有级别过滤、没有续传，
+      // 只留最近 400 行。别拿它当审计。
       path: `${base}/log/tail`,
       method: 'GET',
       handler: (req) => {
@@ -69,23 +69,23 @@ export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<
 {
       // **调试页**要的那一排小卡：每族最近一条结果（读运行记录，**不新造状态**）。
       //
-      // ⚠ 这不是"子任务开关"的读数，也不是"今天跑了几趟"：它回答的是
-      //   "这一族上次跑成了没有、什么时候、结论那句是什么"。
+      // 注意：这不是"子任务开关"的读数，也不是"今天跑了几趟"：它回答的是
+      // "该协议族上次跑成了没有、什么时候、结论那句是什么"。
       path: `${base}/debug/last`,
       method: 'GET',
       handler: () => {
-        // ⚠ 用 `readRunsOf`（带 `steps` 的原始记录），`recentRuns` 是**摘要**、没有 steps
-        // ⚠ 窗口别给太小：**一次触发 = 每个账号一条记录**。3 个号时 12 条只等于最近 4 次触发，
-        //   某族要是前几次被关掉了，这里就会显示「还没跑过」—— 那是**假的**。
-        //   60 条 ≈ 20 次触发，够覆盖"最近一次跑过它"。
+        // 注意：用 `readRunsOf`（带 `steps` 的原始记录），`recentRuns` 是**摘要**、没有 steps
+        // 注意：窗口别给太小：**一次触发 = 每个账号一条记录**。3 个号时 12 条只等于最近 4 次触发，
+        // 某族要是前几次被关掉了，这里就会显示「还没跑过」—— 那是**假的**。
+        // 60 条 ≈ 20 次触发，够覆盖"最近一次跑过它"。
         const runs = readRunsOf(deps.store, 'daily').slice(0, 60);
         // 运行记录里每一步都有 `name`；按族名找到它最近一次出现的那一步。
-        // ⚠ 步骤名与开关的 label **不是同一个词**：开关叫「每日签到」，而 `dailyRun`
-        //    push 的步骤名是「签到」、还有「签到翻倍 / 复活卡」；算力那一族叫「算力大作战」；
-        //    云手机那一族在记录里叫「红包派对」。下面这张表是**一一对应**的唯一出处。
+        // 注意：步骤名与开关的 label **不是同一个词**：开关叫「每日签到」，而 `dailyRun`
+        // push 的步骤名是「签到」、还有「签到翻倍 / 复活卡」；算力那一族叫「算力大作战」；
+        // 云手机那一族在记录里叫「红包派对」。下面这张表是**一一对应**的唯一出处。
         const STEP_NAMES: Record<string, string[]> = {
-          // ⚠ 只写**步骤名**（`push({name})` / `push(await once('…'))` 里那个词）。
-          //   「签到翻倍」「复活卡」是签到那一步**里面的行**，不是步骤 —— 写在这里永远匹配不上。
+          // 注意：只写**步骤名**（`push({name})` / `push(await once('…'))` 里那个词）。
+          // 「签到翻倍」「复活卡」是签到那一步**里面的行**，不是步骤 —— 写在这里永远匹配不上。
           signin: ['签到'],
           expansion: ['任务拓展'],
           appTask: ['App 任务', 'App 任务状态', '分享领奖'],
@@ -99,16 +99,15 @@ export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<
           out[spec.id] = null;
           const names = STEP_NAMES[spec.id] ?? [spec.label];
           for (const r of runs) {
-            // 一族可能有好几步（签到 / 翻倍 / 复活卡）⇒ 取这条记录里该族**最差**的那一步：
-            // "上次这一族到底成了没有"要按最差的算，不能拿成功的那一步盖住失败。
+            // "上次该协议族到底成了没有"要按最差的算，不能拿成功的那一步盖住失败。
             const hits = (r.steps ?? []).filter((st) => names.includes(st.name));
             if (hits.length === 0) continue;
-            // ⚠ 四态，**不能只看 `ok`**：`ok` 为真有三种完全不同的意思 ——
-            //   ① 真做成了；② 跑了但没事可做（idle，"这个月已经翻倍过了"）；
-            //   ③ 这一趟根本没轮到它（skipped，"这次不跑（调试只点了别的）"）。
-            //   只按 `ok` 画的话 ②③ 都显示成「成了」—— 2026-11-26 用户点「只跑趣玩AI」，
-            //   调试页告诉他六族全成了，那一页因此给不出任何结论。
-            //   优先级：没成 > 没跑 > 没事可做 > 成了（越靠前越"值得看一眼"）。
+            // 注意：四态，**不能只看 `ok`**：`ok` 为真有三种完全不同的意思 ——
+            // ① 真做成了；② 跑了但没事可做（idle，"这个月已经翻倍过了"）；
+            // ③ 本次运行根本没轮到它（skipped，"这次不跑（调试只点了别的）"）。
+            // 只按 `ok` 画的话 ②③ 都显示成「成了」—— 用户点「只跑趣玩AI」，
+            // 调试页告诉他六族全成了，那一页因此给不出任何结论。
+            // 优先级：没成 > 没跑 > 没事可做 > 成了（越靠前越"值得看一眼"）。
             const bad = hits.find((st) => !st.ok);
             const skipped = hits.find((st) => st.skipped === true);
             const state = bad !== undefined
@@ -147,7 +146,6 @@ export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<
         }
         // 每条任务各自的最近失败原因（base.ts 写的 `mcloud.last_error.<任务名>`）。
         // 给界面用，也让 CI 能断言「这一批任务都没报错」——如果没有这个字段，
-        // 那种断言会因为拿不到数据而**永远通过**（我第一版就是这么写的，等于没测）。
         const lastErrorByTask: Record<string, string> = {};
         for (const t of TASK_NAMES) {
           const v = deps.store.getState(`mcloud.last_error.${t}`);

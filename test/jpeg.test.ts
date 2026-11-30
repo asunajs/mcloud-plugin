@@ -5,7 +5,7 @@
 // 全部在 `test/fixtures/jpeg-*.b64`，是 **base64 文本**；测试只读文件，运行时不依赖
 // Pillow / macOS 的 sips。重新生成（需要 Pillow 12）：
 //
-//     python3 test/fixtures/gen_jpeg_fixtures.py
+// python3 test/fixtures/gen_jpeg_fixtures.py
 //
 // 其中 680×400 主图、4:4:4 / 4:2:2、灰度是用 Pillow 直接存的；**4:1:1 和 DRI/RSTn
 // 两张是 Pillow 出不来的**（它的 `subsampling` 只有 0/1/2，也没暴露重启间隔），
@@ -24,7 +24,7 @@
 // · SOF1、progressive/算术/12-bit/4 分量的拒绝、截断/垃圾数据
 //
 // 不做"解码耗时 < 300ms"的硬断言：那是 QuickJS 沙箱里的目标，Node 里没有参考意义。
-// 这里只留一个宽松上限抓病态复杂度，并把实测值打到 diagnostic 里。
+// 这里只留一个宽松上限抓病态复杂度，并把验证值打到 diagnostic 里。
 
 import { readFileSync } from 'node:fs';
 
@@ -101,7 +101,7 @@ function samplingOf(bytes: Uint8Array, comp: number): [number, number] {
   return [hv >> 4, hv & 15];
 }
 
-// ══════════════════════════════ 识别 ══════════════════════════════
+// 识别
 
 test('isJpeg 认得出 JPEG，认不出 PNG / 垃圾', async () => {
   for (const name of Object.values(FIXTURES)) {
@@ -121,7 +121,7 @@ test('isJpeg 认得出 JPEG，认不出 PNG / 垃圾', async () => {
   assert.equal(isJpeg(new Uint8Array(pngBytes)), false, '1×1 PNG 不能被当成 JPEG');
 });
 
-// ══════════════════════════════ 主夹具：680×400 4:2:0 ══════════════════════════════
+// 主夹具：680×400 4:2:0
 
 test('680×400 4:2:0 底图：尺寸、像素、边缘、性能', (t) => {
   const bytes = fixture(FIXTURES.bg);
@@ -155,7 +155,7 @@ test('680×400 4:2:0 底图：尺寸、像素、边缘、性能', (t) => {
   assert.ok(ms < 1000, `680×400 解码耗时 ${ms.toFixed(1)}ms，超出宽松上限`);
 });
 
-// ══════════════════════════════ 各种采样因子 ══════════════════════════════
+// 各种采样因子
 
 test('64×48 4:4:4：像素与 Pillow 一致', async () => {
   const bytes = fixture(FIXTURES.small444);
@@ -218,7 +218,7 @@ test('灰度 67×45：单分量、奇数尺寸', async () => {
   for (let i = 1; i < g.length; i += 1) assert.ok(g[i]! > g[i - 1]!, `渐变应递增，实际 ${g}`);
 });
 
-// ══════════════════════════════ DRI / RSTn ══════════════════════════════
+// DRI / RSTn
 
 test('DRI=3 的重启文件：RSTn 边界处不漂移', async () => {
   const bytes = fixture(FIXTURES.restart);
@@ -237,7 +237,7 @@ test('DRI=3 的重启文件：RSTn 边界处不漂移', async () => {
   assertRgb(img, 40, 38, [236, 189, 49]);
 });
 
-// ══════════════════════════════ SOF1 / 拒绝的子集 ══════════════════════════════
+// SOF1 / 拒绝的子集
 
 test('SOF1（extended sequential）能解', async () => {
   const bytes = fixture(FIXTURES.small444).slice();
@@ -300,7 +300,7 @@ test('4 分量（CMYK/YCCK）被拒绝，2 分量也不硬解', async () => {
   );
 });
 
-// ══════════════════════════════ 坏数据 ══════════════════════════════
+// 坏数据
 
 test('截断的 JPEG 抛错（不返回半张图）', async () => {
   const main = fixture(FIXTURES.bg);

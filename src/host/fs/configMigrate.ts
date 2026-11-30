@@ -5,14 +5,13 @@
 // 以前同一格设置有两个家：面板「插件配置」写的 `plugin-data/<插件>/config.json`，
 // 与插件界面写的 state。`mcloud/configOverlay.ts` 用「指纹 + 三方合并」让两边都不盖
 // 对方 —— 那套机制的存在本身就说明配置被切成了两半。收成一份之后它不再成立，
-// 所以这一版把它删掉，只留这条**一次性**迁移。
 //
 // # 迁移的四个来源（后面的覆盖前面的）
 //
-//   ① 绑定的 `seed`（新安装时的默认值）
-//   ② 四份旧 `plugin-data/<插件>/config.json`（daily / exchange / live / mcloud，按此顺序）
-//   ③ 旧 state 键（`shared.json` 里的扁平键）
-//   ④ 账号袋里的按账号设置（`state/<账号>.json`）
+// ① 绑定的 `seed`（新安装时的默认值）
+// ② 四份旧 `plugin-data/<插件>/config.json`（daily / exchange / live / mcloud，按此顺序）
+// ③ 旧 state 键（`shared.json` 里的扁平键）
+// ④ 账号袋里的按账号设置（`state/<账号>.json`）
 //
 // # 幂等
 //
@@ -28,7 +27,7 @@
 //
 // # 为什么必须删旧 state 键
 //
-// 不删就等于「同一格设置两个家」照旧存在，只是这次我们**读**的是文件 —— 迟早有人
+// 不删就等于「同一格设置两个家」照旧存在，只是这次插件**读**的是文件 —— 迟早有人
 // 去读旧键，然后两个值对不上。删掉 + 备份副本，是唯一说得清的边界。
 
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -108,11 +107,12 @@ function accountIds(store: Store): string[] {
   }
 }
 
-/** 把旧 state 里的这格**删掉**（不是写成空串）。
- *
- *  ⚠ 用 `update(key, () => null)`：那是宿主「整段在锁里做、返回 null = 删」的接口
- *  （见 `store/types.ts`）。写成空串的话 `shared.json` 里照样留着这个键，
- *  「state 里不再出现同名字段」就不成立。 */
+/**
+ * 把旧 state 里的这格**删掉**（不是写成空串）。
+ * 注意：用 `update(key, () => null)`：那是宿主「整段在锁里做、返回 null = 删」的接口
+ * （见 `store/types.ts`）。写成空串的话 `shared.json` 里照样留着这个键，
+ * 「state 里不再出现同名字段」就不成立。
+ */
 function dropStateKey(store: Store, key: string, acct: string): void {
   if (acct === '') {
     store.update?.(key, () => null);
@@ -132,8 +132,10 @@ function dropStateKey(store: Store, key: string, acct: string): void {
   });
 }
 
-/** 迁移（幂等）。`store` 必须是**裸 store**（不包 `scoped`）——
- *  我们要直接读旧键、直接删旧键，而路由层此刻已经在把配置键指到新文件了。 */
+/**
+ * 迁移（幂等）。`store` 必须是**裸 store**（不包 `scoped`）——
+ * 插件要直接读旧键、直接删旧键，而路由层此刻已经在把配置键指到新文件了。
+ */
 export function migrateUserConfig(store: Store, nowIso: string): MigrateResult {
   const port = store.userConfig;
   if (port === undefined) {
@@ -143,11 +145,11 @@ export function migrateUserConfig(store: Store, nowIso: string): MigrateResult {
   const storeDir = dirname(path);
   const done = (): MigrateResult => ({ migrated: false, adopted: [], sources: [], backupDir: '', path });
   if (isCurrent(port)) return done();
-  // ⚠ **升级后第一次启动，四个插件可能同时跑到这里**（面板按插件并行加载）。
-  //   迁移是「读全量来源 → 整份写回 → 删旧键」，两个进程交错会互相覆盖。
-  //   用一把**独立的**迁移锁串起来：不能复用存储目录那把 `.lock` ——
-  //   `withLock` 不可重入，而迁移过程中要调 `store.setState`（它自己也要那把锁），
-  //   嵌套会自锁到超时。
+  // 注意：**升级后第一次启动，四个插件可能同时跑到这里**（面板按插件并行加载）。
+  // 迁移是「读全量来源 → 整份写回 → 删旧键」，两个进程交错会互相覆盖。
+  // 用一把**独立的**迁移锁串起来：不能复用存储目录那把 `.lock` ——
+  // `withLock` 不可重入，而迁移过程中要调 `store.setState`（它自己也要那把锁），
+  // 嵌套会自锁到超时。
   return withLock(storeDir, () => {
     // 双重检查：等锁的时候别人可能已经迁完了
     if (isCurrent(port)) return done();
@@ -170,8 +172,8 @@ function migrateLocked(
   const storeDir = dirname(path);
   const current = port.snapshot();
 
-  // ⚠ **已有值一律不动**：`schema_version` 升版（加了新绑定）时会再跑一次，
-  //   从零重建就等于把用户改过的值冲回默认值。所以下面三步都是「只补空缺」。
+  // 注意：**已有值一律不动**：`schema_version` 升版（加了新绑定）时会再跑一次，
+  // 从零重建就等于把用户改过的值冲回默认值。所以下面三步都是「只补空缺」。
   const doc: ConfigDoc = JSON.parse(JSON.stringify(current)) as ConfigDoc;
   delete doc[SCHEMA_KEY];
   const empty = (path: string): boolean => getPath(doc, path) === undefined;
@@ -187,7 +189,7 @@ function migrateLocked(
     if (old === null) continue;
     sources.push(p);
     for (const b of CONFIG_BINDINGS) {
-      if (!empty(b.path)) continue; // 已有值优先（见上面那段 ⚠）
+      if (!empty(b.path)) continue; // 已有值优先（见上面那段 注意）
       // 旧的表单字段名 = 绑定的 path（`daily_budget_s` / `exchange_enabled`）
       const v = getPath(old, b.path);
       const text = encodeValue(b, typeof v === 'string' ? v : v === undefined || v === null ? null : String(v));
@@ -222,8 +224,8 @@ function migrateLocked(
   }
 
   // ⑤ **退役的绑定搬回 state**（见 `userConfigKeys.RETIRED_BINDINGS`）：
-  //    曾经进过文件、但按「配置 = 用户手设 / 可手设」不该在里面的那几格。
-  //    先写回 state（值不丢），再从文件里删掉 —— 这一步之后文件里不该再出现它们。
+  // 曾经进过文件、但按「配置 = 用户手设 / 可手设」不该在里面的那几格。
+  // 先写回 state（值不丢），再从文件里删掉 —— 这一步之后文件里不该再出现它们。
   for (const b of RETIRED_BINDINGS) {
     const raw = getPath(doc, b.path);
     if (raw !== undefined) {
@@ -243,8 +245,8 @@ function migrateLocked(
     for (const src of sources) {
       // 名字取「插件目录-config.json」，别让两个插件互相覆盖；用非字母数字全替换成 _ 避免路径字符。
       const safe = src.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-      // ⚠ 不用 `copyFileSync`：LLRT 没有它（check-layers 的 R6 盯着）。
-      //   配置就几 KB，读出来写过去等价，而且只用到了两边都有的那两个 API。
+      // 注意：不用 `copyFileSync`：LLRT 没有它（check-layers 的 R6 盯着）。
+      // 配置就几 KB，读出来写过去等价，而且只用到了两边都有的那两个 API。
       writeFileSync(join(backupDir, safe + '.json'), readFileSync(src));
     }
     const dump: Record<string, string> = {};

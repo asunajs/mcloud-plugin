@@ -1,8 +1,8 @@
 // 多账号那一层：列表 / 当前账号 / 回落单账号。
 //
-// ⚠ 这一层最要紧的性质**不是**"列表能存能取"，而是**"旧的单凭据照原样工作"** ——
-//   全仓库十几处读凭据的地方都收进了 `loadAuthRaw`，只要回落那条路断了，
-//   所有任务会一起"没凭据"（而现象是"任务都在跑但什么都不做"，最难查）。
+// 注意：这一层最要紧的性质**不是**"列表能存能取"，而是**"旧的单凭据照原样工作"** ——
+// 全仓库十几处读凭据的地方都收进了 `loadAuthRaw`，只要回落那条路断了，
+// 所有任务会一起"没凭据"（而现象是"任务都在跑但什么都不做"，最难查）。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,8 +28,8 @@ import {
 import { STATE_AUTH, loadAuthRaw } from '../src/mcloud/sessionExchange.ts';
 
 const NOW = '2026-10-14T10:00:00.000Z';
-const A1 = 'Basic xxxx13700137001xxxx';
-const A2 = 'Basic yyyy13800138000yyyy';
+const A1 = 'Basic xxxx13800013800xxxx';
+const A2 = 'Basic yyyy19900000000yyyy';
 
 /** 造一串"能被 `parseAuth` 认出来"的凭据：`Basic base64(pc:手机号:token)`。 */
 function cred(platform: string, phone: string): string {
@@ -44,30 +44,30 @@ test('列表：加两个账号、同一个再加一次是**更新**而不是新�
   const again = upsertAccount(store, A1 + 'more', NOW);
   assert.equal(again.created, false, '同一个人 ⇒ 更新');
   assert.equal(loadAccounts(store).length, 2);
-  assert.equal(loadAccounts(store).find((a) => a.id === '13700137001')?.auth, A1 + 'more');
+  assert.equal(loadAccounts(store).find((a) => a.id === '13800013800')?.auth, A1 + 'more');
 });
 
 test('id 用手机号（人能对上）；认不出手机号就用短哈希', async () => {
-  assert.equal(idOf(A1), '13700137001');
-  assert.equal(phoneOf(A1), '13700137001');
+  assert.equal(idOf(A1), '13800013800');
+  assert.equal(phoneOf(A1), '13800013800');
   assert.equal(phoneOf('no-phone-here'), undefined);
   assert.match(idOf('no-phone-here'), /^anon-[0-9a-z]+$/);
 });
 
 test('界面看到的只有**掩码**：不许把凭据本身递出去', async () => {
   const m = maskAuth(A1);
-  // 夹具号是 13700137001 → 掩码留头尾：1****7001（换夹具时这条要跟着换，别只改一半）
-  assert.match(m, /^1\*{4}7001 · \d+ 字符$/);
+  // 夹具号是 13800013800 → 掩码留头尾：1****3800（换夹具时这条要跟着换，别只改一半）
+  assert.match(m, /^1\*{4}3800 · \d+ 字符$/);
   assert.ok(!m.includes('xxxx'), `掩码里不许出现凭据片段：${m}`);
-  assert.ok(!m.includes('13700137001'), '手机号也不整条给');
+  assert.ok(!m.includes('13800013800'), '手机号也不整条给');
 });
 
 test('删掉的正好是"当前"那一格 ⇒ 当前也要清掉（不留指向空气的 id）', async () => {
   const store = memStore();
   upsertAccount(store, A1, NOW);
-  assert.equal(selectAccount(store, '13700137001', NOW), true);
-  assert.equal(currentAccount(store)?.id, '13700137001');
-  removeAccount(store, '13700137001', NOW);
+  assert.equal(selectAccount(store, '13800013800', NOW), true);
+  assert.equal(currentAccount(store)?.id, '13800013800');
+  removeAccount(store, '13800013800', NOW);
   assert.equal(currentAccount(store), undefined);
   assert.equal(store.getState(STATE_CURRENT_ACCOUNT), '');
 });
@@ -75,9 +75,9 @@ test('删掉的正好是"当前"那一格 ⇒ 当前也要清掉（不留指向�
 test('选一个不在列表里的 id ⇒ 拒绝（不改状态）', async () => {
   const store = memStore();
   upsertAccount(store, A1, NOW);
-  selectAccount(store, '13700137001', NOW);
+  selectAccount(store, '13800013800', NOW);
   assert.equal(selectAccount(store, '不存在', NOW), false);
-  assert.equal(currentAccount(store)?.id, '13700137001');
+  assert.equal(currentAccount(store)?.id, '13800013800');
 });
 
 test('⭐ 回落：列表为空 / 没设当前 ⇒ 旧的单凭据照原样工作', async () => {
@@ -86,7 +86,7 @@ test('⭐ 回落：列表为空 / 没设当前 ⇒ 旧的单凭据照原样工�
   assert.equal(loadAuthRaw(store), A1, '没有列表时就走单账号那格');
   upsertAccount(store, A2, NOW);
   assert.equal(loadAuthRaw(store), A1, '有列表但没选当前 ⇒ 仍然是单账号那格');
-  selectAccount(store, '13800138000', NOW);
+  selectAccount(store, '19900000000', NOW);
   assert.equal(loadAuthRaw(store), A2, '选了当前 ⇒ 用它');
   selectAccount(store, '', NOW);
   assert.equal(loadAuthRaw(store), A1, '清掉当前 ⇒ 回落到单账号那格');
@@ -106,13 +106,13 @@ test('当前账号的凭据就是 loadAuthRaw 的返回值（听弹幕/领花都
   const store = memStore();
   upsertAccount(store, A1, NOW);
   upsertAccount(store, A2, NOW);
-  selectAccount(store, '13700137001', NOW);
+  selectAccount(store, '13800013800', NOW);
   assert.equal(loadAuthRaw(store), A1);
-  selectAccount(store, '13800138000', NOW);
+  selectAccount(store, '19900000000', NOW);
   assert.equal(loadAuthRaw(store), A2, '换账号之后立刻生效 —— 不需要重建任何东西');
 });
 
-// ────────────────── 用户域：**每个账号一格**（F-076） ──────────────────
+// 用户域：**每个账号一格**（F-076）
 //
 // 它回答的是"**这个账号**属于哪个用户域"，是**每个账号**的事实。原来存在全局一格
 // `mcloud.login.userDomainId` 里，换账号登录一次就把上一号的域盖掉 ——
@@ -121,8 +121,8 @@ test('当前账号的凭据就是 loadAuthRaw 的返回值（听弹幕/领花都
 test('⚠ 用户域跟着**账号**走：换账号不会串味', async () => {
   const store = memStore();
   store.ensureSchema();
-  const a = upsertAccount(store, cred('pc', '13800000001'), NOW, undefined, 'win', '111');
-  const b = upsertAccount(store, cred('pc', '13800000002'), NOW, undefined, 'win', '222');
+  const a = upsertAccount(store, cred('pc', '13800013800'), NOW, undefined, 'win', '111');
+  const b = upsertAccount(store, cred('pc', '19900000000'), NOW, undefined, 'win', '222');
   assert.equal(a.account.userDomainId, '111');
   assert.equal(b.account.userDomainId, '222');
 
@@ -144,14 +144,14 @@ test('⚠ 用户域跟着**账号**走：换账号不会串味', async () => {
 test('⚠ 贴凭据那条路拿不到域 ⇒ **保留**原来那份，不许抹掉', async () => {
   const store = memStore();
   store.ensureSchema();
-  const first = upsertAccount(store, cred('pc', '13800000003'), NOW, undefined, 'win', '333');
+  const first = upsertAccount(store, cred('pc', '13800013800'), NOW, undefined, 'win', '333');
   assert.equal(first.account.userDomainId, '333');
   // 同一个号再"贴一次凭据"（没有域参数）
-  const again = upsertAccount(store, cred('pc', '13800000003'), NOW, undefined, 'win');
+  const again = upsertAccount(store, cred('pc', '13800013800'), NOW, undefined, 'win');
   assert.equal(again.created, false);
   assert.equal(again.account.userDomainId, '333', '没有新域时不能把已有的域抹掉');
   // 明确给了新域 ⇒ 换成新的
-  const third = upsertAccount(store, cred('pc', '13800000003'), NOW, undefined, 'win', '444');
+  const third = upsertAccount(store, cred('pc', '13800013800'), NOW, undefined, 'win', '444');
   assert.equal(third.account.userDomainId, '444');
 });
 
@@ -159,7 +159,7 @@ test('⚠ 没有当前账号 / 账号没有域 ⇒ `null`（不是空串、不�
   const store = memStore();
   store.ensureSchema();
   assert.equal(currentAccountDomain(store), null, '一个账号都没有');
-  const a = upsertAccount(store, cred('pc', '13800000004'), NOW, undefined, 'win');
+  const a = upsertAccount(store, cred('pc', '13800013800'), NOW, undefined, 'win');
   selectAccount(store, a.account.id, NOW);
   assert.equal(currentAccountDomain(store), null, '账号上没有域');
   assert.equal(setAccountDomain(store, a.account.id, '555', NOW)?.userDomainId, '555');
@@ -174,7 +174,7 @@ test('⚠ 换票拿到票之后，把用户域**补到当前账号**上（老账
   // 而换票**每天都会跑** —— 跑一次自愈一次，不写的话 `x-yun-uni` 那类请求永远缺一格。
   const store = memStore();
   store.ensureSchema();
-  const a = upsertAccount(store, cred('pc', '13800000005'), NOW, undefined, 'win');
+  const a = upsertAccount(store, cred('pc', '13800013800'), NOW, undefined, 'win');
   selectAccount(store, a.account.id, NOW);
   assert.equal(currentAccountDomain(store), null, '先确认它是缺的');
 
@@ -192,15 +192,15 @@ test('⚠ 换票拿到票之后，把用户域**补到当前账号**上（老账
   assert.equal(backfillDomainFromJwt(store, jwt2, NOW), null);
 });
 
-// ─────────── 贴进来的凭据**可能没有 `Basic ` 前缀**（F-078） ───────────
+// 贴进来的凭据**可能没有 `Basic ` 前缀**（F-078）
 //
-// 用户从 mcloud 里复制过来：「我从 mcloud 那里拿的，怎么会是失效的」。
-// 实测那两串差 6 个字符 —— 就是 `Basic ` 本身。`parseAuth` 容忍缺前缀（所以账号
+// 用户从 mcloud 里复制过来：「插件从 mcloud 那里拿的，怎么会是失效的」。
+// 验证那两串差 6 个字符 —— 就是 `Basic ` 本身。`parseAuth` 容忍缺前缀（所以账号
 // 看着"正常"），可这一格是**原样当 `Authorization` 头**发出去的 ⇒ 上游回
 // `05050009 非法的token！`，一句指向"凭据过期"的假线索。
 
 test('⚠ 缺 `Basic ` 前缀的凭据要**归一**（否则请求头是坏的）', async () => {
-  const b64 = Buffer.from('pc:13600136002:C6l6qV71|1|RCS|1793754829497|x', 'utf8').toString('base64');
+  const b64 = Buffer.from('pc:13800013800:C6l6qV71|1|RCS|1793754829497|x', 'utf8').toString('base64');
   assert.equal(normalizeAuth(b64), `Basic ${b64}`, '缺前缀要补上');
   assert.equal(normalizeAuth(`Basic ${b64}`), `Basic ${b64}`, '有了就别重复加');
   assert.equal(normalizeAuth(`  basic   ${b64}  `), `Basic ${b64}`, '大小写/空白都要归一');
@@ -212,9 +212,9 @@ test('⚠ 缺 `Basic ` 前缀的凭据要**归一**（否则请求头是坏的�
 test('⚠ 缺前缀的凭据落库之后：id 认得出手机号、不会再存成 anon-xxxx', async () => {
   const store = memStore();
   store.ensureSchema();
-  const b64 = Buffer.from('pc:13600136002:C6l6qV71|1|RCS|1793754829497|x', 'utf8').toString('base64');
+  const b64 = Buffer.from('pc:13800013800:C6l6qV71|1|RCS|1793754829497|x', 'utf8').toString('base64');
   const up = upsertAccount(store, b64, NOW, undefined, 'win');
-  assert.equal(up.account.id, '13600136002', `id 应该是手机号，实际 ${up.account.id}`);
+  assert.equal(up.account.id, '13800013800', `id 应该是手机号，实际 ${up.account.id}`);
   assert.ok(up.account.auth.startsWith('Basic '), '落库的那串必须带前缀');
   // 再贴一次"不带前缀"的同一串：**不许**变成两条
   const again = upsertAccount(store, b64, NOW, undefined, 'win');
@@ -225,8 +225,7 @@ test('⚠ 缺前缀的凭据落库之后：id 认得出手机号、不会再存�
 test('⚠ 老库里"没有前缀"的行，读出来就要是好的（不迁移也不影响发请求）', async () => {
   const store = memStore();
   store.ensureSchema();
-  const b64 = Buffer.from('pc:13600136002:C6l6qV71|1|RCS|1793754829497|x', 'utf8').toString('base64');
-  // 直接塞一条"上一版存进去的坏形状"
+  const b64 = Buffer.from('pc:13800013800:C6l6qV71|1|RCS|1793754829497|x', 'utf8').toString('base64');
   store.setState(
     STATE_ACCOUNTS,
     JSON.stringify([
@@ -239,13 +238,13 @@ test('⚠ 老库里"没有前缀"的行，读出来就要是好的（不迁移�
   assert.ok(list[0]!.auth.startsWith('Basic '), '读出来那串必须带前缀');
 });
 
-// ─────────── 按账号的代码路径**不许**读"全局的当前账号"（F-081） ───────────
+// 按账号的代码路径**不许**读"全局的当前账号"（F-081）
 
 test('⚠ `loadAuthRaw(scoped(id))` 必须给**那个账号**的凭据，不是当前账号的', async () => {
   const store = memStore();
   store.ensureSchema();
-  const a = upsertAccount(store, cred('pc', '13800000011'), NOW, '甲', 'win');
-  const b = upsertAccount(store, cred('pc', '13800000012'), NOW, '乙', 'win');
+  const a = upsertAccount(store, cred('pc', '13800013800'), NOW, '甲', 'win');
+  const b = upsertAccount(store, cred('pc', '19900000000'), NOW, '乙', 'win');
   selectAccount(store, a.account.id, NOW); // 当前是「甲」
   const oneB = scoped(rawStoreOf(store), b.account.id);
   // 只读"全局当前"的话这里会拿到「甲」的凭据 —— 于是 B 的换票用 A 的身份
@@ -256,11 +255,11 @@ test('⚠ `loadAuthRaw(scoped(id))` 必须给**那个账号**的凭据，不是�
 test('⚠ 换票的状态键要带**这个账号**的 id，不是当前账号的', async () => {
   const store = memStore();
   store.ensureSchema();
-  const a = upsertAccount(store, cred('pc', '13800000021'), NOW, '甲', 'win');
-  const b = upsertAccount(store, cred('pc', '13800000022'), NOW, '乙', 'win');
+  const a = upsertAccount(store, cred('pc', '13800013800'), NOW, '甲', 'win');
+  const b = upsertAccount(store, cred('pc', '19900000000'), NOW, '乙', 'win');
   selectAccount(store, a.account.id, NOW);
   const oneB = scoped(rawStoreOf(store), b.account.id);
-  // 键里嵌的 id 必须是「乙」——现场踩到的坏形状是「乙的袋里躺着 h5.exchange.<甲的 id>.sign-in」
+  // 键里嵌的 id 必须是「乙」——故障现场踩到的坏形状是「乙的袋里躺着 h5.exchange.<甲的 id>.sign-in」
   const k = exchangeKey(oneB, 'sign-in');
   assert.ok(k.includes(b.account.id), `键里没有乙的 id：${k}`);
   assert.ok(!k.includes(a.account.id), `键里混进了甲的 id：${k}`);

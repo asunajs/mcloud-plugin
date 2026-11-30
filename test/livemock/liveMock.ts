@@ -3,21 +3,20 @@
 // # 它解决什么
 //
 // 直播任务几天才触发一次、一次窗口只有几小时 —— 拿它当测试手段是错的：
-// 一个月也只能考几次，而且每次考的都是新题。2026-11-16 那两段莫名词
+// 一个月也只能考几次，而且每次考的都是新题。 那两段莫名词
 // （「走到时间上限（16166ms / 0 步）」+「3/3 个账号好了」、「12 毫秒里三个号各领到 X 朵」）
 // 全都是**纯逻辑**问题，只要有一份报文就能几秒复现出来。
 //
 // 所以这里照**真实报文形状**做一个可编排的 mock：
 //
-//   | 请求 | 形状来源 |
-//   |---|---|
-//   | `POST /ycloud/liveRoomFeedback/user/info` | 余额在 `result.flowerCnt` |
-//   | `POST /ycloud/visitlog/journaling`（5 发） | `{code:0,msg:"success"}` |
-//   | `POST /ycloud/liveRoomFeedback/firstParticipate/give` | 0 / `200110` 已参与 |
-//   | `POST /ycloud/liveRoomFeedback/redFlower/draw?code=` | **唯一的写请求**，由脚本逐条应答 |
-//   | `GET /ycloud/liveRoomFeedback/redFlower/queryRevivalFlowers` | 复活花 |
+// | 请求 | 形状来源 |
+// | `POST /ycloud/liveRoomFeedback/user/info` | 余额在 `result.flowerCnt` |
+// | `POST /ycloud/visitlog/journaling`（5 发） | `{code:0,msg:"success"}` |
+// | `POST /ycloud/liveRoomFeedback/firstParticipate/give` | 0 / `200110` 已参与 |
+// | `POST /ycloud/liveRoomFeedback/redFlower/draw?code=` | **唯一的写请求**，由脚本逐条应答 |
+// | `GET /ycloud/liveRoomFeedback/redFlower/queryRevivalFlowers` | 复活花 |
 //
-// ⚠ 它**不是**"我发出去长什么样"的证明 —— 那是抓包的事（见
+// 注意：它**不是**"插件发送长什么样"的证明 —— 那是抓包的事（见
 // `mcloud-capture/mcloud/capture/`）。它证明的是"**收到这样的回包时，状态机怎么走、
 // 日志怎么说**"。两者不能互相冒充。
 

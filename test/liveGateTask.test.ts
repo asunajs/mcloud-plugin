@@ -1,14 +1,14 @@
 // 直播日程（`live-gate`）—— **门的三步**（只读）。
 //
-// 这一轮真正要守住的，是三条"看不见就会写错"的判据：
+// 该次真正要守住的，是三条"看不见就会写错"的判据：
 //
-//   ① **一次调用最多两发**（handshake 步 ①②、rooms 步 ③③）——
-//      不是因为预算宽裕，而是因为 SSO token 只活几分钟（mcloud 实测），
-//      ①② 拆成两次调用**必然**过期（见 liveGateTask.ts 文件头）。
-//   ② **JWT 是凭据**：落盘是跨调用必需的，但 `done` 时必须抹掉，
-//      而且**一律不进读数**（界面拿到的那个对象里不许有它）。
-//   ③ ③ 失败就**丢掉 JWT** 退回第一步：门是只读的，重走没有代价；
-//      而留着一枚坏票会让"票坏了"表现成"门一直是关的"——一个**假结论**。
+// ① **一次调用最多两发**（handshake 步 ①②、rooms 步 ③③）——
+// 不是因为预算宽裕，而是因为 SSO token 只活几分钟（mcloud 验证），
+// ①② 拆成两次调用**必然**过期（见 liveGateTask.ts 文件头）。
+// ② **JWT 是凭据**：落盘是跨调用必需的，但 `done` 时必须抹掉，
+// 而且**一律不进读数**（界面拿到的那个对象里不许有它）。
+// ③ ③ 失败就**丢掉 JWT** 退回第一步：门是只读的，重走没有代价；
+// 而留着一枚坏票会让"票坏了"表现成"门一直是关的"——一个**假结论**。
 //
 // 夹具形状照 mock/upstream.mjs 里那两组（含两个坑：status=1 的「福建移动」、
 // 两个页签里的同一间房）。
@@ -115,7 +115,7 @@ async function runRound(store: ReturnType<typeof memStore>, transport: Transport
   return { a, b };
 }
 
-// ── handshake 步 ──────────────────────────────────────────────────────
+// handshake 步
 
 test('没有原生凭据 ⇒ 如实失败，并且**一发请求都不发**（别拿空 Authorization 去撞上游）', async () => {
   const store = memStore();
@@ -177,7 +177,7 @@ test('handshake：② 的 rtnCode 不是 "0" ⇒ 失败并带上游原话', asyn
   assert.equal(loadGateState(store), null, '没写状态 ⇒ 下一趟从第一步重来');
 });
 
-// ── rooms 步 ──────────────────────────────────────────────────────────
+// rooms 步
 
 test('rooms：两个页签各一发（127 先、129 后），都带 JWT，且**合并去重**', async () => {
   const store = memStore();
@@ -230,7 +230,7 @@ test('rooms：结果落**池**（日程 + 门 + 场次），「下一场」当�
   assert.equal(pool.gateClosedAtMs, null, '门开着 ⇒ 不该记"门关上的时刻"');
 
   // 「下一场」= 预告场那一间（判据在池里，不在任务里）
-  // ⚠ `nextRoomAt` 收的是**房间表**（不是池），而池里那份叫 `schedule`
+  // 注意：`nextRoomAt` 收的是**房间表**（不是池），而池里那份叫 `schedule`
   const next = nextRoomAt(pool.schedule, '2026-10-14 13:40:00');
   assert.equal(next?.expectStartTime, '2026-10-15 20:00:00');
   assert.equal(poolSummary(pool, '2026-10-14 13:40:00', Date.parse(NOW)).nextStart, '2026-10-15 20:00:00');
@@ -298,12 +298,12 @@ test('一轮 done 之后再触发 = **新的一轮**（直播会开始，门要�
 
   const again = await runLiveGate(deps(store, transport)); // 新一轮的 handshake
   assert.equal(again.ok, true);
-  // 一轮 = 两步 × 两发 = 4 发；第二轮刚推完 handshake ⇒ 4 + 2 = 6
+  // 一轮 = 两步 × 两发 = 4 发；刚推完 handshake ⇒ 4 + 2 = 6
   assert.equal(sent.length, 6);
   assert.equal(loadGateState(store)!.step, 'rooms');
 });
 
-// ── base 口子（CI 不碰外站）────────────────────────────────────────────
+// base 口子（CI 不碰外站）────────────────────────────────────────────
 
 test('base 口子：一个值同时替换**两台主机**（user-njs 与 v.cmcc-cs.cn）', async () => {
   const store = memStore();
@@ -318,7 +318,7 @@ test('base 口子：一个值同时替换**两台主机**（user-njs 与 v.cmcc-
   for (const s of sent) assert.match(s.url, /^http:\/\/127\.0\.0\.1:19000\//);
 });
 
-// ── 路由 ──────────────────────────────────────────────────────────────
+// 路由
 
 async function callRoute(
   d: Parameters<typeof mcloudRoutes>[0],
@@ -404,8 +404,8 @@ test('池里的口令状态**不受门影响**（门只写日程与门开没开�
   store.ensureSchema();
   store.setState(STATE_AUTH, AUTH, NOW);
   const { transport } = fakeUpstream();
-  // 先往池里放一条"抓到的口令" —— ⚠ 用池**自己的**构造器播种，
-  //   别手写那份 JSON：字段名一改，手写的夹具会**静默**变成一份空池（我自己就踩过）
+  // 先往池里放一条"抓到的口令" —— 注意：用池**自己的**构造器播种，
+  // 别手写那份 JSON：字段名一改，手写的夹具会**静默**变成一份空池（插件自身就已知问题）
   const seeded = emptyPool();
   normalize(seeded, Date.parse(NOW));
   note(seeded, ['云盘AI高效复盘'], 'xiaohongshu', Date.parse(NOW));

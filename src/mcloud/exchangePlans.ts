@@ -2,7 +2,7 @@
 //
 // # 为什么不是一条计划多账号
 //
-// 用户的原话是“两个号兑换不同的 id / 时间也不同”。一条计划多账号只能表达
+// 验证：是“两个号兑换不同的 id / 时间也不同”。一条计划多账号只能表达
 // “这些号换同一个东西、同一个时间”；要支持不同目标/时间，最清楚的模型就是
 // **一条计划一个账号**。界面上一行就是“谁、换什么、几点、提前多久”。
 //
@@ -167,9 +167,9 @@ export function planRuns(store: ReadableState, planId: string): number {
 }
 
 export function bumpPlanRuns(store: WritableState, planId: string, nowIso: string): void {
-  // ⚠ **锁内读改写**：这一格是全局键，编排层每发一单就 +1。读出来改一点再整份
-  //   写回的话，两条计划同场收尾时会互相覆盖计数（maxRuns 白白多放行几次 ——
-  //   兑换不可逆，多放行就是多发一枪，findings F-145）。
+  // 注意：**锁内读改写**：这一格是全局键，编排层每发一单就 +1。读出来改一点再整份
+  // 写回的话，两条计划同场收尾时会互相覆盖计数（maxRuns 白白多放行几次 ——
+  // 兑换不可逆，多放行就是多发一枪，findings F-145）。
   if (typeof (store as UpdatableState).update === 'function') {
     routeUpdate(store, STATE_PLAN_RUNS, (raw) => {
       const all = parsePlanRuns(raw);

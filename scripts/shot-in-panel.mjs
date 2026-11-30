@@ -4,15 +4,15 @@
 // 为什么单独一个脚本（而不是塞进 `shots.mjs`）：
 // `shots.mjs` 是"直接打开插件页"逐块截，它的浏览器会先访问 `/plugins/mcloud/…`；
 // 之后面板的 hash 路由会自己回到 `#plugin:mcloud`，那时侧栏那条文字节点**不再是叶子节点**
-// （图标也在同一个 span 里），点不到、iframe 也不重新装 —— 实测三次都失败。
+// （图标也在同一个 span 里），点不到、iframe 也不重新装 —— 验证三次都失败。
 // 这里走的是另一条顺序：**先开面板、再点侧栏**，那条路是稳的。
 //
 // 用法同 `shots.mjs`（面板得先起着）：
-//   node scripts/shot-in-panel.mjs http://127.0.0.1:8892 shotstoken out/
+// node scripts/shot-in-panel.mjs http://127.0.0.1:8892 shotstoken out/
 //
 // 判据（脚本自己断言）：
-//   ① 侧栏里能找到「移动云盘」这一条并点开；
-//   ② 装出来的 iframe `src` 里含 `/plugins/mcloud/`（面板是用 iframe 嵌插件页的）。
+// ① 侧栏里能找到「移动云盘」这一条并点开；
+// ② 装出来的 iframe `src` 里含 `/plugins/mcloud/`（面板是用 iframe 嵌插件页的）。
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -48,11 +48,12 @@ if (!browser) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** 收摊：杀浏览器 + 删临时 profile。
- *
- *  ⚠ 必须挂在 `process.on('exit')` 上：这个脚本有几条 `process.exit(1)` 的失败路径，
- *    只在末尾收摊的话，失败时会把一个 headless Edge **留在后台**（现场：跑挂了三次，
- *    `pgrep -f shot-panel-` 里躺着三个）。 */
+/**
+ * 收摊：杀浏览器 + 删临时 profile。
+ * 注意：必须挂在 `process.on('exit')` 上：这个脚本有几条 `process.exit(1)` 的失败路径，
+ * 只在末尾收摊的话，失败时会把一个 headless Edge **留在后台**（故障现场：跑挂了三次，
+ * `pgrep -f shot-panel-` 里躺着三个）。
+ */
 function cleanup() {
   try {
     chrome?.kill();
@@ -84,8 +85,10 @@ const chrome = spawn(
   { stdio: 'ignore' },
 );
 
-/** 连**页面**那个 target（不是 browser 端点 —— 连错了 `Page.navigate` 是空操作，
- *  第一版就是这么写的，表现是"永远停在 about:blank、侧栏当然找不到"）。 */
+/**
+ * 连**页面**那个 target（不是 browser 端点 —— 连错了 `Page.navigate` 是空操作，
+ * 早期实现就是这么写的，表现是"永远停在 about:blank、侧栏当然找不到"）。
+ */
 async function pageWsUrl() {
   for (let i = 0; i < 120; i++) {
     try {
@@ -108,8 +111,8 @@ const pending = new Map();
 ws.onmessage = (ev) => {
   const m = JSON.parse(ev.data);
   if (m.id && pending.has(m.id)) {
-    // ⚠ 交出去的是 **`m.result`**（不是整个消息）—— 不然 `Page.captureScreenshot` 拿到的
-    //   是 `{result:{data}}`，`const { data } = …` 会是 undefined（第一版就这么炸的）。
+    // 注意：交出去的是 **`m.result`**（不是整个消息）—— 不然 `Page.captureScreenshot` 拿到的
+    // 是 `{result:{data}}`，`const { data } = …` 会是 undefined（早期实现就这么炸的）。
     pending.get(m.id)(m.result ?? {});
     pending.delete(m.id);
   }
@@ -160,8 +163,8 @@ await send('Emulation.setDeviceMetricsOverride', {
 // 开面板 → 点侧栏那一条
 await send('Page.navigate', { url: `${new URL(base).origin}/` });
 await sleep(3000);
-// ⚠ 面板可能**自己**就回到了 `#plugin:mcloud` 并把 iframe 装好（它记着上次看的那一页），
-//   这时侧栏那条文字节点已经带着图标、不是叶子节点 ⇒ 先去等 iframe，别一上来就点。
+// 注意：面板可能**自己**就回到了 `#plugin:mcloud` 并把 iframe 装好（它记着上次看的那一页），
+// 这时侧栏那条文字节点已经带着图标、不是叶子节点 ⇒ 先去等 iframe，别一上来就点。
 let frameSrc0 = '';
 for (let i = 0; i < 12; i++) {
   frameSrc0 = String((await ev(`(document.querySelector('iframe')?.getAttribute('src')) || ''`)) || '');

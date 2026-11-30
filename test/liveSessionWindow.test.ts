@@ -1,4 +1,4 @@
-// 直播：按时间窗清池子 + 「谁验的」 + 界面读对袋（2026-11-17 复核的三条）。
+// 直播：按时间窗清池子 + 「谁验的」 + 界面读对袋。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memStore } from '../src/store/memory.ts';
@@ -67,7 +67,7 @@ test('「谁验的」落进池子、能存能读', async () => {
   const back = parsePool(serializePool(pool)).pool;
   const one = back.codes.find((c) => c.value === '云盘AI高效复盘');
   assert.equal(one?.state, 'valid', '已使用也算有效');
-  assert.equal(one?.validatedBy, 'acct-a', '要记下是谁验的（用户口径：记录操作者账号）');
+  assert.equal(one?.validatedBy, 'acct-a', '要记录完成验证的账号');
 });
 
 test('界面读「上一轮领取」要读第一个任务账号的袋（不是当前查看的号）', async () => {

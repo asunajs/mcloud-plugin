@@ -2,12 +2,12 @@
 //
 // 这一层只负责**构造请求与解析响应**（纯函数，除了读会话），状态机在 appTask.ts。
 // 形状来自参考实现 mcloud：
-//   crates/mcloud-upstream/src/app_task_entry.rs
-//   crates/mcloud-upstream/src/app_cloud_outlink.rs
-//   crates/mcloud-upstream/src/mail139.rs
-//   crates/mcloud-tasks/src/app_task.rs（entry_reports / portal_entry / share_first_uploaded）
+// crates/mcloud-upstream/src/app_task_entry.rs
+// crates/mcloud-upstream/src/app_cloud_outlink.rs
+// crates/mcloud-upstream/src/mail139.rs
+// crates/mcloud-tasks/src/app_task.rs（entry_reports / portal_entry / share_first_uploaded）
 //
-// ⚠ 一次调用只发一个请求的纪律不在这里，在状态机：这里只造请求。
+// 注意：一次调用只发一个请求的纪律不在这里，在状态机：这里只造请求。
 
 import { callRawText } from '../client.ts';
 import { parseAuth } from '../auth.ts';
@@ -39,7 +39,7 @@ function accountPhone(deps: TaskDeps): string {
   return parseAuth(loadAuthRaw(deps.store))?.phone ?? '';
 }
 
-// ── 409 / 1005：固定入口 ────────────────────────────────────────────────
+// 409 / 1005：固定入口
 
 /** 新路径：`POST /ycloud/signin/page/doTaskPost`（App 实拍）。 */
 export function entryPostRequest(deps: TaskDeps, marketName: string): BuiltRequest {
@@ -72,7 +72,7 @@ export function entryGetRequest(deps: TaskDeps): BuiltRequest {
   });
 }
 
-// ── 1017 / 604：入口页 ──────────────────────────────────────────────────
+// 1017 / 604：入口页
 
 export const SSO_TOKEN_PLACEHOLDER = '#ssoToken#';
 
@@ -97,7 +97,7 @@ export function portalPageRequest(deps: TaskDeps, url: string): BuiltRequest {
   };
 }
 
-// ── 434：分享外链 ───────────────────────────────────────────────────────
+// 434：分享外链
 
 const OUTLINK_HEADERS: Record<string, string> = {
   caller: 'web',
@@ -181,7 +181,7 @@ export function parseLinkIds(body: string): string[] {
   return [...new Set(out)];
 }
 
-// ── 1020：邮件转存 ──────────────────────────────────────────────────────
+// 1020：邮件转存
 
 const MAIL_UA =
   'Mozilla/5.0 (Linux; Android 14; 22041216C Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36';
@@ -240,9 +240,9 @@ export function parseMailSession(body: string): MailSession | undefined {
 
 function mailHeaders(session: MailSession, extra: Record<string, string> = {}): Record<string, string> {
   return {
-    // ⚠ 参考实现（`mail139.rs` 的 `MailSession::cookie`）是**两枚**：
-    //   `RMKEY=<rmkey>; Os_Sso_Sid=<sid>`。只给 RMKEY 时 `disk:convertPdfFromYunFile`
-    //   回 `FA_INVALID_SESSION User Session Expired`（现场 2026-11-01 自测：1014 卡在这）。
+    // 注意：参考实现（`mail139.rs` 的 `MailSession::cookie`）是**两枚**：
+    // `RMKEY=<rmkey>; Os_Sso_Sid=<sid>`。只给 RMKEY 时 `disk:convertPdfFromYunFile`
+    // 回 `FA_INVALID_SESSION User Session Expired`（故障现场 本地验证：1014 卡在这）。
     Cookie: `RMKEY=${session.rmkey}; Os_Sso_Sid=${session.sid}`,
     'Content-Type': 'application/xml;charset=UTF-8',
     Accept: '*/*',
@@ -313,13 +313,13 @@ export function firstField(body: string, key: string): string | undefined {
     const v = m[1].trim();
     if (v !== '') return v;
   }
-  // ⚠ 键**可能是单引号**：实测 `mbox:searchMessages`（1029 账单）回的是
-  //   `{'code':'S_OK','var':[{'mid':"d4864e…"}]}` —— 键单引号、值双引号混着用。
-  //   只认 `"mid":"…"` 的话，账单那条永远"取不到 mid"（2026-11-01 现场）。
+  // 注意：键**可能是单引号**：验证 `mbox:searchMessages`（1029 账单）回的是
+  // `{'code':'S_OK','var':[{'mid':"d4864e…"}]}` —— 键单引号、值双引号混着用。
+  // 只认 `"mid":"…"` 的话，账单那条永远"取不到 mid"。
   //
-  // ⚠ 但**键和值必须各自配对**：一条 `["']([^"']*)["']` 会在值里带撇号时
-  //   截出半截（`"subject":"it's mine"` → `it`），半截值比取不到更糟 ——
-  //   它会被原样拼进下游请求 URL（评审 2026-11-01）。
+  // 注意：但**键和值必须各自配对**：一条 `["']([^"']*)["']` 会在值里带撇号时
+  // 截出半截（`"subject":"it's mine"` → `it`），半截值比取不到更糟 ——
+  // 它会被原样拼进下游请求 URL（评审）。
   for (const re of [
     new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`, 'i'),
     new RegExp(`'${key}'\\s*:\\s*"([^"]*)"`, 'i'),
@@ -336,10 +336,10 @@ export function firstField(body: string, key: string): string | undefined {
 
 /** 邮箱族 `{code, summary}`：`S_OK` 才算成。 */
 export function mailCode(body: string): { ok: boolean; code: string; summary: string } {
-  // ⚠ 邮箱那一族**不全是标准 JSON**：实测 `mbox:getComposeId` 回的是
-  //   `{'code':'S_OK','var':'…'}` —— **单引号**。`JSON.parse` 直接抛 ⇒ 以前报
-  //   "响应不是 JSON"（2026-11-01 自测：1004 一直卡在"取不到 composeId"）。
-  //   所以先按标准 JSON 试，失败再按单引号那份兜。
+  // 注意：邮箱那一族**不全是标准 JSON**：验证 `mbox:getComposeId` 回的是
+  // `{'code':'S_OK','var':'…'}` —— **单引号**。`JSON.parse` 直接抛 ⇒ 以前报
+  // "响应不是 JSON"。
+  // 所以先按标准 JSON 试，失败再按单引号那份兜。
   const tryParse = (t: string): { code?: unknown; summary?: unknown } | undefined => {
     try {
       return JSON.parse(t) as { code?: unknown; summary?: unknown };
@@ -347,15 +347,15 @@ export function mailCode(body: string): { ok: boolean; code: string; summary: st
       return undefined;
     }
   };
-  // ⚠ **不要** `body.replace(/'/g,'"')` 上来就全局换：值里本来就有撇号时
-  //   （`{'code':'S_OK','summary':"can't"}`）会把合法体整成非法 JSON，
-  //   然后一次撇号就把 `S_OK` 说成"不是 JSON"（评审 2026-11-01 实测）。
-  //   单引号那一支改成**按字段抽**（与 `firstField` 同一手法，原文原样留在 summary）。
+  // 注意：**不要** `body.replace(/'/g,'"')` 上来就全局换：值里本来就有撇号时
+  // （`{'code':'S_OK','summary':"can't"}`）会把合法体整成非法 JSON，
+  // 然后一次撇号就把 `S_OK` 说成"不是 JSON"（评审 验证）。
+  // 单引号那一支改成**按字段抽**（与 `firstField` 同一手法，原文原样留在 summary）。
   const v = tryParse(body);
   if (v !== undefined) {
     const code = typeof v.code === 'string' ? v.code : String(v.code ?? '');
-    // ⚠ 只认 `S_OK`（参考实现 `is_ok` 逐字就是它）。以前还收 `0000`，
-    //   那会让一个没验证过的码被当成"成了"（评审 2026-11-01）。
+    // 注意：只认 `S_OK`（参考实现 `is_ok` 逐字就是它）。以前还收 `0000`，
+    // 那会让一个没验证过的码被当成"成了"（评审）。
     return { ok: code === 'S_OK', code, summary: typeof v.summary === 'string' ? v.summary : '' };
   }
   const loose = /['"]?code['"]?\s*:\s*['"]([^'"]*)['"]/i.exec(body)?.[1];
@@ -373,7 +373,7 @@ export function newCguid(): string {
 }
 
 
-// ── 609 / 1028：AI 助手 ────────────────────────────────────────────────
+// 609 / 1028：AI 助手
 
 const AI_CHAT_URL = 'https://ai.yun.139.com/api/outer/assistant/chat/v2/add';
 const AI_STATUS_URL = 'https://m.mcloud.139.com/ycloud/signin/public/getUserTaskAndCloudStatusExternal';
@@ -438,9 +438,9 @@ export function deriveAiAuth(t: AiToken):
   } catch {
     return undefined;
   }
-  // ⚠ 解出来必须是**11 位数字**（中国大陆手机号）。DES 的填充去掉之后如果还剩
-  //   乱码（错钥/坏填充），拼进 `Authorization` 只会换来一个"鉴权失败"，
-  //   而那时我们连"是解不出来"还是"上游不认"都分不清（评审 2026-11-01）。
+  // 注意：解出来必须是**11 位数字**（中国大陆手机号）。DES 的填充去掉之后如果还剩
+  // 乱码（错钥/坏填充），拼进 `Authorization` 只会换来一个"鉴权失败"，
+  // 而那时插件连"是解不出来"还是"上游不认"都分不清（评审）。
   if (!/^\d{11}$/.test(phone)) return undefined;
   const authorization = `Basic ${toBase64(utf8(`mobile:${phone}:${t.token}`))}`;
   return { phone, authorization, userDomainId: t.userDomainId ?? '' };
@@ -542,12 +542,13 @@ export function aiChatRequest(auth: string, userId: string, message: string): Bu
   };
 }
 
-/** SSE：收 `flowResult.outContent` / `outContent`，事件数为 0 视为没成。
- *
- *  ⚠ 顺手把 `code` / `message` 也带出来：现场 2026-11-01 只印得出
- *  「events=1」——那条事件里到底是什么（审核拦截 / 配额 / 参数错）**一个字都没有**，
- *  等于把最该看的那一格丢了。Rust 那边（`ai_cloud.rs` 的 `SseChat`）留了
- *  `last_code` / `last_message`，这里照抄。 */
+/**
+ * SSE：收 `flowResult.outContent` / `outContent`，事件数为 0 视为没成。
+ * 注意：同时把 `code` / `message` 也带出来：故障现场 只印得出
+ * 「events=1」——那条事件里到底是什么（审核拦截 / 配额 / 参数错）**一个字都没有**，
+ * 等于把最该看的那一格丢了。Rust 那边（`ai_cloud.rs` 的 `SseChat`）留了
+ * `last_code` / `last_message`，这里照抄。
+ */
 export function parseSse(body: string): {
   events: number;
   text: string;
@@ -587,7 +588,7 @@ export function parseSse(body: string): {
 }
 
 
-// ── 107：云笔记 ────────────────────────────────────────────────────────
+// 107：云笔记
 
 const NOTE_AUTH_URL = 'https://note.mcloud.139.com/noteServer/api/authTokenRefresh.do';
 const MNOTE = 'https://mnote.caiyun.feixin.10086.cn';
@@ -622,10 +623,11 @@ export function parseNoteHeaders(body: string): Record<string, string> | undefin
   }
 }
 
-/** 建笔记的**成败判据**：回包里有没有 `noteid`。
- *
- *  ⚠ 鉴权不对时上游照样回 200，正文是个**空模板**（`{"noteid":"","title":"",…}`，
- *  2026-11-12 实测）—— 所以"HTTP 200"完全不能当成功。 */
+/**
+ * 建笔记的**成败判据**：回包里有没有 `noteid`。
+ * 注意：鉴权不对时上游照样回 200，正文是个**空模板**（`{"noteid":"","title":"",…}`，
+ * 验证）—— 所以"HTTP 200"完全不能当成功。
+ */
 export function parseNoteCreated(body: string): string | undefined {
   try {
     const v = JSON.parse(body) as { noteid?: unknown; result?: { noteid?: unknown } };
@@ -698,7 +700,7 @@ export function noteDeleteRequest(noteId: string, headers: Record<string, string
   };
 }
 
-// ── 472 / 473：邮箱活跃 ─────────────────────────────────────────────────
+// 472 / 473：邮箱活跃
 
 export function mailAutologinRequest(session: MailSession): BuiltRequest {
   return {
@@ -718,14 +720,14 @@ export function marketClickRequest(taskId: number, marketname: string): BuiltReq
   };
 }
 
-// ── 1004：发邮件 ────────────────────────────────────────────────────────
+// 1004：发邮件
 
-/** PE 活跃上报（`eventType "3"` = 发邮件）—— 参考实现的 `report_pe_send_mail`。
- *
- *  ⚠ 参考实现把体 **gzip** 了（OS 字节 19）再发。我们发**明文 JSON**：
- *  2026-11-01 实测同一个口（同 `Authorization`、同 body）明文回 `{"code":"S_OK"}`，
- *  而我们的 `BuiltRequest.body` 是**字符串**、宿主按 UTF-8 编码 —— 二进制 gzip
- *  塞进去会被改字节。等哪天真需要压缩再给 transport 加二进制通道，别在这里硬塞。
+/**
+ * PE 活跃上报（`eventType "3"` = 发邮件）—— 参考实现的 `report_pe_send_mail`。
+ * 注意：参考实现把体 **gzip** 了（OS 字节 19）再发。插件发**明文 JSON**：
+ * 2026-11-01 验证同一个口（同 `Authorization`、同 body）明文回 `{"code":"S_OK"}`，
+ * 而插件的 `BuiltRequest.body` 是**字符串**、宿主按 UTF-8 编码 —— 二进制 gzip
+ * 塞进去会被改字节。等哪天真需要压缩再给 transport 加二进制通道，别在这里硬塞。
  */
 export function peActiveReportRequest(session: MailSession, cguid: string, nowMs: number): BuiltRequest {
   const p = (n: number): string => String(n).padStart(2, '0');
@@ -794,7 +796,7 @@ export function parseComposeId(body: string): string | undefined {
     }
     return undefined;
   };
-  // 标准 JSON 先试；`mbox:getComposeId` 实测回的是**单引号**的 `{'code':'S_OK','var':'…'}`。
+  // 标准 JSON 先试；`mbox:getComposeId` 验证回的是**单引号**的 `{'code':'S_OK','var':'…'}`。
   for (const t of [body, body.replace(/'/g, '"')]) {
     try {
       const v = JSON.parse(t) as { var?: unknown };
@@ -839,7 +841,7 @@ export function composeMailRequest(session: MailSession, mail: ComposeMail): Bui
   };
 }
 
-// ── 585 / 618：AI 相机 ─────────────────────────────────────────────────
+// 585 / 618：AI 相机
 
 const AI_RECOGNIZE_URL = 'https://ai.yun.139.com/api/image/aiRecognize';
 const AI_CAMERA_BASE64 =
@@ -989,7 +991,7 @@ export function convertPdfRequest(
 }
 
 
-// ── 1029：我的账单 ──────────────────────────────────────────────────────
+// 1029：账单
 
 export function billPageRequest(session: MailSession, cguid: string): BuiltRequest {
   return {

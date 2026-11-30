@@ -2,18 +2,18 @@
 //
 // 协议（来自 `crates/mcloud-crypto/src/sign.rs` 的模块文档，不是猜的）：
 //
-//   data = salt + id + timestamp + nonce + other + salt
-//   sign = MD5(data)           // 小写 hex
+// data = salt + id + timestamp + nonce + other + salt
+// sign = MD5(data) // 小写 hex
 //
 // 盐值只有两个，未知 key 回落到 1（对齐原实现的 `|| SALT_MAP[1]`）。
 //
-// ⚠ 这里有一个**必须照抄**的细节：`timestamp` 以**字符串**参与拼接。
+// 注意：这里有一个**必须照抄**的细节：`timestamp` 以**字符串**参与拼接。
 // 原实现在注释里写了理由（避免 i64 / f64 的格式化差异）；JS 这边同理 ——
 // `String(1700000000000)` 与浮点格式化不是一回事，中途过一遍 number 只是多一次
 // 「可能不一致」的机会。所以本文件里 timestamp 全程是字符串，不做数值运算。
 //
 // 复刻的验收方式见 test/sign.test.ts：断言的是**公式本身**
-// （salt 包裹两次、other 在尾盐之前、盐表回落），而不是「跟我自己算的一样」。
+// （salt 包裹两次、other 在尾盐之前、盐表回落），而不是「跟插件自身算的一样」。
 
 import { md5Hex } from '../crypto/index.ts';
 
@@ -23,7 +23,7 @@ export const SALT_MAP: ReadonlyArray<readonly [number, string]> = [
   [2, 'sekaMdYYLIZfbCfm'],
 ];
 
-/** 取盐值；未知 key 回落第一个（上游行为，不是我们的选择）。 */
+/** 取盐值；未知 key 回落第一个（上游行为，不是插件的选择）。 */
 export function saltFor(saltKey: number): string {
   return saltKey === 2 ? SALT_MAP[1]![1] : SALT_MAP[0]![1];
 }

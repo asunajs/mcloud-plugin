@@ -1,13 +1,13 @@
 // 直播侧「门」的**协议层**（`/cmlive` 那一族）。
 //
-// 这一族与签到族/小红花族最要紧的差别，就是那个**第三套信封**：
+// 该协议族与签到族/小红花族最要紧的差别，就是那个**第三套信封**：
 // `{rtnCode: "0", rtnMsg, object}` —— 码是**字符串**、数据键叫 `object`。
 // 所以这里守的头号断言是：**数字码必须解析失败**（那是刻意留的报警灯，
 // 不是兼容性问题）。剩下的都是照 mcloud 实拍钉的判据：
-//   · 房间嵌在 `dataList[].room` 里（不是 `dataList[].id`）
-//   · `dataList: null` 是合法的"这个页签没有房间"
-//   · 门 = `status == 1` **且** 昵称**精确相等**（实拍里有「福建移动」这种 status=1 的）
-//   · 两个页签的同一间房要按 id 去重（先出现的赢）
+// · 房间嵌在 `dataList[].room` 里（不是 `dataList[].id`）
+// · `dataList: null` 是合法的"这个页签没有房间"
+// · 门 = `status == 1` **且** 昵称**精确相等**（实拍里有「福建移动」这种 status=1 的）
+// · 两个页签的同一间房要按 id 去重（先出现的赢）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -60,7 +60,7 @@ function roomsBody(entries: Record<string, unknown>[]): string {
   return cmlive({ dataList: entries });
 }
 
-// ── 信封 ──────────────────────────────────────────────────────────────
+// 信封
 
 test('信封：字符串码 `"0"` 才是成功；`rtnMsg` 缺了也不影响', async () => {
   const p = parseCmlive(cmlive({ a: 1 }));
@@ -87,7 +87,7 @@ test('信封：失败时 `cmliveLine` 带上游原话（rtnCode + rtnMsg）', as
   assert.equal(cmliveLine(p.value!), 'rtnCode=1001（登录态失效）');
 });
 
-// ── 请求构造 ──────────────────────────────────────────────────────────
+// 请求构造
 
 test('① 换 SSO 用的是**直播侧的** toSourceId（017027，不是签到的 001005）', async () => {
   const req = gateSpecTokenRequest('Basic xxx');
@@ -125,15 +125,15 @@ test('② `object` **就是那串 JWT 本身**（不是包着它的对象）', a
 
 test("TLS：cmlive 那两枪带 `tls:'native'`，而 SSO 那枪**不带**", async () => {
   // 判据来自 2026-10-14 实机（docs/findings.md F-030/F-031）：
-  //   `v.cmcc-cs.cn` **只给 CBC 套件**（ECDHE-RSA-AES128-SHA），rustls 不实现 CBC
-  //   ⇒ 凡是打这个主机的请求都必须走平台 TLS（面板 `legacy-tls` + `tls:"native"`）。
-  //   而 `user-njs.yun.139.com` 是现代套件（TLS 1.3，实测）—— **它不该带**：
-  //   带了会在没编那个 feature 的宿主上直接报错，白搭一次失败。
+  // `v.cmcc-cs.cn` **只给 CBC 套件**（ECDHE-RSA-AES128-SHA），rustls 不实现 CBC
+  // ⇒ 凡是打这个主机的请求都必须走平台 TLS（面板 `legacy-tls` + `tls:"native"`）。
+  // 而 `user-njs.yun.139.com` 是现代套件（TLS 1.3，验证）—— **它不该带**：
+  // 带了会在没编那个 feature 的宿主上直接报错，白搭一次失败。
   assert.equal(cmpassLoginRequest('SSO-1').tls, 'native');
   assert.equal(tabContentListRequest(127, 'JWT').tls, 'native');
   assert.equal(tabContentListRequest(129, 'JWT').tls, 'native');
   assert.equal(gateSpecTokenRequest('Basic xxx').tls, undefined);
-  // ⚠ 主机判据是**同一个常量**：换主机必须同时换这一处，否则"只给 CBC"那个事实会被忘掉
+  // 注意：主机判据是**同一个常量**：换主机必须同时换这一处，否则"只给 CBC"那个事实会被忘掉
   assert.ok(cmpassLoginRequest('SSO-1').url.startsWith(BASE_CMLIVE));
   assert.ok(!gateSpecTokenRequest('Basic xxx').url.startsWith(BASE_CMLIVE));
 });
@@ -166,7 +166,7 @@ test('头：没有票时**不发**空的 Authorization（空串比"没有这一�
   assert.equal(cmliveHeaders('')['authorization'], undefined);
 });
 
-// ── 房间解析 ──────────────────────────────────────────────────────────
+// 房间解析
 
 test('解析：房间嵌在 `dataList[].room` 里 —— `dataList[].id` **不是**房间 id', async () => {
   const body = cmlive({
@@ -214,7 +214,7 @@ test('解析：没有 `room` 的那一层（活动/视频包装）跳过，不�
   assert.deepEqual(p.value, []);
 });
 
-// ── 门的判据 ──────────────────────────────────────────────────────────
+// 门的判据
 
 test('门：**两个条件都要** —— status==1 且昵称精确相等', async () => {
   const rooms: LiveRoom[] = [
@@ -264,7 +264,7 @@ test('桥到池：`toProbeRooms` 丢掉不参与判据的字段（channelId 就�
   assert.equal('channelId' in probes[0]!, false);
 });
 
-// ── 人话 ──────────────────────────────────────────────────────────────
+// 人话
 
 test('人话：门开/没开/开着的不是他 —— **三种都要说得出来**', async () => {
   const live = (nick: string, id: number): LiveRoom => ({

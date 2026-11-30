@@ -1,44 +1,44 @@
 // 「待领取奖品」的**领取链**（云朵中心 → 待领取，`National_Getprize`）。
 //
 // 端点与字段来自 2026-10-31 的实拍（`../mcloud-capture`）：
-//   · 成文：`mcloud/upstream/h5-getprize-claim.md`（四段状态机、错误码、滑块几何）
-//   · 原始：`mcloud/capture/app-getprize-samples.txt`（三笔 `code:0`，`flag` 由 1 翻 2）
+// · 成文：`mcloud/upstream/h5-getprize-claim.md`（四段状态机、错误码、滑块几何）
+// · 原始：`mcloud/capture/app-getprize-samples.txt`（三笔 `code:0`，`flag` 由 1 翻 2）
 //
 // ```text
 // getUserPrizeLogPageV2 (flag=1 待领取，**旧口**、不传市场)
-//   └─► receivePrizeDetailsV2 (详情：prizetype / verifycode / sms / exchangeCode …)
-//        └─► getSlidePuzzle (POST {}：picture=JPEG 680×400、puzzle=PNG 96×400 竖切片)
-//             └─► sendPrizeSms {oid, puzzleOffset, app:0}      ← 触发验证码短信
-//                  └─► acceptPrizeV2 {oid, smsCode, deviceId, …} ← 真正领取
+// └─► receivePrizeDetailsV2 (详情：prizetype / verifycode / sms / exchangeCode …)
+// └─► getSlidePuzzle (POST {}：picture=JPEG 680×400、puzzle=PNG 96×400 竖切片)
+// └─► sendPrizeSms {oid, puzzleOffset, app:0} ← 触发验证码短信
+// └─► acceptPrizeV2 {oid, smsCode, deviceId, …} ← 真正领取
 // ```
 //
-// # 四个"照实拍、不顺手改"的决定
+// # 四个"照实拍、不同时改"的决定
 //
 // ① **列表只用旧口**（`prizeApi/checkPrize/getUserPrizeLogPageV2`，不传市场）。
-//    2026-10-24 真机实测：官方「奖品（待领取）」页用的就是它，110 条 / 13 个活动；
-//    而云朵中心那个 H5 自己的新口（`signin/public/record`）**只覆盖 `sign_in_3_ex` 一个市场**
-//    —— 算力大作战那笔在新口里根本不存在。领取页要"把能领的都列出来"，所以用旧口。
-//    ⚠ 两个口的字段名不一样：旧口是 `oId`，新口是 `oid`（同一份数据的两种拼法）。
+// 验证：官方「奖品（待领取）」页用的就是它，110 条 / 13 个活动；
+// 而云朵中心那个 H5 自己的新口（`signin/public/record`）**只覆盖 `sign_in_3_ex` 一个市场**
+// —— 算力大作战那笔在新口里根本不存在。领取页要"把能领的都列出来"，所以用旧口。
+// 注意：两个口的字段名不一样：旧口是 `oId`，新口是 `oid`（同一份数据的两种拼法）。
 //
 // ② **不预先调 `queryAcceptExt`**。实拍里页面**没发**这一条（静态调用点被 `T.value` 短路），
-//    三笔领取都是"详情 → 取滑块 → 发短信"。我们照**跑通的那条路**走；
-//    `queryAcceptExt` 的 `smsFlag` 语义（`1` ⇒ 要滑块）没被实拍证实，不拿它做闸。
+// 三笔领取都是"详情 → 取滑块 → 发短信"。插件照**成功执行的那条路**走；
+// `queryAcceptExt` 的 `smsFlag` 语义（`1` ⇒ 要滑块）没被实拍证实，不拿它做闸。
 //
 // ③ **滑块必须本地算出来**。`getSlidePuzzle.puzzleLeft` 恒为 `null`，服务端不给答案；
-//    而 `sendPrizeSms` 的 `puzzleOffset` 是必填。算法值与人工值差 9px 仍被接受（实拍），
-//    第三笔用算法值 `526` 直接通过 —— 所以"算出来就发、算不出来就不发"。
-//    ⚠ 底图 `picture` 是 **JPEG**（不是 PNG）⇒ 这里要 `jpeg` 解码器。
+// 而 `sendPrizeSms` 的 `puzzleOffset` 是必填。算法值与人工值差 9px 仍被接受（实拍），
+// 第三笔用算法值 `526` 直接通过 —— 所以"算出来就发、算不出来就不发"。
+// 注意：底图 `picture` 是 **JPEG**（不是 PNG）⇒ 这里要 `jpeg` 解码器。
 //
 // ④ **短信验证码是 `MD5(用户输入的码)`（32 位小写 hex）**，只有 `prizetype` 为
-//    `1028` / `1029` 时发明文。这条是静态分支 + 三笔实拍一致，别"统一明文"。
+// `1028` / `1029` 时发明文。这条是静态分支 + 三笔实拍一致，别"统一明文"。
 //
 // # 没做的事（都写清楚，不假装做了）
 //
 // · `sendSpaceGiftPrize`（空间礼包那一发）实拍**没触发**，不作为领取成功的一部分。
 // · `deviceId`：实拍三笔都是同一个 **84 字符 base64**，来自 App 客户端档案；
-//   生成规则未核。我们用会话里那个 H5 `deviceId`（`B…`，与 `receiveV3` / `exchangeV3`
-//   同源）。两者格式不同 —— 第一次真跑的读数才算数；若被服务端拒，读数会指出是哪一档。
-// · 领奖成功后的"已领取"状态只来自**本页的缓存摘除** + 服务端 `flag` 复查（下一趟列表）。
+// 生成规则未核。插件用会话里那个 H5 `deviceId`（`B…`，与 `receiveV3` / `exchangeV3`
+// 同源）。两者格式不同 —— 第一次真跑的读数才算数；若被服务端拒，读数会指出是哪一档。
+// · 领奖成功后的"已领取"状态只来自**本页的缓存摘除** + 服务端 `flag` 复查（后续运行列表）。
 
 import { md5Hex } from '../../crypto/index.ts';
 import { callOnce, mergeCookieJar } from '../client.ts';
@@ -53,13 +53,13 @@ import { jwtFresh, loadAuthRaw } from '../sessionExchange.ts';
 import { FALLBACK_RECIPE } from '../h5session.ts';
 import { depsNowMs, hostBase, sessionHeaders } from './base.ts';
 
-/** 这一族的页面常量：`activityid` 跟它走（实拍里服务端不拿它做鉴权/路由，但没理由不发）。 */
+/** 该协议族的页面常量：`activityid` 跟它走（实拍里服务端不拿它做鉴权/路由，但没理由不发）。 */
 export const PRIZE_ACTIVITY = 'National_Getprize';
 /** 取详情/滑块/发码/领取都从这一页发起。 */
 export const PRIZE_REFERER = 'https://m.mcloud.139.com/portal/cloudItem/index.html?path=getPrize&sourceid=1000';
 /** `acceptPrizeV2` 的 `source`：实拍恒 `"1000"`（与页面 URL 的 `sourceid` 同值）。 */
 export const PRIZE_SOURCE = '1000';
-/** 列表一页要多少条。官方页面用 4；参考实现用 100 实测能拿到 110 条 ⇒ 取 100 少跑几趟。 */
+/** 列表一页要多少条。官方页面用 4；参考实现用 100 验证能拿到 110 条 ⇒ 取 100 少跑几趟。 */
 export const PRIZE_LIST_PAGE_SIZE = 100;
 /** 最多翻 3 页（待领取本来就少；翻不到底就如实标 `hasMore`，不静默截断）。 */
 export const PRIZE_LIST_MAX_PAGES = 3;
@@ -67,7 +67,7 @@ export const PRIZE_LIST_MAX_PAGES = 3;
 export const PRIZE_CACHE_TTL_MS = 60_000;
 /** 同一件两次发码的最小间隔。上游有"获取验证码频繁"（1001），本地先生效一层。 */
 export const CLAIM_SMS_COOLDOWN_MS = 60_000;
-/** 验证码有效期（我们自己的窗口）。超过就不再拿旧单去确认 —— 让用户重新发。 */
+/** 验证码有效期（插件自身的窗口）。超过就不再拿旧单去确认 —— 让用户重新发。 */
 export const CLAIM_STATE_TTL_MS = 15 * 60_000;
 
 /** 账本键：列表缓存（按账号）。 */
@@ -114,7 +114,6 @@ export interface PrizeItem {
 export interface PrizeListResult {
   /** `flag === 1` 的那些（已领取/未知档不进来）。 */
   items: PrizeItem[];
-  /** 翻到的记录总数（含已领取的），用于说清"扫了多少条"。 */
   scanned: number;
   /** 上游给的总条数（没给就没有）。 */
   totalCount?: number | undefined;
@@ -150,11 +149,12 @@ const num = (v: unknown): number | undefined => {
 const str = (v: unknown): string | undefined =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
 
-/** 手机号**自己再脱敏一层**。
- *
- *  ⚠ 上游的 `servNumber` 实拍是掩码（`138***8000`），但"上游会脱敏"不是我们的
- *  安全边界：哪天它改成明文，界面就会把一个完整手机号显示出来。所以这里再判一次：
- *  整串是 11 位手机号（或只带分隔符）就换成 `1****xxxx`；已经带 `*` 的原样留。 */
+/**
+ * 手机号**自己再脱敏一层**。
+ * 注意：上游的 `servNumber` 实拍是掩码（`138****3800`），但"上游会脱敏"不是插件的
+ * 安全边界：哪天它改成明文，界面就会把一个完整手机号显示出来。所以这里再判一次：
+ * 整串是 11 位手机号（或只带分隔符）就换成 `1****xxxx`；已经带 `*` 的原样留。
+ */
 export function maskPhoneLike(raw: string | undefined): string | undefined {
   const v = (raw ?? '').trim();
   if (v === '') return undefined;
@@ -172,7 +172,7 @@ const bareBase64 = (v: string): string => {
   return at >= 0 ? v.slice(at + 'base64,'.length) : v;
 };
 
-/** 一次请求：带签名/会话头、并把响应顺手给的 cookie 并回会话。 */
+/** 一次请求：带签名/会话头、并把响应同时给的 cookie 并回会话。 */
 async function sendOnce(
   deps: PrizeDeps,
   spec: {
@@ -194,15 +194,15 @@ async function sendOnce(
     contentType: spec.contentType,
     referer: PRIZE_REFERER,
     showLoading: SHOW_LOADING,
-    // ⚠ 逐接口：只有 `acceptPrizeV2` 实拍带 `isdeviceid: true`
+    // 注意：逐接口：只有 `acceptPrizeV2` 实拍带 `isdeviceid: true`
     isDeviceId: spec.isDeviceId ?? false,
     saltKey: 1,
     marketName: PRIZE_ACTIVITY,
     session: session ? sessionHeaders(session) : {},
   });
-  // ⚠ 凭据**不在这里塞**（2026-11-27 改成结构性方案）：由 `transportForAccount()`
-  //   把整条请求的账号头清干净、只注入本账号那份，`authorizeRequest` 那层再带一道闸门。
-  //   ⇒ 不依赖"调用方记得塞票"，串号发不出去。
+  // 注意：凭据**不在这里塞**：由 `transportForAccount()`
+  // 把整条请求的账号头清干净、只注入本账号那份，`authorizeRequest` 那层再带一道闸门。
+  // ⇒ 不依赖"调用方记得塞票"，串号发不出去。
   const res = await callOnce(deps.transport, req);
   if (res.setCookies.length > 0 && session !== null) {
     saveSession(
@@ -216,11 +216,12 @@ async function sendOnce(
   return res;
 }
 
-/** 上游的业务码 → 人话。
- *
- *  ⚠ 表里大部分是**静态码表**（页面 bundle 里抄的），三笔实拍只撞到 `0`。
- *  所以这里的作用是"撞到时别只甩数字"，不是"已经证实过的判据"。
- *  出处：`../mcloud-capture/mcloud/upstream/h5-getprize-claim.md` §6。 */
+/**
+ * 上游的业务码 → 人话。
+ * 注意：表里大部分是**静态码表**（页面 bundle 里抄的），三笔实拍只撞到 `0`。
+ * 所以这里的作用是"撞到时别只甩数字"，不是"已经证实过的判据"。
+ * 出处：`../mcloud-capture/mcloud/upstream/h5-getprize-claim.md` §6。
+ */
 export function prizeCodeText(code: number, msg?: string | undefined): string {
   const raw = (msg ?? '').trim();
   switch (code) {
@@ -296,7 +297,7 @@ async function readListPage(deps: PrizeDeps, page: number): Promise<{
 function toItem(raw: unknown): { item: PrizeItem; flag: number } | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
-  // ⚠ 旧口是 `oId`、新口是 `oid` —— 两个都认（同一份数据的两种拼法）
+  // 注意：旧口是 `oId`、新口是 `oid` —— 两个都认（同一份数据的两种拼法）
   const oidRaw = o['oId'] ?? o['oid'];
   const oid =
     typeof oidRaw === 'number' && Number.isFinite(oidRaw)
@@ -329,11 +330,12 @@ function expireRank(item: PrizeItem): number {
   return Number.isFinite(ms) ? ms : Number.MAX_SAFE_INTEGER;
 }
 
-/** 读**全部待领取**（旧口翻页）。
- *
- *  `failed` 与 `items` 可以同时有：第 2 页挂了，第 1 页的结果照样给，并说清"少读了哪一页"。
- *  完全不吞失败 —— 混成一句"没有待领取"会让一次网络/鉴权失败看起来像"这个号没奖品"，
- *  而奖品是会过期的（参考实现 `prize-records.ts` 的同一句话）。 */
+/**
+ * 读**全部待领取**（旧口翻页）。
+ * `failed` 与 `items` 可以同时有：第 2 页挂了，第 1 页的结果照样给，并说清"少读了哪一页"。
+ * 完全不吞失败 —— 混成一句"没有待领取"会让一次网络/鉴权失败看起来像"这个号没奖品"，
+ * 而奖品是会过期的（参考实现 `prize-records.ts` 的同一句话）。
+ */
 export async function readPendingPrizes(deps: PrizeDeps): Promise<PrizeListResult> {
   const map = new Map<string, PrizeItem>();
   let scanned = 0;
@@ -382,7 +384,7 @@ export async function readPendingPrizes(deps: PrizeDeps): Promise<PrizeListResul
   };
 }
 
-// ── 缓存（按账号）────────────────────────────────────────────────────────
+// 缓存（按账号）────────────────────────────────────────────────────────
 
 export function loadPrizeCache(store: Pick<Store, 'getState'>): PrizeCache | null {
   const raw = store.getState(STATE_PRIZE_CACHE);
@@ -411,7 +413,7 @@ export function savePrizeCache(
   store.setState(STATE_PRIZE_CACHE, JSON.stringify({ atMs: nowMs, list }), nowIso);
 }
 
-/** 领取成功后把这一件从缓存里摘掉（不重打上游；下一趟列表会以服务端为准）。 */
+/** 领取成功后把这一件从缓存里摘掉（不重打上游；后续运行列表会以服务端为准）。 */
 export function dropCachedPrize(
   store: Pick<Store, 'getState' | 'setState'>,
   oid: string,
@@ -424,7 +426,7 @@ export function dropCachedPrize(
   savePrizeCache(store, { ...cache.list, items }, cache.atMs, nowIso);
 }
 
-// ── 进行中的那一单 ───────────────────────────────────────────────────────
+// 进行中的那一单
 
 export function loadClaimState(store: Pick<Store, 'getState'>): PrizeClaimState | null {
   const raw = store.getState(STATE_PRIZE_CLAIM);
@@ -460,13 +462,15 @@ function clearClaimState(store: Pick<Store, 'setState'>, nowIso: string): void {
   store.setState(STATE_PRIZE_CLAIM, '', nowIso);
 }
 
-// ── 领取：第一段（详情 → 滑块 → 发短信）──────────────────────────────────
+// 领取：第一段（详情 → 滑块 → 发短信）──────────────────────────────────
 
 export interface ClaimStartResult {
   ok: boolean;
   note: string;
-  /** `true` = **没拿到回应**（网络超时/断了），不知道上游做没做。
-   *  界面不能说"没发出去"，也不能当成功 —— 见 `startPrizeClaim` 里那一支。 */
+  /**
+ * `true` = **没拿到回应**（网络超时/断了），不知道上游做没做。
+ * 界面不能说"没发出去"，也不能当成功 —— 见 `startPrizeClaim` 里那一支。
+ */
   unknown?: boolean | undefined;
   phone?: string | undefined;
   name?: string | undefined;
@@ -478,12 +482,13 @@ export interface ClaimStartResult {
   confidence?: number | undefined;
 }
 
-/** 开始领取一件：读详情 → 取滑块题面并本地解 → 发短信。
- *
- *  ⚠ 这一枪**会发短信**（移动云盘发到这个号上）。所以：
- *   · 只在用户点「领取」时调用（不是页面打开就发）；
- *   · 同一件 60 秒内不重发（本地闸，别让上游回 1001）；
- *   · 失败时**不发**下一枪（滑块算不出来就不发 —— 和兑换那条同一个口径）。 */
+/**
+ * 开始领取一件：读详情 → 取滑块题面并本地解 → 发短信。
+ * 注意：这一枪**会发短信**（移动云盘发到这个号上）。所以：
+ * · 只在用户点「领取」时调用（不是页面打开就发）；
+ * · 同一件 60 秒内不重发（本地闸，别让上游回 1001）；
+ * · 失败时**不发**下一枪（滑块算不出来就不发 —— 和兑换那条同一个口径）。
+ */
 export async function startPrizeClaim(
   deps: PrizeDeps,
   item: PrizeItem,
@@ -537,7 +542,7 @@ export async function startPrizeClaim(
     dropCachedPrize(deps.store, item.oid, deps.nowIso);
     return { ok: false, note: '这件已经领过了（移动云盘说已兑换）—— 刷新一下列表' };
   }
-  // ⚠ `prizetype` 实拍是**数字**（1035 / 1057），不是字符串 —— 别只认 string
+  // 注意：`prizetype` 实拍是**数字**（1035 / 1057），不是字符串 —— 别只认 string
   const ptRaw = info['prizetype'] ?? info['prizeType'];
   const prizetype =
     typeof ptRaw === 'number' && Number.isFinite(ptRaw) ? String(ptRaw) : str(ptRaw);
@@ -607,10 +612,10 @@ export async function startPrizeClaim(
     contentType: 'application/json',
   });
   if (sms.env === undefined) {
-    // ⚠ **没拿到回应 ≠ 没做**：这一枪可能已经在服务端生效（短信真发出去了）。
-    //   所以：① 落一单（带 `sentAtMs`）—— 用户若真收到码，还能直接填；
-    //        ② 返回 `unknown`，界面要把这句话说清，而不是报"没发出去"；
-    //        ③ 60 秒冷却同时生效，别连点重发。
+    // 注意：**没拿到回应 ≠ 没做**：这一枪可能已经在服务端生效（短信真发出去了）。
+    // 所以：① 落一单（带 `sentAtMs`）—— 用户若真收到码，还能直接填；
+    // ② 返回 `unknown`，界面要把这句话说清，而不是报"没发出去"；
+    // ③ 60 秒冷却同时生效，别连点重发。
     saveClaimState(
       deps.store,
       { oid: item.oid, prizeId: item.prizeId, marketId: item.marketId, name, phone, prizetype, sentAtMs: nowMs },
@@ -661,7 +666,7 @@ export async function startPrizeClaim(
   };
 }
 
-// ── 领取：第二段（提交验证码）──────────────────────────────────────────────
+// 领取：第二段（提交验证码）──────────────────────────────────────────────
 
 export interface ClaimConfirmResult {
   ok: boolean;
@@ -675,10 +680,11 @@ export interface ClaimConfirmResult {
   link?: string | undefined;
 }
 
-/** 用验证码确认领取。
- *
- *  ⚠ 状态来自 `startPrizeClaim` 落的那一单：**没发过短信就不许确认**（否则拿旧单
- *  或别人的单去撞，只会换回一个看不懂的错误码）。 */
+/**
+ * 用验证码确认领取。
+ * 注意：状态来自 `startPrizeClaim` 落的那一单：**没发过短信就不许确认**（否则拿旧单
+ * 或别人的单去撞，只会换回一个看不懂的错误码）。
+ */
 export async function confirmPrizeClaim(
   deps: PrizeDeps,
   oid: string,
@@ -727,8 +733,8 @@ export async function confirmPrizeClaim(
     isDeviceId: true,
   });
   if (res.env === undefined) {
-    // ⚠ 写请求没有幂等键：超时/断连时**这一单可能已经成功**。
-    //   所以清掉手里的 code 状态（不许拿同一个码再撞），让用户去刷新列表看结果。
+    // 注意：写请求没有幂等键：超时/断连时**这一单可能已经成功**。
+    // 所以清掉手里的 code 状态（不许拿同一个码再撞），让用户去刷新列表看结果。
     clearClaimState(deps.store, deps.nowIso);
     return {
       ok: false,
@@ -779,16 +785,15 @@ export async function confirmPrizeClaim(
   return { ok: false, note: prizeCodeText(code0, env.message), code: code0 };
 }
 
-/** **写路由专用**：只在动手之前把票弄新鲜，**不包自动重跑**。
- *
- *  `withTokenGate` 那层会在 `90001` 之后把 `read()` 重跑一遍 —— 对只读读数是自愈，
- *  但对 `sendPrizeSms` / `acceptPrizeV2` 这种**没有幂等键的写**是"可能重复发/重复领"。
- *  所以写这一族只做"到期先换一轮票"，写出去之后就不再自动重试；
- *  票真过期了就回一句人话，让用户自己再点（他点了才算重试）。
- *
- *  先换票这个动作本身是安全的：换票链不碰奖品。 */
+/**
+ * `withTokenGate` 那层会在 `90001` 之后把 `read()` 重跑一遍 —— 对只读读数是自愈，
+ * 但对 `sendPrizeSms` / `acceptPrizeV2` 这种**没有幂等键的写**是"可能重复发/重复领"。
+ * 所以写该协议族只做"到期先换一轮票"，写出去之后就不再自动重试；
+ * 票真过期了就回一句人话，让用户自己再点（他点了才算重试）。
+ * 先换票这个动作本身是安全的：换票链不碰奖品。
+ */
 export async function ensurePrizeToken(deps: PrizeDeps): Promise<{ ok: boolean; note?: string | undefined }> {
-  // ⚠ 用真时钟：`jwtFresh` 比的是会话里那条 `at`（真实 ISO 时间），不是注入的假时钟
+  // 注意：用真时钟：`jwtFresh` 比的是会话里那条 `at`（真实 ISO 时间），不是注入的假时钟
   if (jwtFresh(deps.store, Date.now(), FALLBACK_RECIPE)) return { ok: true };
   // 没有可换票的原生凭据 ⇒ **不拦**：手工贴进来的会话本来就是"只有 jwttoken"，
   // 那一张票可能还能用。让上游自己判（90001 会由调用方翻成"去账号页重新登录"）。
@@ -805,10 +810,11 @@ export async function ensurePrizeToken(deps: PrizeDeps): Promise<{ ok: boolean; 
   return r.ok ? { ok: true } : { ok: false, note: r.note };
 }
 
-/** 路由用：把一次**只读**调用包进"票到期/90001 自动换票"的那一层。
- *
- *  `withTokenGate` 的约定是**成功就返回、票问题就抛 `LoginExpiredError`**；
- *  业务失败（`ok:false`）不算票问题，原样返回。 */
+/**
+ * 路由用：把一次**只读**调用包进"票到期/90001 自动换票"的那一层。
+ * `withTokenGate` 的约定是**成功就返回、票问题就抛 `LoginExpiredError`**；
+ * 业务失败（`ok:false`）不算票问题，原样返回。
+ */
 export async function withPrizeTokenGate<T>(deps: PrizeDeps, run: () => T): Promise<T> {
   return await withTokenGate(
     {

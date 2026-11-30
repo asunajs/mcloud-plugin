@@ -1,9 +1,8 @@
-// 「领取AI豆」的**真实结果**从哪来 —— 守的是 2026-10-19 用户报的那个 bug。
+// 「领取AI豆」的**真实结果**从哪来 —— 守的是用户报告的缺陷。
 //
-// 现场（真机日志）：
 //
-//   领取AI豆：领取到 78 个云朵        ← 每天都这么说
-//   AI豆快照：流水 0 条               ← 账上什么都没有
+// 领取AI豆：领取到 78 个云朵 ← 每天都这么说
+// AI豆快照：流水 0 条 ← 账上什么都没有
 //
 // 两句话同时成立只有一种解释：**"领到了 78"是编出来的**。翻 state 里落的那条
 // 原始响应，`result` 是 `{"receive":0,"total":9224,...}` —— 服务端明说这一枪
@@ -49,7 +48,7 @@ function deps(store: Store, calls: unknown[], body: unknown): TaskDeps {
   } as unknown as TaskDeps;
 }
 
-// ── 数量只认响应 ──────────────────────────────────────────────────────
+// 数量只认响应
 
 test('`receiveAmountOf` 只读 `result.receive`（缺了就是 undefined，不猜）', async () => {
   assert.equal(receiveAmountOf({ code: 0, result: { receive: 12, total: 9000 } }), 12);
@@ -94,7 +93,7 @@ test('响应里没有 `receive` ⇒ 不猜、不当成功', async () => {
   assert.match(out.note, /result\.receive/);
 });
 
-// ── cloudType 2（下月可领）一枪都不发 ─────────────────────────────────
+// cloudType 2（下月可领）一枪都不发
 
 test('⚠ cloudType=2（下月可领）⇒ **一个请求都不发**，也不能报"领到 N 个"', async () => {
   const calls: unknown[] = [];
@@ -107,7 +106,7 @@ test('⚠ cloudType=2（下月可领）⇒ **一个请求都不发**，也不能
   assert.equal(out.skipped, true);
   assert.match(out.note, /下月/);
   assert.ok(!/领到/.test(out.note), `不能说"领到"：${out.note}`);
-  // 这一条要从队列里划掉，否则下一趟又跳一次（永远跳不完）
+  // 这一条要从队列里划掉，否则后续运行又跳一次（永远跳不完）
   assert.equal(store.getState(STATE_QUEUE), '[]');
 });
 

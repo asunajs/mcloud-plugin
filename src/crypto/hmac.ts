@@ -41,7 +41,7 @@ export function hmacSha256(key: Uint8Array, msg: Uint8Array): Uint8Array {
   return hmac(sha256, BLOCK, key, msg);
 }
 
-// ── 便捷封装：上游签名大多是「按顺序拼一串，然后取 hex」这一件事 ──────────────
+// 便捷封装：上游签名大多是「按顺序拼一串，然后取 hex」这一件事
 
 export const md5Hex = (d: Uint8Array | string): string => toHex(md5(anyBytes(d)));
 export const sha1Hex = (d: Uint8Array | string): string => toHex(sha1(anyBytes(d)));

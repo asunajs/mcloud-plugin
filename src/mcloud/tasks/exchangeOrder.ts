@@ -1,49 +1,49 @@
-// 兑换下单 —— **写**，而且是这一族里唯一不可逆的一步（真扣 AI 豆）。
+// 兑换下单 —— **写**，而且是该协议族里唯一不可逆的一步（真扣 AI 豆）。
 //
 // # 枪序照 mcloud 逐条搬
 //
 // ```text
-// 1  GET  exchangeList   清单：limit 与三个余量、价格（只读）
-// 2  GET  infoV3         余额（判"够不够"，也是成交后的**对照基准**）
-// 2.5 ← 换 deviceId      ⚠ **在等待之前**取好（拿不到 id 时先白等再白打两枪）
-// 3  POST visitlog ×2    预热：`…_to_exchange` → 等 500ms → `…_exchange_times`
-// 4  POST getSlide       取滑块题面 + 本地算 offset
-// 5  POST exchangeV3     下单（`514` 之后重取一题再来一枪，上限 `SLIDER_ROUNDS` 轮）
-// 6  GET  infoV3         复查余额差
+// 1 GET exchangeList 清单：limit 与三个余量、价格（只读）
+// 2 GET infoV3 余额（判"够不够"，也是成交后的**对照基准**）
+// 2.5 ← 换 deviceId 注意：**在等待之前**取好（拿不到 id 时先白等再白打两枪）
+// 3 POST visitlog ×2 预热：`…_to_exchange` → 等 500ms → `…_exchange_times`
+// 4 POST getSlide 取滑块题面 + 本地算 offset
+// 5 POST exchangeV3 下单（`514` 之后重取一题再来一枪，上限 `SLIDER_ROUNDS` 轮）
+// 6 GET infoV3 复查余额差
 // ```
 //
-// # 三条不许"顺手改"的地方
+// # 三条不许"同时改"的地方
 //
 // ① **算不出滑块就不发**。
 //
-//    ⚠ 理由要**说准**：mcloud 那里写的是"拿 `0` 或上一次的答案去凑，是拿真豆去赌"，
-//    这个说法我照抄过，但它**不对** —— offset 错了那一枪回 `514`，**根本不成交**，
-//    也就**不扣豆**。所以代价不是豆，而是白耗一次题面（滑块接口计失败次数）。
+// 注意：理由要**说准**：mcloud 那里写的是"拿 `0` 或上一次的答案去凑，是拿真豆去赌"，
+// 这个说法插件按照抄过，但它**不对** —— offset 错了那一枪回 `514`，**根本不成交**，
+// 也就**不扣豆**。所以代价不是豆，而是白耗一次题面（滑块接口计失败次数）。
 //
-//    真正的理由是**它不可能成功**：一枪确定失败的请求，发出去只是浪费。
-//    而"扣豆"是**成交的标志**（扣了 = 拿到奖品了），是目标，不是损失 ——
-//    把扣豆讲成损失，等于把成交讲成亏。这一点我一开始想反了。
-// ② **判成功要看余额差**，不是看响应里那句话：这一族没有幂等键，`oid` 由服务端生成，
-//    所以"发出去就不收回来"—— 只有余额真的少了才算成交。
+// 真正的理由是**它不可能成功**：一枪确定失败的请求，发出去只是浪费。
+// 而"扣豆"是**成交的标志**（扣了 = 拿到奖品了），是目标，不是损失 ——
+// 把扣豆讲成损失，等于把成交讲成亏。这一点早期想反了。
+// ② **判成功要看余额差**，不是看响应里那句话：该协议族没有幂等键，`oid` 由服务端生成，
+// 所以"发出去就不收回来"—— 只有余额真的少了才算成交。
 // ③ 两处逐接口的入参差异，**不是**一刀切：取滑块那条用 `application/x-www-form-urlencoded`，
-//    下单那条**有** `isdeviceid: true`，而取滑块那条**没有**。
+// 下单那条**有** `isdeviceid: true`，而取滑块那条**没有**。
 //
-// # ⚠ 总方针：**优先发出去，所以干脆不判**
+// 总方针：**优先发出去，所以干脆不判**
 //
-// 这是**用户定的方向**：既然本地判据永远不该挡住发送，那它就不该存在 ——
+// 这是**方向**：既然本地判据永远不该挡住发送，那它就不该存在 ——
 // **不挡路的判据是装饰**（算了不用，看的人还以为它在起作用）。
 // 所以这一层里没有"能不能兑"的判定：
 //
 // · 清单那一步只做**选择**（按名字或 prizeId 找出目标那一件），不做判断；
 // · 余额那一读**留着**，但它的身份是**成交复查的基准**（第 ⑥ 步拿它算差值），
-//   不是"够不够"的判据 —— 原先那半段是死代码，删掉了。
+// 不是"够不够"的判据 —— 原先那半段是死代码，删掉了。
 //
 // 理由：放不放行由**上游**说了算。不发 = 少一次机会；发了被拒 = 一次失败响应
 // （失败不扣豆，扣豆只发生在成交那一刻）。
 //
-// # ⚠ 但**滑块**不属于这一类：算错了发出去是**无效的**，所以不发
+// 但**滑块**不属于这一类：算错了发出去是**无效的**，所以不发
 //
-// 这一条我一度也按"倾向于发"改了（解不出来就用 `puzzleOffset: null` 发出去），
+// 这一条插件一度也按"倾向于发"改了（解不出来就用 `puzzleOffset: null` 发出去），
 // 方向是错的：offset 错了，那一枪**不可能成功** —— 它只会回 `514`，
 // 而且**白白消耗一次题面**（滑块接口计失败次数）。"发出去"在这里换不到任何机会，
 // 只多一次确定的失败。所以滑块的处置仍然是**算不出就不发**。
@@ -53,7 +53,7 @@
 //
 // # 为什么是"一次调用一个请求"的状态机
 //
-// 面板的执行预算默认 2000ms，而这条链有 7 枪 + 一次 500ms 等待 ⇒ 必须能被打断、
+// 面板的执行预算默认 2000ms，而该链路有 7 枪 + 一次 500ms 等待 ⇒ 必须能被打断、
 // 下次接着走。状态落在 SQLite 里，`step` 就是游标。
 
 
@@ -82,7 +82,7 @@ export const STATE_ROUND = 'mcloud.exchange.order.round';
 /** mcloud 的 `SLIDER_ROUNDS`：只有 `514`（滑块算错）可以再来一轮，**上限 2 轮**。 */
 export const SLIDER_ROUNDS = 2;
 export const EXCHANGE_CLIENT_VERSION = '12.6.0';
-/** ⚠ 取滑块那条的 content-type 是 **form**（不是 JSON）—— 逐接口的，不是一刀切。 */
+/** 注意：取滑块那条的 content-type 是 **form**（不是 JSON）—— 逐接口的，不是一刀切。 */
 export const SLIDE_FORM_CONTENT_TYPE = 'application/x-www-form-urlencoded;charset=UTF-8';
 export const VISIT_LOG_KEYWORD_EXCHANGE = 'newsignin_index_to_exchange';
 export const VISIT_LOG_KEYWORD_EXCHANGE_TIMES = 'newsignin_index_exchange_times';
@@ -112,23 +112,24 @@ interface OrderState {
   step: Step;
   round: number;
   plan?: Plan;
-  /** 上一轮算出来的 offset（**只在同一次尝试里用**，不许跨授权重放）。 */
+  /** 此前算出来的 offset（**只在同一次尝试里用**，不许跨授权重放）。 */
   offset?: number | undefined;
 }
 
-/** 从原始响应文本里取 `result`（取不到就给整个对象）。
- *
- *  ⚠ 不用 `envelope.ts` 的 `resultObject`：那个要的是已经解析好的 `SignInEnvelope`，
- *  而这一族要边解边看（解析失败也要能报出原文）。 */
-/** 构造一枪**带签名**的请求。
- *
- *  ⚠⚠ 这一层不能省，也不能手搓：真机上不给签名时 `getSlide` 回
- *  `{"code":501,"msg":"参数校验异常"}` —— 而那句话**不提示是签名的问题**，
- *  看起来像"参数传错了"，很容易往错的方向查（我第一版就是这样，绕过了
- *  `buildH5Request` 自己拼 URL 与头）。
- *
- *  `saltKey = 1`、`marketName = sign_in_3`：与已经跑通的 `exchangeList` 同一族
- *  （mcloud 那边这两枪也都是 `h5(...)`）。 */
+/**
+ * 从原始响应文本里取 `result`（取不到就给整个对象）。
+ * 注意：不用 `envelope.ts` 的 `resultObject`：那个要的是已经解析好的 `SignInEnvelope`，
+ * 而该协议族要边解边看（解析失败也要能报出原文）。
+ */
+/**
+ * 构造一枪**带签名**的请求。
+ * 注意： 这一层不能省，也不能手搓：实际环境上不给签名时 `getSlide` 回
+ * `{"code":501,"msg":"参数校验异常"}` —— 而那句话**不提示是签名的问题**，
+ * 看起来像"参数传错了"，很容易往错的方向查（早期实现曾因此出错，绕过了
+ * `buildH5Request` 自己拼 URL 与头）。
+ * `saltKey = 1`、`marketName = sign_in_3`：与已经成功执行的 `exchangeList` 同一族
+ * （mcloud 那边这两枪也都是 `h5(...)`）。
+ */
 function signedReq(
   deps: TaskDeps,
   spec: { url: string; method: 'GET' | 'POST'; body?: string | undefined; contentType?: string | undefined; isDeviceId?: boolean | undefined },
@@ -141,7 +142,7 @@ function signedReq(
     contentType: spec.contentType,
     referer: REFERER_SIGN_IN,
     showLoading: SHOW_LOADING,
-    // ⚠ `isDeviceId` 是**逐接口**的：下单那条要，取滑块那条**不要**（照实拍）
+    // 注意：`isDeviceId` 是**逐接口**的：下单那条要，取滑块那条**不要**（照实拍）
     isDeviceId: spec.isDeviceId ?? false,
     saltKey: 1,
     marketName: 'sign_in_3',
@@ -180,25 +181,25 @@ export const STATE_LAST_WAIT = 'mcloud.exchange.order.last_wait';
 /** 提前量（毫秒）。设置里可调 —— 网络慢的人该调大。 */
 export const STATE_LEAD_MS = 'mcloud.exchange.order.lead_ms';
 
-/** **已经在这一小时发过单了**（值是那一小时的 `hourKey`）。
- *
- *  # 这道闸为什么必须有
- *
- *  链上有一段自旋等待（预热 500ms、压整点十几秒）。自旋期间**排在后面的
- *  触发会积压**，等这一趟跑完之后立刻依次执行 —— 而那时它们看到的
- *  时间已经过了整点，`planFireWait` 会判定"不用等，现在就发"
- *  ⇒ **每一枪都真的发出去**。
- *
- *  下单是**不可逆消耗**：这一族没有幂等键，发出去就扣真 AI豆。
- *  所以"多发的每一枪"都是真金白银 —— 这道闸不是优化，是必需品。
- *
- *  ⚠ 它记的是"**发过**"，不是"成功过"：第一次因为网络抖动失败了，
- *  这一小时也不再来第二枪。代价是"少一次机会"，而另一边是"多花一次钱"
- *  —— 这个不对称是刻意的。 */
+/**
+ * **已经在这一小时发过单了**（值是那一小时的 `hourKey`）。
+ * # 这道闸为什么必须有
+ * 链上有一段自旋等待（预热 500ms、压整点十几秒）。自旋期间**排在后面的
+ * 触发会积压**，等本次运行跑完之后立刻依次执行 —— 而那时它们看到的
+ * 时间已经过了整点，`planFireWait` 会判定"不用等，现在就发"
+ * ⇒ **每一枪都真的发出去**。
+ * 下单是**不可逆消耗**：该协议族没有幂等键，发出去就扣真 AI豆。
+ * 所以"多发的每一枪"都是真金白银 —— 这道闸不是优化，是必需品。
+ * 注意：它记的是"**发过**"，不是"成功过"：第一次因为网络抖动失败了，
+ * 这一小时也不再来第二枪。代价是"少一次机会"，而另一边是"多花一次钱"
+ * —— 这个不对称是刻意的。
+ */
 export const STATE_ORDERED_HOUR = 'mcloud.exchange.order.ordered_hour';
 
-/** 提前量（毫秒），从设置里读。**导出**是为了让界面显示同一个值 ——
- *  界面显示 10 而链上用 50 是那种最难查的不一致。 */
+/**
+ * 提前量（毫秒），从设置里读。**导出**是为了让界面显示同一个值 ——
+ * 界面显示 10 而链上用 50 是那种最难查的不一致。
+ */
 export function exchangeLeadMs(store: Pick<Store, 'getState'>): number {
   const raw = store.getState(STATE_LEAD_MS);
   const n = raw === undefined || raw === null || raw === '' ? Number.NaN : Number(raw);
@@ -207,11 +208,12 @@ export function exchangeLeadMs(store: Pick<Store, 'getState'>): number {
   return Number.isFinite(n) ? Math.min(2000, Math.max(0, n)) : FIRE_LEAD_MS;
 }
 
-/** 自旋等到某个时刻，返回**实际等了多久**（毫秒）。
- *
- *  ⚠ 必须有上限：沙箱里没有计时器，而"时钟不动"（宿主给的时刻卡住、
- *  或者目标算错了）会让这条线程永远回不来。上限用**墙钟**算 ——
- *  自旋本身不改时间，所以数自旋次数是没用的。 */
+/**
+ * 自旋等到某个时刻，返回**实际等了多久**（毫秒）。
+ * 注意：必须有上限：沙箱里没有计时器，而"时钟不动"（宿主给的时刻卡住、
+ * 或者目标算错了）会让这条线程永远回不来。上限用**墙钟**算 ——
+ * 自旋本身不改时间，所以数自旋次数是没用的。
+ */
 function spinUntil(targetMs: number, deps: TaskDeps): number {
   const nowFn = () => depsNowMs(deps);
   const spin =
@@ -236,33 +238,32 @@ function spinUntil(targetMs: number, deps: TaskDeps): number {
   }
 }
 
-/** 一次自旋等待的**上限**：一小时零一分钟。
- *
- *  比"等下一个整点"最长的情形（59:40 之前进来要等约 59 分钟）再宽一点。
- *  它存在的意义是兜底，不是常态。 */
+/**
+ * 一次自旋等待的**上限**：一小时零一分钟。
+ * 比"等下一个整点"最长的情形（59:40 之前进来要等约 59 分钟）再宽一点。
+ * 它存在的意义是兜底，不是常态。
+ */
 export const MAX_WAIT_MS = 61 * 60_000;
 
-/** 超过这么久就不自旋，**交给下一次触发**——这是**缺省**等待预算。
- *
- *  # 这一条是设计，不只是护栏
- *
- *  粗粒度等待是**调度器**的活，细粒度才是自旋的活 —— 自旋是为了把最后一枪
- *  压到 10ms，不是为了坐等几十分钟。缺省 30 秒管的是**交互调用**（路由/干跑）：
- *  窗口是 20 秒宽（59:40 → 整点），加上预热与取题，最多也就二十几秒。
- *
- *  ⚠ 定时那一趟**不走这个数**：任务挂的是「整点并集 cron + lead_ms 提前醒」，
- *  面板每个槽只发一拍（`next_fire − lead`，整点没有第二拍），入口把整趟预算
- *  （`BUDGET_MS − 10s`）经 `deps.waitBudgetMs` 传进来，链内自旋到窗口/到整点。
- *  2026-11-17 之前链内恒用 30 秒判 ⇒ 定时触发的缺口（lead − 20s，最小 40s）
- *  永远超限 ⇒ 每次都停在 `warm-1`「交给下一次触发」—— 而下一次触发是下一个
- *  计划整点，照样停 ⇒ 定时兑换一单都发不出去（findings F-145）。
- *
- *  ⚠ 它也让测试**不会挂**：在任意时刻跑的测试离窗口多半超过 30 秒，
- *  于是链立刻返回而不是自旋到下一个整点。（第一版没有这条，
- *  `npm test` 直接挂住 —— 因为 `Date.now()` 是真时钟。） */
+/**
+ * 超过这么久就不自旋，**交给下一次触发**——这是**缺省**等待预算。
+ * # 这一条是设计，不只是护栏
+ * 粗粒度等待是**调度器**的活，细粒度才是自旋的活 —— 自旋是为了把最后一枪
+ * 压到 10ms，不是为了坐等几十分钟。缺省 30 秒管的是**交互调用**（路由/干跑）：
+ * 窗口是 20 秒宽（59:40 → 整点），加上预热与取题，最多也就二十几秒。
+ * 注意：定时那一趟**不走这个数**：任务挂的是「整点并集 cron + lead_ms 提前醒」，
+ * 面板每个槽只发一拍（`next_fire − lead`，整点没有第二拍），入口把整趟预算
+ * （`BUDGET_MS − 10s`）经 `deps.waitBudgetMs` 传进来，链内自旋到窗口/到整点。
+ * 2026-11-17 之前链内恒用 30 秒判 ⇒ 定时触发的缺口（lead − 20s，最小 40s）
+ * 永远超限 ⇒ 每次都停在 `warm-1`「交给下一次触发」—— 而下一次触发是下一个
+ * 计划整点，照样停 ⇒ 定时兑换一单都发不出去（findings F-145）。
+ * 注意：它也让测试**不会挂**：在任意时刻跑的测试离窗口多半超过 30 秒，
+ * 于是链立刻返回而不是自旋到下一个整点。（早期实现没有这条，
+ * `npm test` 直接挂住 —— 因为 `Date.now()` 是真时钟。）
+ */
 export const MAX_SPIN_MS = 30_000;
 
-// ══════════════════ 多账号：状态快照 / 恢复 ══════════════════
+// 多账号：状态快照 / 恢复
 //
 // # 为什么需要它
 //
@@ -326,7 +327,7 @@ export function startOrder(deps: TaskDeps, query: string): TaskOutcome {
 export function pickPrize(prizes: readonly ExchangePrize[], query: string): ExchangePrize | undefined {
   const q = query.trim();
   if (/^\d+$/.test(q)) return prizes.find((p) => String(p.prizeId) === q);
-  // ⚠ 精确匹配，不做子串 —— 子串会让"钻石会员季卡"命中"钻石会员月卡"
+  // 注意：精确匹配，不做子串 —— 子串会让"钻石会员季卡"命中"钻石会员月卡"
   return prizes.find((p) => p.name === q);
 }
 
@@ -366,26 +367,26 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
       }),
     );
     if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
-    // ⚠ 复用 `exchangeList.ts` 的 `parseExchangeList` —— **不要**在这里自己walk一遍：
-    //   我第一版就是自己走的分组，结果对着真机清单说"清单里没有这件奖品"，
-    //   而清单里明明有（字段名与分组形状都跟我猜的不一样）。
-    //   已经有一份**真机验过**的解析，就没有理由再写第二份 —— 两份迟早分叉。
+    // 注意：复用 `exchangeList.ts` 的 `parseExchangeList` —— **不要**在这里自己walk一遍：
+    // 早期实现按此分组，结果对着实际环境清单说"清单里没有这件奖品"，
+    // 而清单里明明有（字段名与分组形状都与插件猜的不一样）。
+    // 已经有一份**实际环境验过**的解析，就没有理由再写第二份 —— 两份迟早分叉。
     const { prizes } = parseExchangeList(digResult(res.text));
     const p = pickPrize(prizes, query);
     if (!p) return done(`${label}：清单里没有「${query}」—— 这一单不做（名字要**精确**匹配）`, false);
     // 严格判据：**只有 `ok` 才往下走**。
     //
-    // ⚠ 我一度把这里放宽成"只在明确否定时才拦"，理由是当时看到
+    // 注意：插件一度把这里放宽成"只在明确否定时才拦"，理由是当时看到
     // "同一份数据在汇总里是 51/51 可兑，单独判这一件却是判不了"这个矛盾。
-    // **那个矛盾是我的 bug，不是数据的问题**：我第 ① 步当时从**原始对象**上读
+    // **那个矛盾是 bug，不是数据的问题**：插件第 ① 步当时从**原始对象**上读
     // `limit`（没有走 `parsePrize`）⇒ `limit === undefined` ⇒ `unknown`。
-    // 换成 `parseExchangeList` 之后真机实测：51/51 全是 `limit: 0` ⇒ 全部 `ok`。
+    // 换成 `parseExchangeList` 之后验证：51/51 全是 `limit: 0` ⇒ 全部 `ok`。
     //
     // 所以闸门收回严格：判不了就不发 —— 与"滑块算不出就不发"同一个方向。
     // 放宽它等于把"不确定"当成"可以花豆"。
-    // ⚠ 这里**不做判定**（见文件头）：只把目标挑出来就往下走。
-    //   本地算"能不能兑"没有意义 —— 它永远不该挡住发送，而挡不住的判据只会误导人。
-    // ⚠ 取不到**数字** prizeId 就拒绝 —— 兜成 -1 会真把 `prizeId:-1` 发出去
+    // 注意：这里**不做判定**（见文件头）：只把目标挑出来就往下走。
+    // 本地算"能不能兑"没有意义 —— 它永远不该挡住发送，而挡不住的判据只会误导人。
+    // 注意：取不到**数字** prizeId 就拒绝 —— 兜成 -1 会真把 `prizeId:-1` 发出去
     const prizeId = num(p.prizeId);
     if (prizeId === undefined) {
       return done(`${label}：清单里那条没有可用的 prizeId ⇒ 这一单不做（不许编一个数字发出去）`, false);
@@ -405,16 +406,16 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     let balance: number | undefined;
     try {
       const env = digResult(res.text);
-      // ⚠ 余额字段是 **`total`**（真机实测：infoV3 的 result 里没有 `point`/`balance`）
+      // 注意：余额字段是 **`total`**（验证：infoV3 的 result 里没有 `point`/`balance`）
       const v = env.total ?? env.point ?? env.balance;
       if (typeof v === 'number') balance = v;
       else if (typeof v === 'string' && /^\d+$/.test(v)) balance = Number(v);
     } catch {
       /* 余额读不出来不算致命：后面靠成交后的差值判，这里只做"够不够"的前置 */
     }
-    // ⚠ 这一读**不是判据**，是**基准**：第 ⑥ 步要拿它算成交前后的差值
-    //   （成交判据是余额差 —— 上游没有幂等，"那句话"不算数）。
-    //   原先这里还有一段"余额 < 价格就不做"，删掉：既不挡路，留着就是死代码。
+    // 注意：这一读**不是判据**，是**基准**：第 ⑥ 步要拿它算成交前后的差值
+    // （成交判据是余额差 —— 上游没有幂等，"那句话"不算数）。
+    // 原先这里还有一段"余额 < 价格就不做"，删掉：既不挡路，留着就是死代码。
     if (balance !== undefined) deps.store.setState(STATE_BASE, String(balance), deps.nowIso);
     saveState(deps, { ...st, step: 'warm-1' });
     return { ok: true, note: `${label}：${balance ?? '没读到'}${balance === undefined ? '（照样往下走 —— 它只是基准，不是判据）' : '，作为成交复查的基准'} —— 下一步预热` };
@@ -422,16 +423,16 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
 
   // ③ 预热两枪（中间夹 500ms，顺序是契约）
   if (step === 'warm-1' || step === 'warm-2') {
-    // ── 预热之前：**先等到窗口打开**（hh:59:40）──────────────────────
+    // 预热之前：**先等到窗口打开**（hh:59:40）──────────────────────
     // 顺序是契约：`等到 59:40 → 预热 → 取题解算 → 等到整点−10ms → 下单`。
     // 提前预热的话服务端那边还没到活动时间，两枪都白打。
     if (step === 'warm-1') {
       const w = planWindowWait(depsNowMs(deps));
       if (w.needed) {
         // 还远 ⇒ **不自旋**，交给下一次触发（粗粒度等待是调度器的活）
-        // ⚠ 预算是**调用方给的**（`deps.waitBudgetMs`）：定时那一趟（一小时一拍 +
-        //   提前醒，整点没有第二拍）入口已把整趟预算传进来 ⇒ 链内自旋到窗口；
-        //   交互调用（路由/干跑）不给预算 ⇒ 仍用 30 秒，不占着调用线程干等。
+        // 注意：预算是**调用方给的**（`deps.waitBudgetMs`）：定时那一趟（一小时一拍 +
+        // 提前醒，整点没有第二拍）入口已把整趟预算传进来 ⇒ 链内自旋到窗口；
+        // 交互调用（路由/干跑）不给预算 ⇒ 仍用 30 秒，不占着调用线程干等。
         if (w.ms > (deps.waitBudgetMs ?? MAX_SPIN_MS)) {
           return {
             ok: true,
@@ -443,7 +444,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
         deps.store.setState(STATE_LAST_WAIT, String(Math.round(waited)), deps.nowIso);
       }
     }
-    // ── 两枪之间**真等 500ms** ────────────────────────────────────
+    // 两枪之间**真等 500ms**
     // 老版本这一步靠"面板的下一次触发"来承担那 500ms，也就是把节拍交给了
     // 调度器（秒级）。现在链在一次触发里跑完，这 500ms 得自己等 ——
     // 它是契约的一部分（`task.ts:86-88`：两枪的顺序与间隔）。
@@ -457,7 +458,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
         body: '',
       }),
     );
-    // ⚠ 它只是埋点：**失败不挡路**（不该因为一次埋点失败就放弃这趟）
+    // 注意：它只是埋点：**失败不挡路**（不该因为一次埋点失败就放弃这趟）
     const warn = res.ok ? '' : `（埋点失败但不挡路：${res.error ?? '未知'}）`;
     if (step === 'warm-1') {
       saveState(deps, { ...st, step: 'warm-2' });
@@ -474,7 +475,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
       signedReq(deps, {
         url: `${hostBase(deps, MCLOUD_HOST)}/ycloud/auth-service/slide/getSlide`,
         method: 'POST',
-        // ⚠ 这一条用 **form** content-type（不是 JSON）—— 逐接口的，不是一刀切
+        // 注意：这一条用 **form** content-type（不是 JSON）—— 逐接口的，不是一刀切
         contentType: SLIDE_FORM_CONTENT_TYPE,
         body: '{}',
         isDeviceId: false,
@@ -495,9 +496,9 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     if (!puzzle || !picture) {
       return { ok: false, note: `${label}：题面上没有两张图（回 ${res.text.slice(0, 120)}）` };
     }
-    // ⚠ **算不出就不发** —— 这一枪发出去是**无效的**（见文件头）：offset 错了必然回
-    //   `514`、**不成交、也不扣豆**；代价是白耗一次题面。
-    //   （"扣豆"是成交的标志 —— 扣了就是拿到奖品了，那是目标，不是损失。）
+    // 注意：**算不出就不发** —— 这一枪发出去是**无效的**（见文件头）：offset 错了必然回
+    // `514`、**不成交、也不扣豆**；代价是白耗一次题面。
+    // （"扣豆"是成交的标志 —— 扣了就是拿到奖品了，那是目标，不是损失。）
     let solution;
     try {
       solution = calcPuzzleOffset(puzzle, picture);
@@ -521,15 +522,15 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
 
   // ⑤ 下单
   if (step === 'order') {
-    // ── 压着整点：等到 `整点 − 提前量`（默认 10ms）─────────────────────
+    // 压着整点：等到 `整点 − 提前量`（默认 10ms）─────────────────────
     // 那 10ms 是**本地到云端的传输耗时补偿** —— 提前 10ms 发出，
     // 让请求**正好在整点抵达云端**。它不是"抢跑"。
     const f = planFireWait(depsNowMs(deps), exchangeLeadMs(deps.store));
     if (f.needed) {
       // 到这一步还远 ⇒ 状态不对（前面的预热/取题该在窗口内完成），或者上一趟
       // 停在 `order`、这次触发来得太早。**不自旋过远**：占一条线程干等没意义。
-      // ⚠ 预算同样是**调用方给的**（定时那一趟给整趟预算）—— 恢复到 `order` 的
-      //   定时趟要能自旋到「整点 − 提前量」把那一枪发出去。
+      // 注意：预算同样是**调用方给的**（定时那一趟给整趟预算）—— 恢复到 `order` 的
+      // 定时趟要能自旋到「整点 − 提前量」把那一枪发出去。
       if (f.ms > (deps.waitBudgetMs ?? MAX_SPIN_MS)) {
         return done(
           `${label}：离整点还有 ${Math.round(f.ms / 1000)}s —— 这一单的计划过期了（预热与取题该在窗口内做完），不发`,
@@ -577,7 +578,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
       saveState(deps, { ...st, step: 'slide', round, offset: undefined });
       return { ok: true, note: `${label}：514（滑块算错）⇒ 重取一题再试一次（第 ${round}/${SLIDER_ROUNDS} 轮），**没有重复下单**` };
     }
-    // ⚠ 不管成没成，**这一小时记下"发过了"** —— 见 `STATE_ORDERED_HOUR`
+    // 注意：不管成没成，**这一小时记下"发过了"** —— 见 `STATE_ORDERED_HOUR`
     deps.store.setState(STATE_ORDERED_HOUR, hourKey(depsNowMs(deps)), deps.nowIso);
     saveState(deps, { ...st, step: 'verify' });
     return { ok: true, note: `${label}：服务端回 ${JSON.stringify(env0(res.text)).slice(0, 140)} —— 下一步查余额差（**那句话不算数**）` };
@@ -594,15 +595,15 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     let after: number | undefined;
     try {
       const env = digResult(res.text);
-      // ⚠ 余额字段是 **`total`**（真机实测：infoV3 的 result 里没有 `point`/`balance`）
+      // 注意：余额字段是 **`total`**（验证：infoV3 的 result 里没有 `point`/`balance`）
       const v = env.total ?? env.point ?? env.balance;
       if (typeof v === 'number') after = v;
     } catch {
       /* ignore */
     }
-    // ⚠ 判"没基准"要用 **falsy**，不能只判 `''`：store 里没落过库时读出来是 **`null`**，
-    //   只判空串的话会拿 `Number(null) = 0` 去算差值 ⇒ 得出"没成交"这个**错的结论**
-    //   （明明只是没读到基准，却被报成"确定没成交"）。
+    // 注意：判"没基准"要用 **falsy**，不能只判 `''`：store 里没落过库时读出来是 **`null`**，
+    // 只判空串的话会拿 `Number(null) = 0` 去算差值 ⇒ 得出"没成交"这个**错的结论**
+    // （明明只是没读到基准，却被报成"确定没成交"）。
     if (!before || after === undefined) {
       return done(`${label}：拿不到余额差（基准「${before || '缺'}」/ 现在「${after ?? '缺'}」）⇒ 成交与否**不知道**，如实报`, false);
     }

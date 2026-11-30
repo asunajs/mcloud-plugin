@@ -39,7 +39,7 @@ const send = (method, params) => { const id = ++cdp.id;
     setTimeout(() => { if (cdp.waiting.delete(id)) reject(new Error(`${method} 超时`)); }, 20000); }); };
 const evalJs = (e) => send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true });
 await send('Page.enable'); await send('Runtime.enable');
-// ⚠ 故意用**窄**视口：长指纹撑破容器这件事只有在窄的时候才看得见
+// 注意：故意用**窄**视口：长指纹撑破容器这件事只有在窄的时候才看得见
 await send('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 2, mobile: false });
 await send('Page.navigate', { url: `${base}/login` }); await sleep(1200);
 await evalJs(`(async () => (await fetch('${base}/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: '${token}' }) })).status)()`);

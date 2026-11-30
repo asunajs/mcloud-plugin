@@ -2,11 +2,11 @@
 //
 // 形状来源（判据顺序就是用户 2026-11-01 的口径：**抓包有的以抓包为准，没有的以参照实现为准**）：
 //
-//   ① 实拍：`mcloud-capture/mcloud/capture/app-tokenpk-playai-samples.txt` §2 / §8
-//      （2026-10-24 与 2026-11-01 两轮，iOS App WebView；原始 HAR 在 `mcloud-capture/har/`，不入库）
-//   ② 页面自身的 JS（`National_TokenPK.8b4a93ba.js`）—— 只用来**补判据与分支**，
-//      与 ① 冲突时以 ① 为准
-//   ③ 参照实现 `3238614968/caiyun` 的 `api/caiyun_tokenpk.go`、`tasks/tokenpk.go`
+// ① 实拍：`mcloud-capture/mcloud/capture/app-tokenpk-playai-samples.txt` §2 / §8
+// （2026-10-24 与 2026-11-01 两次，iOS App WebView；原始 HAR 在 `mcloud-capture/har/`，不入库）
+// ② 页面自身的 JS（`National_TokenPK.8b4a93ba.js`）—— 只用来**补判据与分支**，
+// 与 ① 冲突时以 ① 为准
+// ③ 参照实现 `3238614968/caiyun` 的 `api/caiyun_tokenpk.go`、`tasks/tokenpk.go`
 //
 // # 三处**照抓包、不照参照实现**的地方（别"统一"）
 //
@@ -17,12 +17,12 @@
 // # 回执
 //
 // 统一 `{code,msg,result}`，`code` 数字或数字串都见过；写口（click/reserve/receivePrize）：
-//   · click      → `{code:0,msg:"success"}`（**没有 result**）
-//   · reserve    → `{code:0,result:{allSuccess,task,prizes}}`
-//   · receivePrize → `{code:0,result:{allSuccess,task,prizes}}`，`prizes[].success/errorMsg` 才是"奖品到没到"
+// · click → `{code:0,msg:"success"}`（**没有 result**）
+// · reserve → `{code:0,result:{allSuccess,task,prizes}}`
+// · receivePrize → `{code:0,result:{allSuccess,task,prizes}}`，`prizes[].success/errorMsg` 才是"奖品到没到"
 //
-// ⚠ `receivePrize` 的 `code=0` **不等于**奖品到手：要看 `result.allSuccess` 与
-//   `result.prizes[].success`（页面自己也是这么判的：`pe()` 只收 `success===true` 的项）。
+// 注意：`receivePrize` 的 `code=0` **不等于**奖品到手：要看 `result.allSuccess` 与
+// `result.prizes[].success`（页面自己也是这么判的：`pe()` 只收 `success===true` 的项）。
 
 import { H5_APP_VERSION, rootOrDefault } from './h5.ts';
 import type { BuiltRequest } from './h5.ts';
@@ -32,9 +32,9 @@ import { parseSignInEnvelope } from './envelope.ts';
 export const TOKENPK_MARKET = 'National_TokenPK';
 /** 活动页路径（`Referer` 与深链解析用）。`sourceid=1016` 是 2026-10-24 实拍值。 */
 export const TOKENPK_PAGE_PATH = 'portal/yunClound/index.html';
-/** 实拍里的 `sourceid`。⚠ 参照实现写 `1073`，与线上不一致 —— 以抓包为准。 */
+/** 实拍里的 `sourceid`。注意：参照实现写 `1073`，与线上不一致 —— 以抓包为准。 */
 export const TOKENPK_SOURCE_ID = '1016';
-/** 活动页 URL（不含 `token=`；抓包里带的是 SSO 票，我们不复用）。 */
+/** 活动页 URL（不含 `token=`；抓包里带的是 SSO 票，插件不复用）。 */
 export const TOKENPK_REFERER =
   `https://m.mcloud.139.com/${TOKENPK_PAGE_PATH}?path=${TOKENPK_MARKET}` +
   `&sourceid=${TOKENPK_SOURCE_ID}&enableShare=1`;
@@ -62,7 +62,7 @@ export interface PkSession {
   deviceId?: string | undefined;
 }
 
-/** 这一族的头画像。**全是小写**（实拍如此），`activityid` 跟着市场名走。 */
+/** 该协议族的头画像。**全是小写**（实拍如此），`activityid` 跟着市场名走。 */
 export function pkHeaders(
   s: PkSession,
   opts: { json?: boolean; showLoading?: boolean } = {},
@@ -165,10 +165,11 @@ export function progressRequest(s: PkSession, base?: string | undefined): BuiltR
   };
 }
 
-/** 抽一次奖：体也是**字面 `null`**（实拍，与 `chance` 同一个口径）。
- *
- *  ⚠ 这一发**花掉**用户 1 次机会（不可逆、结果随机）—— 只在用户显式开了「代抽」时才发，
- *  一次调用抽一次（状态机循环，次数上限由调用方把）。 */
+/**
+ * 抽一次奖：体也是**字面 `null`**（实拍，与 `chance` 同一个口径）。
+ * 注意：这一发**花掉**用户 1 次机会（不可逆、结果随机）—— 只在用户显式开了「代抽」时才发，
+ * 一次调用抽一次（状态机循环，次数上限由调用方把）。
+ */
 export function lotteryRequest(s: PkSession, base?: string | undefined): BuiltRequest {
   return {
     url: pkUrl(TOKENPK_EP.lottery, base),
@@ -178,7 +179,7 @@ export function lotteryRequest(s: PkSession, base?: string | undefined): BuiltRe
   };
 }
 
-/** 剩余抽奖次数（只读；我们不显示，留给页面的地方）。 */
+/** 剩余抽奖次数（只读；插件不显示，留给页面的地方）。 */
 export function remainChanceRequest(s: PkSession, base?: string | undefined): BuiltRequest {
   return {
     url: pkUrl(TOKENPK_EP.remainChance, base),
@@ -198,7 +199,7 @@ export function chanceRequest(s: PkSession, base?: string | undefined): BuiltReq
   };
 }
 
-// ── 回执解析（纯）────────────────────────────────────────────────────
+// 回执解析（纯）────────────────────────────────────────────────────
 
 export interface PkEnvelope {
   /** 归一化成数字；解析不出来给 -1（不是 0 —— 0 是成功） */
@@ -228,7 +229,7 @@ export interface PkClaimOutcome {
   allSuccess: boolean;
   /** 到手的奖品名（只收 `success===true` 的） */
   prizes: string[];
-  /** 没到手的那些的原话（`errorMsg`） */
+  /** 没到手的那些的原始文本（`errorMsg`） */
   failures: string[];
   /** 回执里那条任务的新状态（有就回） */
   state?: string | undefined;
@@ -279,9 +280,10 @@ export function parseRemainChance(result: unknown): number | undefined {
   return undefined;
 }
 
-/** 一次抽奖的读数（实拍 §8.3：`{win, prizeId, prizeName, prizeImage, prizeDesc, remainChance}`）。
- *
- *  `win:false` 也会带 `remainChance`（次数照扣）—— 所以"没中"是一次正常结果，不是失败。 */
+/**
+ * 一次抽奖的读数（实拍 §8.3：`{win, prizeId, prizeName, prizeImage, prizeDesc, remainChance}`）。
+ * `win:false` 也会带 `remainChance`（次数照扣）—— 所以"没中"是一次正常结果，不是失败。
+ */
 export interface PkDrawOutcome {
   win: boolean;
   prizeName?: string | undefined;

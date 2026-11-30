@@ -2,22 +2,22 @@
 
 插件要能跑任务，需要一份**云盘账号的凭据**。
 
-> **先看这一句**：正常情况下你**不需要**看这份文档 —— 面板侧边栏点进「云盘」，
+> **先看这一句**：正常情况下用户**不需要**看这份文档 —— 面板侧边栏点进「云盘」，
 > 在「账号」块里点「扫码登录」，用手机 App 扫一下就完了（短信 / 账密也可以）。
 > 那三种登录都已经做好了。
 >
 > 这份文档是给两种情况用的：
 >
-> 1. **你手上已经有一份会话串**（cookie / JSON），想直接贴进去
-> 2. **你要写脚本**，想直接调接口，而不是点界面
+> 1. **用户手上已经有一份会话串**（cookie / JSON），想直接贴进去
+> 2. **需要写脚本**，想直接调接口，而不是点界面
 
-⚠️ 面板的「账号」块里那个「贴会话串导入」按钮走的就是下面第 2 节那个接口。
+注意：面板的「账号」块里那个「贴会话串导入」按钮走的就是下面第 2 节那个接口。
 
-> ⚠️ **凭据等于账号密码。** 别贴进聊天窗口、别提交进仓库、别放进截图。
+> 注意：**凭据等于账号密码。** 别贴进聊天窗口、别提交进仓库、别放进截图。
 > 它只存在本机的 SQLite（`state` 表的 `mcloud.session` 键）里，插件的接口
 > 和日志都只输出脱敏摘要（长度 + 前 4 位）。
 
-## 拿会话：三种办法，按你手边有什么挑
+## 拿会话：三种办法，按用户手边有什么挑
 
 ### ① 从浏览器（最省事）
 
@@ -62,20 +62,20 @@
 ```bash
 # 就贴 cookie 串（最简单的形式）
 curl -X POST http://127.0.0.1:8787/plugins/mcloud/api/session \
-  -H 'X-Panel-Token: <你的面板令牌>' \
+  -H 'X-Panel-Token: <面板令牌>' \
   -H 'x-panel: 1' \
   -d '{"session":"SESSIONID=…; UID=…"}'
 
 # 或者贴 JSON
 curl -X POST http://127.0.0.1:8787/plugins/mcloud/api/session \
-  -H 'X-Panel-Token: <你的面板令牌>' \
+  -H 'X-Panel-Token: <面板令牌>' \
   -H 'x-panel: 1' \
   -d '{"session":"{\"cookie\":\"SESSIONID=…\",\"jwt\":\"eyJ…\",\"userAgent\":\"…\"}"}'
 ```
 
-> ⚠️ **写接口必须带 `-H 'x-panel: 1'`。** 这是面板的防跨站请求伪造要求，
+> 注意：**写接口必须带 `-H 'x-panel: 1'`。** 这是面板的防跨站请求伪造要求，
 > **插件自己注册的路由同样适用**。漏了会收到一句中文说明（不是 500），
-> 但如果你在写脚本，这一行很容易漏 —— 插件的 WebUI 里也要记得带上。
+> 但如果用户在写脚本，这一行很容易漏 —— 插件的 WebUI 里也要记得带上。
 
 **导入时会立刻真验一次**（发一个最便宜的只读请求），返回里的 `verified` 才是
 「能不能用」的答案，而不是只看格式对不对：
@@ -94,13 +94,13 @@ curl -X POST http://127.0.0.1:8787/plugins/mcloud/api/session \
 ```json
 { "imported": true, "verified": false, "note": "会话可能已失效：请求失败：http status: 405" }
 ```
-→ 请求本身没被受理（协议层问题，通常是插件该改，不是你该重贴凭据）
+→ 请求本身没被受理（协议层问题，通常是插件该改，不是用户该重贴凭据）
 
 ## 看看当前状态
 
 ```bash
 curl http://127.0.0.1:8787/plugins/mcloud/api/session \
-  -H 'X-Panel-Token: <你的面板令牌>'
+  -H 'X-Panel-Token: <面板令牌>'
 ```
 
 ```json
@@ -122,12 +122,12 @@ curl http://127.0.0.1:8787/plugins/mcloud/api/session \
 
 ```bash
 curl -X POST http://127.0.0.1:8787/plugins/mcloud/api/session/verify \
-  -H 'X-Panel-Token: <你的面板令牌>' -H 'x-panel: 1'
+  -H 'X-Panel-Token: <面板令牌>' -H 'x-panel: 1'
 ```
 
 想换一份凭据，直接再 `POST /session` 覆盖；想清空：
 
 ```bash
 curl -X POST http://127.0.0.1:8787/plugins/mcloud/api/session \
-  -H 'X-Panel-Token: <你的面板令牌>' -H 'x-panel: 1' -d '{"clear":true}'
+  -H 'X-Panel-Token: <面板令牌>' -H 'x-panel: 1' -d '{"clear":true}'
 ```

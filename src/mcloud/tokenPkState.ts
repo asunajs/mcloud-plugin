@@ -9,8 +9,8 @@
 // # 凭据
 //
 // 本模块**不存** jwttoken（用会话里那份）。但动作链里有两个例外：
-//   · 云笔记的 `app_auth` 头（`noteAuth` 那一枪换来的）；
-//   · 邮箱 AI 链的 `sid/rmkey` 与派生出来的 `Authorization`。
+// · 云笔记的 `app_auth` 头（`noteAuth` 那一枪换来的）；
+// · 邮箱 AI 链的 `sid/rmkey` 与派生出来的 `Authorization`。
 // 它们与 App 任务那边同源、同样只活在本机 SQLite 的状态格里，动作收尾即抹
 // （`clearAttempt`），不进日志、不进读数接口。
 
@@ -63,13 +63,13 @@ export interface PkState {
   executed: number;
   /** 已领的奖品条数（汇总句「领取奖励N项」） */
   claimedCount: number;
-  /** 这一趟已经确认 FINISH 的 taskId */
+  /** 本次运行已经确认 FINISH 的 taskId */
   finished: number[];
   /** 已尝试领过的 taskId（防同趟重复领） */
   claimedIds: number[];
   /** 动作做完、等服务端确认的 taskId（「N项待服务端确认或跨月完成」） */
   pending: number[];
-  /** 这一趟动过的 taskId（复查时逐条看它翻没翻） */
+  /** 本次运行动过的 taskId（复查时逐条看它翻没翻） */
   touched: number[];
   /** 待领奖的 taskId（计划时就有 + 复查新翻出来的） */
   toClaim: number[];
@@ -148,7 +148,7 @@ export function pkLine(st: PkState, line: string): void {
   st.lines.push(line);
 }
 
-/** 取走这一趟的逐行并清空（`dailyRun` 用它组 `DailyStep.lines`）。 */
+/** 取走本次运行的逐行并清空（`dailyRun` 用它组 `DailyStep.lines`）。 */
 export function takeTokenPkLines(store: Store, nowIso: string): string[] {
   const st = loadTokenPk(store);
   if (st === null || st.lines.length === 0) return [];
@@ -157,11 +157,12 @@ export function takeTokenPkLines(store: Store, nowIso: string): string[] {
   return lines;
 }
 
-/** 开没开。**委托给统一的子任务开关**（账号 > 公共 > 缺省，见 `taskSwitches.ts`）；
- *  没写过 = 缺省（这一族是**开**）。
- *
- *  ⚠ 老键 `mcloud.tokenpk.enabled` 只在 `migrateTaskSwitches` 里读一次（它还写着
- *  `'true'/'false'` 这种编码），之后不再参与判定 —— 一份设置只有一个家。 */
+/**
+ * 开没开。**委托给统一的子任务开关**（账号 > 公共 > 缺省，见 `taskSwitches.ts`）；
+ * 没写过 = 缺省（该协议族是**开**）。
+ * 注意：老键 `mcloud.tokenpk.enabled` 只在 `migrateTaskSwitches` 里读一次（它还写着
+ * `'true'/'false'` 这种编码），之后不再参与判定 —— 一份设置只有一个家。
+ */
 export function tokenPkEnabled(store: Pick<Store, 'getState'>): boolean {
   return taskOn(store, 'tokenpk');
 }
@@ -170,7 +171,7 @@ export function setTokenPkEnabled(store: Store, on: boolean, nowIso: string): vo
   setTaskOn(store, 'tokenpk', on, nowIso);
 }
 
-// ── 代抽（`lottery`）──────────────────────────────────────────────────
+// 代抽（`lottery`）──────────────────────────────────────────────────
 
 export interface PkDrawConfig {
   enabled: boolean;
@@ -181,7 +182,7 @@ export interface PkDrawConfig {
 /** 开了但没写上限时的默认值：10 次（通常一天也就一两次机会，等于"抽完为止"）。 */
 export const DEFAULT_DRAW_MAX = 10;
 
-/** 代抽配置。**缺省关闭** —— 这一族其它格都是"缺省开"，唯独花次数这件事不是。 */
+/** 代抽配置。**缺省关闭** —— 该协议族其它格都是"缺省开"，唯独花次数这件事不是。 */
 export function tokenPkDraw(store: Pick<Store, 'getState'>): PkDrawConfig {
   const raw = parse<Partial<PkDrawConfig>>(store.getState(STATE_TOKENPK_DRAW));
   if (raw === null) return { enabled: false, max: DEFAULT_DRAW_MAX };
@@ -202,8 +203,10 @@ export interface PkDrawDay {
   day: string;
   drawn: number;
   wins: string[];
-  /** 今天还剩几次（`queryRemainChance` 读一次、之后按每次抽奖的回执更新）。
-   *  `undefined` = 还没读过 ⇒ 代抽前先读一次，别拿"上限"去撞"0 次机会"。 */
+  /**
+   * 今天还剩几次（`queryRemainChance` 读一次、之后按每次抽奖的回执更新）。
+   * `undefined` = 还没读过 ⇒ 代抽前先读一次，别拿"上限"去撞"0 次机会"。
+  */
   remaining?: number | undefined;
 }
 

@@ -34,11 +34,15 @@ export interface AccountSeed {
   label?: string | undefined;
   disabled?: boolean | undefined;
   replaceAuth?: boolean | undefined;
-  /** 配置里**明确写了**的「红包派对.开启」。`undefined` = 没写 ⇒ 不碰状态里那一格
-   *  （面板上的开关可能已经改过，不能被每次启动都覆盖一遍）。 */
+  /**
+   * 配置里**明确写了**的「红包派对.开启」。`undefined` = 没写 ⇒ 不碰状态里那一格
+   * （面板上的开关可能已经改过，不能被每次启动都覆盖一遍）。
+  */
   redpackEnabled?: boolean | undefined;
-  /** 配置里**明确写了**的「算力大作战.开启」。`undefined` = 没写 ⇒ 不碰状态里那一格
-   *  （默认是开，见 `tokenPkState.tokenPkEnabled`）。 */
+  /**
+   * 配置里**明确写了**的「算力大作战.开启」。`undefined` = 没写 ⇒ 不碰状态里那一格
+   * （默认是开，见 `tokenPkState.tokenPkEnabled`）。
+  */
   tokenPkEnabled?: boolean | undefined;
   /** 「算力大作战.代抽」：显式写了才动状态里那一格（默认**不抽**）。 */
   tokenPkDraw?: DrawSeed | undefined;
@@ -48,13 +52,14 @@ export interface StandaloneConfig {
   /** 实际使用的配置文件绝对路径 */
   path: string;
   dir: string;
-  /** 这份是**统一配置文件**（`config.json`，带 `schema_version`）而不是旧的 `asign.json`。
-   *
-   *  统一模式下：设置从这份文件读（`daily_budget_s` / `live.*` / `push.*` / `cli.*`…），
-   *  账号从**同一目录的 `shared.json`** 读（账号是运行期状态，不在配置里），
-   *  目录默认就是这份文件所在目录。
-   *  ⚠ 旧 `asign.json` 的 `caiyun[]` + `standalone.*` 仍按老语义工作 —— 用
-   *  `mcloud-sign config:import` 可以一次性搬进统一配置文件（见 `configImport.ts`）。 */
+  /**
+   * 这份是**统一配置文件**（`config.json`，带 `schema_version`）而不是旧的 `asign.json`。
+   * 统一模式下：设置从这份文件读（`daily_budget_s` / `live.*` / `push.*` / `cli.*`…），
+   * 账号从**同一目录的 `shared.json`** 读（账号是运行期状态，不在配置里），
+   * 目录默认就是这份文件所在目录。
+   * 注意：旧 `asign.json` 的 `caiyun[]` + `standalone.*` 仍按老语义工作 —— 用
+   * `mcloud-sign config:import` 可以一次性搬进统一配置文件（见 `configImport.ts`）。
+  */
   unified: boolean;
   accounts: AccountSeed[];
   stateFile: string;
@@ -62,8 +67,10 @@ export interface StandaloneConfig {
   ws: WsConfig;
   common: Record<string, unknown>;
   message: unknown;
-  /** `common.红包派对.开启` —— 参照实现是「默认 → 通用 → 账号」三层合并，
-   *  账号那层赢。这里同样只在**明确写了**时才落到账号状态上。 */
+  /**
+   * `common.红包派对.开启` —— 参照实现是「默认 → 通用 → 账号」三层合并，
+   * 账号那层赢。这里同样只在**明确写了**时才落到账号状态上。
+  */
   commonRedpackEnabled?: boolean | undefined;
   /** `common.算力大作战.开启`（与红包同一套三层合并：账号 > 通用 > 缺省开）。 */
   commonTokenPkEnabled?: boolean | undefined;
@@ -151,11 +158,12 @@ function mergeLegacyAuth(accounts: AccountSeed[], dir: string): AccountSeed[] {
   });
 }
 
-/** 「红包派对.开启」那种"对象里一个开关"的写法。
- *
- *  ⚠ **没写这一格 ⇒ `undefined`**，不是 `false`。参照实现的默认来自
- *  `defaultAccountConfig`（`红包派对: {开启: true}`）⇒ 缺省是**开**，
- *  这里要是把"没写"折成 `false`，就等于把整族偷偷关掉，而日志里一句不说。 */
+/**
+ * 「红包派对.开启」那种"对象里一个开关"的写法。
+ * 注意：**没写这一格 ⇒ `undefined`**，不是 `false`。参照实现的默认来自
+ * `defaultAccountConfig`（`红包派对: {开启: true}`）⇒ 缺省是**开**，
+ * 这里要是把"没写"折成 `false`，就等于把整族偷偷关掉，而日志里一句不说。
+ */
 /** 读「代抽」那一格：`true` 或 `{开启, 每日上限}`。形状不对 ⇒ `undefined`（当没写）。 */
 function drawOf(pk: unknown): DrawSeed | undefined {
   if (typeof pk !== 'object' || pk === null || Array.isArray(pk)) return undefined;

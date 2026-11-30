@@ -3,13 +3,13 @@
 // 上游要一张 `maskBase64`：**抹过的地方 = 要去掉的**。插件没有触屏涂抹，
 // 所以随身带一张固定蒙版：**中间一块方形**（其它地方保留）。
 //
-// ⚠ 尺寸必须和送进去的那张照片**一致** —— 这里跟着
-//   [`DEFAULT_AITOOLS_PHOTO_B64`](./aiToolsPhoto.ts) 的 748×748。
-//   换成别的尺寸的照片时，这张蒙版也要跟着改（否则会被判失败）。
+// 注意：尺寸必须和送进去的那张照片**一致** —— 这里跟着
+// [`DEFAULT_AITOOLS_PHOTO_B64`](./aiToolsPhoto.ts) 的 748×748。
+// 换成别的尺寸的照片时，这张蒙版也要跟着改（否则会被判失败）。
 //
-// ⚠ 2026-11-27 实测：蒙版的**内容不敏感**（全黑 / 全白 / 白框 / 带 alpha 的 RGBA
-//   全都 `status=3`）。真正卡住的不是蒙版，是 `supplierType` —— 这一族必须是 **8**
-//   （用 4 会一直回「Mask图不能为空」，看着像缺参数）。
+// 注意： 验证：蒙版的**内容不敏感**（全黑 / 全白 / 白框 / 带 alpha 的 RGBA
+// 全都 `status=3`）。真正卡住的不是蒙版，是 `supplierType` —— 该协议族必须是 **8**
+// （用 4 会一直回「Mask图不能为空」，看着像缺参数）。
 export const AITOOLS_ERASE_MASK_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAuwAAALsCAIAAAA3QnWrAAAII0lEQVR42u3WMREAMAwDsaT8ObsUujV3kSB48VcBAAAAAAAAAAAA' +
   'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' +

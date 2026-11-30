@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# 对着 mock 上游跑一遍全套 —— **绝不碰真账号**，也不需要你的凭据。
-#
+# 对着 mock 上游跑一遍全套 —— **绝不碰真账号**，也不需要用户的凭据。
+
 # 用法：
-#   ./scripts/e2e-mock.sh <面板可执行文件> [端口]
-#
+# ./scripts/e2e-mock.sh <面板可执行文件> [端口]
+
 # 它做四件事：
-#   ① 起 mock 上游（插件会被告知把上游指向它）
-#   ② 起面板（PLUGINS_DIR 指向本仓库的 plugins/）
-#   ③ 导入一份**假会话**，把上游基址指到 mock
-#   ④ 逐条跑签到族任务，断言状态落盘 + mock 收到的字节
-#
+# ① 起 mock 上游（插件会被告知把上游指向它）
+# ② 起面板（PLUGINS_DIR 指向仓库的 plugins/）
+# ③ 导入一份**假会话**，把上游基址指到 mock
+# ④ 逐条跑签到族任务，断言状态落盘 + mock 收到的字节
+
 # 想手工看现场：脚本会把面板日志留在临时目录并打印路径。
 # 想自己接着玩：脚本结束时不会杀掉面板与 mock（除非设置 E2E_KEEP=0）。
 
 set -euo pipefail
 
-# ⚠ 面板可执行文件**缺省自动找**：项目在 `workspace/panel-plugins/<plugin>/`，
-#   面板在 `workspace/panel-llrt/` ⇒ 相对是 `../../panel-llrt`（迁入前是一级）。
-#   显式传参或 PANEL_BIN 仍然优先。
+# 注意： 面板可执行文件**缺省自动找**：项目在 `workspace/panel-plugins/<plugin>/`，
+# 面板在 `workspace/panel-llrt/` ⇒ 相对是 `../../panel-llrt`（迁入前是一级）。
+# 显式传参或 PANEL_BIN 仍然优先。
 PANEL_BIN="${1:-${PANEL_BIN:-}}"
 if [ -z "$PANEL_BIN" ]; then
   HERE0="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,7 +32,7 @@ TOKEN="e2e-mock-token"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 
-# ⚠️ 头要用**数组**，不要用 `H="-H K:V"` 再 `curl "$H"` —— 加了引号那是一个参数，
+# 注意： 头要用**数组**，不要用 `H="-H K:V"` 再 `curl "$H"` —— 加了引号那是一个参数，
 # curl 的短选项解析会把 URL 当成头值（实测：不加引号能过、加了引号 400，
 # 差别只在那对引号上）。写脚本时这里踩过一次，留个note。
 H=(-H "X-Panel-Token:$TOKEN")
@@ -100,7 +100,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# ⚠️ 端口被占就直接报错，别往下走。
+# 注意： 端口被占就直接报错，别往下走。
 # 吃过一次亏：上一次 KEEP=1 留下的进程还活着，于是脚本连到了**旧的** mock/面板，
 # 断言结果是旧状态决定的（表现为"插件行为不对"，其实是环境不对）。
 # 还有一次是 `pkill -f e2e-mock` 杀不掉 `node mock/upstream.mjs` —— 名字根本不匹配。
@@ -121,10 +121,10 @@ for _ in $(seq 1 20); do
 done
 
 echo "② 起面板（:$PANEL_PORT，插件目录=$HERE/dist/panel-llrt）"
-# ⚠ `HOST_API_ALLOW_PRIVATE=1` 是必须的：这一趟的"上游"是**本机的 mock**
-#   （127.0.0.1），而面板的出站防护默认拒绝回环 —— 少了它会回
-#   「出站目标被 SSRF 防护拒绝：127.0.0.1」。只有真去请求 mock 才会暴露，
-#   "面板起来了、插件也加载了"的时候看起来一切正常。
+# 注意： `HOST_API_ALLOW_PRIVATE=1` 是必须的：这一趟的"上游"是**本机的 mock**
+# （127.0.0.1），而面板的出站防护默认拒绝回环 —— 少了它会回
+# 「出站目标被 SSRF 防护拒绝：127.0.0.1」。只有真去请求 mock 才会暴露，
+# "面板起来了、插件也加载了"的时候看起来一切正常。
 # panel-llrt 的开关：数据目录 / 插件目录 / 明文口令放行；监听地址在 config.json 里
 mkdir -p "$TMP/data"
 printf '{"server":{"bind":"127.0.0.1:%s"}}' "$PANEL_PORT" > "$TMP/data/config.json"
@@ -146,13 +146,13 @@ try:
     s = json.load(open(sys.argv[1]))
 except Exception:
     sys.exit(1)
-# ⚠ 就位判据是**新的三条任务**（见 docs/redesign-plan.md 阶段 ②）：
+#  就位判据是**新的三条任务**（见 docs/redesign-plan.md 阶段 ②）：
 #   任务已经按家族拆到三个插件里，而且合成了一条任务一个函数。
 jobs = {(j.get('plugin'), j.get('name')) for j in (s.get('tasks') or s.get('jobs') or [])}
 want = {('mcloud-daily', '日常'), ('mcloud-exchange', '兑换'), ('mcloud-live', '直播')}
-# ⚠ 光等**任务**不够：路由在 `mcloud` 那个服务插件里，它还没装好时
+#  光等**任务**不够：路由在 `mcloud` 那个服务插件里，它还没装好时
 #   `/plugins/mcloud/api/readings` 会先返回一次空（冷启动/按需加载的竞态）。
-#   面板是按需加载的（第 216 轮），所以这里要等四个插件**都在**。
+#   面板按需加载，因此必须等四个插件全部注册后再检查路由。
 names = {p.get('name') for p in s.get('plugins') or []}
 want_plugins = {'mcloud', 'mcloud-daily', 'mcloud-exchange', 'mcloud-live'}
 sys.exit(0 if want <= jobs and want_plugins <= names else 1)
@@ -179,10 +179,10 @@ assert 'mock-jwttoken' not in json.dumps(d), 'jwt 也不能回显'
 print('   会话导入并对 mock 验证通过，响应里没有凭据原文')
 PY
 
-# ⚠ 任务现在只跑「这条任务选的账号」（多选 / 全部）—— 一个账号都没有时它**静默返回**，
-#   一个请求都不发。所以 e2e 必须先把一个账号加进来（与 `split_check.py` 的「前置」同一条路）。
-#   以前这里不需要，因为那时任务只认"当前账号"。
-AUTH="Basic $(python3 -c 'import base64,time; exp=int((time.time()+30*86400)*1000); print(base64.b64encode(f"pc:13500135000:tok|1|2|{exp}".encode()).decode())')"
+# 注意： 任务现在只跑「这条任务选的账号」（多选 / 全部）—— 一个账号都没有时它**静默返回**，
+# 一个请求都不发。所以 e2e 必须先把一个账号加进来（与 `split_check.py` 的「前置」同一条路）。
+# 以前这里不需要，因为那时任务只认"当前账号"。
+AUTH="Basic $(python3 -c 'import base64,time; exp=int((time.time()+30*86400)*1000); print(base64.b64encode(f"pc:13800013800:tok|1|2|{exp}".encode()).decode())')"
 try_write "$TMP/acct.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/accounts" \
   -H 'content-type: application/json' -H 'x-panel: 1' \
   -d "{\"op\":\"add\",\"pcPlatform\":\"win\",\"auth\":\"$AUTH\"}"
@@ -194,14 +194,14 @@ print('   已加一个账号给日常跑（否则任务静默返回）')
 PY2
 
 echo "④ 跑三条任务（新模型：一条任务 = 一个函数从头跑到尾）"
-#
-# ⚠ 这里从「逐条驱动 25 条任务、多步任务跑多次让步骤机推进」改成了
-#   「三条任务各跑一次」。理由见 docs/redesign-plan.md 阶段 ②：
-#   任务声明了长预算（{ budget_ms }），所以一次触发里能把状态机 drain 到走完。
-#
-#   这一步同时是「协议层对着 mock 端到端还对」的证据：日常链会把签到族
-#   （含签到那个三段式的**回查**）、任务拓展、App 任务、通知、续期、收尾读数
-#   全部走一遍 —— 少走任何一段，下面的 mock 侧字节断言就会红。
+
+# 注意： 这里从「逐条驱动 25 条任务、多步任务跑多次让步骤机推进」改成了
+# 「三条任务各跑一次」。理由见 docs/redesign-plan.md 阶段 ②：
+# 任务声明了长预算（{ budget_ms }），所以一次触发里能把状态机 drain 到走完。
+
+# 这一步同时是「协议层对着 mock 端到端还对」的证据：日常链会把签到族
+# （含签到那个三段式的**回查**）、任务拓展、App 任务、通知、续期、收尾读数
+# 全部走一遍 —— 少走任何一段，下面的 mock 侧字节断言就会红。
 
 # —— 日常：整条链一次跑完 ——
 RUNS0=$(task_runs mcloud-daily 日常)
@@ -261,25 +261,25 @@ assert d.get('ok') is True, '日常跑失败了：' + json.dumps(d, ensure_ascii
 PY
 
 # —— 兑换：清单 + （有目标时才下单）——
-#
-# ⚠ ③-3 之后链上多了一道**时间闸**：不在"目标时刻那一场"的窗口里就**零请求**
-#   秒返回（任务挂 `@every 10s`，没有这道闸一天要白打 8,640 次清单请求）。
-#   所以 e2e 必须先把目标设成**每小时都试**（空串），否则链根本走不到清单那一步。
-#
-# ⚠ 走**干跑**路由（`/plugins/mcloud/api/exchange/try`）而不是"真跑任务"：
-#   干跑做完清单/余额/预热/取题就停，**一枪都不发** —— 这既是按钮的语义，
-#   也是 e2e 想要的（它只验"清单请求的形状"，不该真下单）。
+
+# 注意： ③-3 之后链上多了一道**时间闸**：不在"目标时刻那一场"的窗口里就**零请求**
+# 秒返回（任务挂 `@every 10s`，没有这道闸一天要白打 8,640 次清单请求）。
+# 所以 e2e 必须先把目标设成**每小时都试**（空串），否则链根本走不到清单那一步。
+
+# 注意： 走**干跑**路由（`/plugins/mcloud/api/exchange/try`）而不是"真跑任务"：
+# 干跑做完清单/余额/预热/取题就停，**一枪都不发** —— 这既是按钮的语义，
+# 也是 e2e 想要的（它只验"清单请求的形状"，不该真下单）。
 try_write "$TMP/exchange.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/exchange/try" \
   -H 'content-type: application/json' -H 'x-panel: 1' -d '{}'
 printf '   兑换 ✓\n'
 python3 - "$TMP/exchange.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-# ⚠ 这里的断言是「**被挡住时要说清为什么**」，不是"一定能跑通"。
+#  这里的断言是「**被挡住时要说清原因**」，不是“兑换一定成功”。
 #
-#   兑换的整条链要**原生凭据**（换票那一步），而这一趟 mock 只导了一份
-#   {cookie, jwt} 的假会话 —— 没有账号密码就没有原生凭据。所以正确行为是
-#   **一枪都不发、如实说不成**（"没有可换票的原生凭据"），而不是硬打一枪。
+#   兑换的整条链需要**原生凭据**（换票那一步），而这一趟 mock 只导入了
+#   {cookie, jwt} 的假会话；没有账号密码就没有原生凭据。所以正确行为是
+#   **不发送任何请求、如实说明无法完成**（“没有可换票的原生凭据”），而不是强行发送请求。
 #
 #   这也正是这条 e2e 想守的东西：**没有能力时要如实拒绝**，别假装成功。
 #   真正的兑换链由 `test/exchange*.test.ts` 用真凭据形状的假数据覆盖。
@@ -293,7 +293,7 @@ PY
 
 # —— 直播：口令笔记（公开 GET）+ 门 + 听窗口 ——
 # 口令笔记抓的是**第三方页面**，所以先把它指到 mock 的 /xhs/profile
-# —— 本仓库唯一会打外站的一条链。CI 里不指走的话它会去敲小红书（不稳，也不该）。
+# —— 仓库唯一会打外站的一条链。CI 里不指走的话它会去敲小红书（不稳，也不该）。
 try_write /dev/null "${W[@]}" -X POST \
   -d "{\"liveUrl\":\"http://127.0.0.1:$MOCK_PORT/xhs/profile\"}" \
   "$B/plugins/mcloud/api/config" >/dev/null
@@ -309,11 +309,11 @@ PY
 sleep 0.3
 
 # ── 口令池（业务档，照 mcloud）：**再抓一次必须一个请求都不发** ──────────────
-#
+
 # 这一条是"30 分钟窗口"的端到端证据，判据是 **mock 侧没有新请求** ——
 # 比"接口返回了 idle"有力得多（返回 idle 也可能只是文案对了）。
-# ⚠ 这里再跑一次「直播」任务 —— 口令笔记那一段（原来独立的 `live-room`）
-#   现在在它里面。判据不变：**mock 侧不该有新请求**。
+# 注意： 这里再跑一次「直播」任务 —— 口令笔记那一段（原来独立的 `live-room`）
+# 现在在它里面。判据不变：**mock 侧不该有新请求**。
 RUNS0=$(task_runs mcloud-live 直播)
 try_write /dev/null "${W[@]}" -X POST "$B/api/tasks/mcloud-live/%E7%9B%B4%E6%92%AD/run"
 wait_task_done mcloud-live 直播 "$RUNS0"
@@ -324,7 +324,7 @@ import json, sys
 
 pool = (json.load(open(sys.argv[1])) or {}).get('pool') or {}
 hits = [r for r in json.load(open(sys.argv[2])) if r.get('path', '').startswith('/xhs/profile')]
-# ⚠ 两种都合法，取决于**开没开播**：
+#  两种都合法，取决于**开没开播**：
 #   · 开播了 ⇒ 抓一次主页进池，第二趟被 30 分钟窗口挡住（1 次）；
 #   · 没开播 ⇒ 按设计「不听，也不看小红书」，**0 次**（这是 2026-10-17 加的闸：
 #     没在播时整条链早退、零请求）。mock 给的开播列表里没有「中国移动云盘」那间，
@@ -338,10 +338,10 @@ if len(hits) == 0:
     raise SystemExit(0)
 assert pool.get('xhsWaitMs', 0) > 0, f'该报"还要等多久"：{pool}'
 codes = {c['value']: c for c in pool.get('codes') or []}
-# ⚠ 「抓到了 ≠ 验过了」在**一条任务从头跑到尾**这个模型下只能这样断言：
-#   同一趟里既收口令又领取（docs/live-spec.md 的 ①收 → ②领），所以进池的状态
-#   可能是 unknown（还没领到）也可能是 valid（这一趟就领到了）/ invalid（被拒）。
-#   老断言写死 `state == 'unknown'` 与 `validCount == 0`，那是**一次一步**时代的读法。
+# 「获取口令 ≠ 已验证」在**单次任务完整执行**模型下只能这样断言：
+#   同一趟既获取口令又领取（docs/live-spec.md 的 ①获取 → ②领取），所以进池的状态
+#   可能是 unknown（还未领取）也可能是 valid（这一趟已领取）/ invalid（被拒）。
+#   旧断言写死 `state == 'unknown'` 与 `validCount == 0`，对应**一次仅执行一步**时代。
 c = codes.get('云盘AI高效复盘')
 assert c is not None, codes
 assert c.get('source') == 'xiaohongshu', codes
@@ -383,7 +383,7 @@ for r in reqs:
     paths.setdefault(r['path'].split('?')[0], []).append(r)
 line = lambda p: paths.get(p, [None])[-1]
 
-# ⚠ 这一条原来钉的是「**最后一次**矩阵读是 sign_in_3」—— 那是旧 e2e 的产物：
+#  这一条原来钉的是「**最后一次**矩阵读是 sign_in_3」—— 那是旧 e2e 的产物：
 #   它连调 3 次矩阵（游标 0→1→0），最后一次正好回到 sign_in_3。
 #   新模型一次日常 drain **正好一轮**（两个市场各一次 = `MATRIX_MARKETS.length`），
 #   最后一次落在 newsign_139mail。
@@ -402,8 +402,8 @@ assert line('/ycloud/signin/public/record')['path'] == (
 assert line('/ycloud/signin/public/cloudRecordV2')['path'] == (
     '/ycloud/signin/public/cloudRecordV2?aiDou=1&type=0&pageNumber=1&pageSize=100')
 assert line('/ycloud/signin/page/startSignIn')['path'].startswith('/ycloud/signin/page/startSignIn?client=app')
-# ⚠ 反向断言（2026-11-01）：备份好礼 / 打开通知 / 消息推送这三条**旧任务已删** ——
-#   它们完成与否由服务端按新版 taskList 自己记账，我们一个动作都不该再发。
+# 反向断言（2026-11-01）：备份好礼 / 打开通知 / 消息推送这三条**旧任务已删除**。
+# 完成状态由服务端按新版 taskList 记账，插件不应再发送对应动作。
 for p in ('/market/backupgift/info', '/market/backupgift/receive',
           '/ycloud/openemailsms-service/openEmailsms/getTaskInfo',
           '/ycloud/openemailsms-service/openEmailsms/reward',
@@ -425,13 +425,13 @@ rte = [r for r in reqs if 'receiveTaskExpansion' in r['path']]
 assert rte, '没调用 receiveTaskExpansion'
 assert rte[-1]['path'] == '/ycloud/signin/page/receiveTaskExpansion', (
     '延期领取应当是裸 GET：' + rte[-1]['path'])
-# ⚠ 「备份好礼」这条任务已经删了（上面第 382 行那组反向断言），mock 里也不再记
+#  「备份好礼」这条任务已经删了（上面第 382 行那组反向断言），mock 里也不再记
 #   `backupCanReceive` —— 老断言读它会 KeyError。要看的"备份相关状态"只剩下面这个。
 
 
 # 签到：**一次执行提交一次**（startSignIn），提交完再读一次 infoV3 看日历今天那格
-# ⚠️ 大小写：端点里是 `startSignIn`（大写 S），别写成 `signIn` 去 in 一下 ——
-# 那次我因此得到"插件没提交签到"的假象，白白绕了几个来回。
+# 大小写：端点里是 `startSignIn`（大写 S），不能写成 `signIn`。
+# 该问题曾造成"插件没提交签到"的假象。
 # 过滤器一律用路径片段 `/signin/`（全小写、两边都对得上）。
 sig_seq = [r['path'].split('?')[0] for r in reqs if '/signin/' in r['path']]
 sub = '/ycloud/signin/page/startSignIn'
@@ -448,16 +448,16 @@ print('   ✅ 面板日志：' + sys.argv[1].replace('plugin.json', 'panel.log')
 PY
 
 # App 任务矩阵：游标真的在推进（三次读到两个市场）、**只走 V3**，且只碰只读端点
-#
-# ⚠ 这条断言原先数的是 `taskListV2` —— 那是**陈旧视图**（F-025：真机 App 那一趟
-#   只调 V3；548/550/1078 就是从 V2 的列表里来的）。插件改成只走 V3 之后，
-#   这条断言就一直在数一个**根本不该出现的路径** ⇒ 恒为 0 ⇒ e2e 红。
-#   现在它同时钉住"改了 V3"与"没再回到 V2"两件事。
+
+# 注意： 这条断言原先数的是 `taskListV2` —— 那是**陈旧视图**（F-025：真机 App 那一趟
+# 只调 V3；548/550/1078 就是从 V2 的列表里来的）。插件改成只走 V3 之后，
+# 这条断言就一直在数一个**根本不该出现的路径** ⇒ 恒为 0 ⇒ e2e 红。
+# 现在它同时钉住"改了 V3"与"没再回到 V2"两件事。
 python3 - "$TMP/mock.json" <<'PY'
 import json, sys
 reqs = json.load(open(sys.argv[1]))
 hits = [r for r in reqs if 'taskListV3' in r.get('path', '')]
-# ⚠ 判据从「至少三次」改成「一轮读满」：矩阵是**轮着读**的（两个市场），
+#  判据从「至少三次」改成「一轮读满」：矩阵是**轮着读**的（两个市场），
 #   旧模型靠「每 15 分钟一跳」在几个小时内读满一轮；新模型在一次日常里
 #   drain 整一轮（`maxSteps = MATRIX_MARKETS.length`）—— 一轮没读满的话
 #   待办列表不全，App 任务会漏做。
@@ -467,8 +467,8 @@ assert set(m for m in [json.loads(r.get('body') or '{}').get('marketname') for r
     'newsign_139mail',
 }, '一轮必须把两个市场都读到'
 assert not [r for r in reqs if 'taskListV2' in r.get('path', '')], '列表**只走 V3**（V2 是陈旧视图，548/550/1078 出自它）'
-# ⚠ 逐条读 body，别用 json.dumps 之后的整串去 find —— 那样引号是转义的，
-#   我自己第一版就栽在这儿（断言写错，代码是对的）。
+# 逐条读 body，不能用 json.dumps 后的整串 find；那样引号会被转义。
+#   我自己早期实现就栽在这儿（断言写错，代码是对的）。
 bodies = []
 for r in hits:
     try:
@@ -520,7 +520,7 @@ print('   ✅ 直播口令：只读、一个 GET、UA 伪装在、解出了那�
 PY
 
 # ── 领小红花（**写那半**）：六步链端到端跑一遍 ──────────────────────────────
-#
+
 # 这里用的是**界面那条路**：浏览器循环调 `/api/live/draw/step`，每次一步、每次一个
 # 上游请求（面板单次执行预算只有 2000ms，跑完一整条链会被判超时，而那时账已经记了）。
 # 脚本里就用 for 循环扮演那个浏览器。
@@ -529,8 +529,8 @@ try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
   -d '{"codes":"新口令甲\n过期的口令"}' "$B/plugins/mcloud/api/live/codes"
 try_write /dev/null "${W[@]}" -X POST "$B/plugins/mcloud/api/live/claim" \
   -H 'content-type: application/json' -d '{"enabled":true}'
-# ⚠ 清一次 mock 的请求记录：下面断言的是"这一步**恰好**发了这 11 个、顺序固定"，
-#   不清的话会把前面自动那趟（收口令/埋点）也算进来。
+# 注意： 清一次 mock 的请求记录：下面断言的是"这一步**恰好**发了这 11 个、顺序固定"，
+# 不清除会把前面自动执行那趟（获取口令/埋点）的请求也算进来。
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
 
 # 扮演浏览器：循环调 `/api/live/draw/step` 直到 done。抽成函数是因为下面
@@ -563,14 +563,14 @@ by_code = {r['code']: r for r in st['results']}
 # 这一轮用的是**人工**给的口令（抓来的那条在自动那趟已经领过 ⇒ 池里是 valid，
 # 而领取只投未验证的，所以它不会再被投一次）
 assert by_code['新口令甲']['kind'] == 'succeeded', by_code
-# ⚠ 这一条是**刻意分叉的判据**的端到端证据：
+#  这一条是**刻意分叉的判据**的端到端证据：
 #   200118 是"本场已结束"，**不是**"口令无效" —— 后者（200108）才会触发重听
 assert by_code['过期的口令']['kind'] == 'kouling-expired', by_code
 assert '本场已结束' in by_code['过期的口令']['note'], by_code
 assert '口令无效' not in by_code['过期的口令']['note'], by_code
 
 # 进账 = ⑥ − ①（mock 里每次成功领 +10）。
-# ⚠ 起点**不写死 100**：前面自动那趟已经领过一条（+10），这里是相对值。
+#  起点**不写死 100**：前面自动那趟已经领过一条（+10），这里是相对值。
 ok_n = len([r for r in st['results'] if r['kind'] == 'succeeded'])
 assert ok_n == 1, st['results']
 assert st['balanceAfter'] == st['balanceBefore'] + 10 * ok_n, st
@@ -605,13 +605,13 @@ assert '%E6%96%B0%E5%8F%A3%E4%BB%A4%E7%94%B2' in draws[0]['path'], draws[0]['pat
 # 这一族的头：activityid 是签到族那个，UA 是小红花那个 iPad UA
 assert draws[0]['headers'].get('activityid') == 'sign_in_3', draws[0]['headers']
 assert '18_7' in draws[0]['headers'].get('user-agent', ''), draws[0]['headers']
-# ⚠ 这一族**不带**签到族那套签名头（见 liveDraw.ts 文件头）
+#  这一族**不带**签到族那套签名头（见 liveDraw.ts 文件头）
 assert 'x-signature' not in draws[0]['headers'], draws[0]['headers']
 print('   ✅ 领小红花：六步链 11 个请求、一次一个、200118 与 200108 分得清、进账按 ⑥−①')
 PY
 
 # ── 口令池（业务档）：draw 的结论**写回** + "够 2 条有效 ⇒ 停止抓取" ──────────
-#
+
 # 为什么要端到端再验一次：池是**跨任务**的判据（抓取侧看它决定"还抓不抓"、
 # 领取侧看它决定"投哪几条"），而单测只能证明各自那一半。
 echo "⑤.1 口令池：draw 的结论写回 + 够 2 条有效就停止抓取"
@@ -632,7 +632,7 @@ assert pool.get('stopScraping') is (n >= 2), f'有效 {n} 条与 stopScraping �
 print(f'   ✅ 写回：领到=valid（有效 {n} 条，stopScraping={n >= 2}）')
 POOLPY1
 
-# 再存两条能领到的口令，跑完第二轮 ⇒ 池里 3 条有效 ⇒ 按口径**停止抓取**
+# 再存两条能领到的口令，跑完 ⇒ 池里 3 条有效 ⇒ 按口径**停止抓取**
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
   -d '{"codes":"池甲 池乙"}' "$B/plugins/mcloud/api/live/codes"
 draw_until_done
@@ -645,7 +645,7 @@ pool = (json.load(open(sys.argv[1])) or {}).get('pool') or {}
 assert pool.get('validCount') >= 2, pool
 assert pool.get('stopScraping') is True, pool
 # 停止抓取 = **抓取侧真的不发请求**（判据是 mock 侧没有新的 /xhs/profile）。
-# ⚠ 期望值是 0 而不是 1：进这一节之前记分板被清过一次（领小红花那一段要按顺序数请求），
+#  期望值是 0 而不是 1：进这一节之前记分板被清过一次（领小红花那一段要按顺序数请求），
 #   所以"这一轮一个都没发"正好就是 0。
 hits = [r for r in json.load(open(sys.argv[2])) if r.get('path', '').startswith('/xhs/profile')]
 assert len(hits) == 0, f'够 2 条有效之后就一个主页请求都不该发，实际 {len(hits)}'
@@ -653,16 +653,16 @@ print('   ✅ 口径：够 2 条有效 ⇒ 停止抓取（这一轮主页请求 
 POOLPY2
 
 # ── H5 换票（原生凭据 → jwttoken）：三步 ────────────────────────────────────
-#
+
 # 这条链是**插件能不能用的前提**：之前只能靠人手从浏览器抄 jwttoken，
 # 而那个票 2 小时就废（过期时所有任务一起回 90001，看起来像"账号被踢了"）。
 echo "⑥ H5 换票：原生凭据 → 三步 → jwttoken"
-#
-# ⚠ **这一节还没改完（已知偏差，不是回归）**：它按"单凭据"时代写的 ——
-#   假设换票用的是 `POST /api/h5/auth` 里那一串。多账号之后 `runExchangeStep` 走的是
-#   **当前账号**的原生凭据（`loadAuthRaw`），所以 mock 回的 SSO 票、Referer 里那些
-#   值都跟脚本写死的不一样，仍然会在 referer 那几条断言上红。
-#   前半段（三条请求的顺序、签名自洽）是有效的；剩下的要按多账号口径重写一遍。
+
+# 注意： **这一节还没改完（已知偏差，不是回归）**：它按"单凭据"时代写的 ——
+# 假设换票用的是 `POST /api/h5/auth` 里那一串。多账号之后 `runExchangeStep` 走的是
+# **当前账号**的原生凭据（`loadAuthRaw`），所以 mock 回的 SSO 票、Referer 里那些
+# 值都跟脚本写死的不一样，仍然会在 referer 那几条断言上红。
+# 前半段（三条请求的顺序、签名自洽）是有效的；剩下的要按多账号口径重写一遍。
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
   -d '{"authorization":"Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2Vu"}' "$B/plugins/mcloud/api/h5/auth"
 for i in 1 2 3 4 5; do
@@ -684,7 +684,7 @@ reqs = json.load(open(sys.argv[2]))
 final = json.load(open(sys.argv[3]))
 sess = json.load(open(sys.argv[4]))
 
-# ⚠ 过滤器必须把**第 4 步（smid 上报）**算进来 —— 漏了它，`h5` 就只有 3 条，
+#  过滤器必须把**第 4 步（smid 上报）**算进来 —— 漏了它，`h5` 就只有 3 条，
 # 而断言会以"顺序不对"的面目出现（其实请求是发全了的）
 h5 = [r for r in reqs if 'querySpecTokenV2' in r['path'] or 'api/timestamp' in r['path']
       or 'tyrzLogin' in r['path'] or 'deviceprofile' in r['path']]
@@ -703,14 +703,14 @@ smid = h5[3] if len(h5) > 3 else None
 # ① 原生族：Authorization **逐字**用（多加一次 `Basic ` 会得到 `Basic Basic …`，
 #    而上游回的是「非法的token！」—— 听起来像凭据过期，会把人带去查有效期）
 assert spec['method'] == 'POST', spec['method']
-# ⚠ 换票用的是**当前账号**的原生凭据（`runExchangeStep` 走 `loadAuthRaw`），
+#  换票用的是**当前账号**的原生凭据（`runExchangeStep` 走 `loadAuthRaw`），
 #   不是上面 POST 进去的那一串 —— 多账号下"当前账号"才是这一轮该换的那个。
 #   所以这里断的是"解出来是那个账号的 pc 凭据"，不是逐字相等。
 import base64 as _b64
 _auth = spec['headers'].get('authorization', '')
 assert _auth.startswith('Basic '), spec['headers']
 _decoded = _b64.b64decode(_auth[len('Basic '):]).decode()
-assert _decoded.startswith('pc:13500135000:'), _decoded
+assert _decoded.startswith('pc:13800013800:'), _decoded
 assert spec['headers'].get('content-type') == 'application/json;charset=UTF-8', spec['headers']
 assert spec['body'] == '{"toSourceId":"001005"}', spec['body']
 assert 'x-signature' not in spec['headers'], '这一族无签名'
@@ -724,7 +724,7 @@ referer = ts['headers'].get('referer', '')
 assert 'portal/mobilecloud/index.html' in referer, referer
 assert 'path=newsignin' in referer and 'sourceid=1002' in referer, referer
 assert 'token=SSO-MOCK' in referer, referer
-# ⚠ `targetSourceId` 必须带、且排在 token **之后**（参考实现漏过它，一次排查被带偏）
+#  `targetSourceId` 必须带、且排在 token **之后**（参考实现漏过它，一次排查被带偏）
 assert referer.index('token=') < referer.index('targetSourceId='), referer
 assert referer.endswith('targetSourceId=001005'), referer
 
@@ -742,15 +742,15 @@ expect = hashlib.md5(
     (salt + login['headers']['x-request-id'] + login['headers']['x-timestamp']
      + login['headers']['x-nonce'] + '' + salt).encode()).hexdigest()
 assert login['headers']['x-signature'] == expect, (login['headers']['x-signature'], expect)
-# ⚠ x-timestamp 必须**逐字等于服务端给的那个**（本地时钟偏一点就是 401）
+#  x-timestamp 必须**逐字等于服务端给的那个**（本地时钟偏一点就是 401）
 assert login['headers']['x-timestamp'] == '1700000000000', login['headers']['x-timestamp']
 
 # 换到的票：存住了、是新鲜的、手机号脱敏；而**凭据不回显**
 assert status['jwt']['present'] is True, status
 assert status['jwt']['fresh'] is True, status
-# mock 按账号回掩码手机号（多账号：Basic 里的 13500135000 ⇒ 135****5000）；
+# mock 按账号回掩码手机号（多账号：Basic 里的 13800013800 ⇒ 138****3800）；
 # 旧版写死 138****0000 也接受，兼容没传手机号的分支
-assert status['jwt']['mobile'] in ('135****5000', '138****0000'), status['jwt']['mobile']
+assert status['jwt']['mobile'] in ('138****3800', '138****0000'), status['jwt']['mobile']
 assert 'bW9iaWxl' not in json.dumps(status), '凭据不该出现在响应里'
 assert status['auth']['fingerprint'] and len(status['auth']['fingerprint']) == 16, status['auth']
 assert final['done'] is True, final
@@ -769,7 +769,7 @@ if smid is not None:
     # `data` 是 **hex**（AES 那条路），`ep` 是 base64（RSA 那条路）—— 两条路别混
     assert all(c in '0123456789abcdef' for c in smid_body['data']), 'data 该是 hex'
     assert len(smid_body['data']) % 32 == 0, 'AES-CBC+PKCS7 ⇒ 16 字节对齐'
-# ⚠ 换到的 deviceId 要落进会话（领取类接口靠它；没有它回 615 而文案说"活动太火爆"）。
+#  换到的 deviceId 要落进会话（领取类接口靠它；没有它回 615 而文案说"活动太火爆"）。
 # 断在 `/api/session` 的 deviceId 上，**不是**断在某句文案里 —— 文案会改，凭据不会。
 assert sess['deviceId'], sess
 assert status['exchange']['step'] == 'done', status['exchange']
@@ -778,10 +778,10 @@ print('   ✅ H5 换票：四步顺序固定（含 smid）、签名自洽、x-ti
 H5PY
 
 # ── ⑦ 直播日程（门）：只读地取「今天开播了吗 / 下一场几点」──────────────────
-#
-# ⚠ 为什么放在**最后**：这一族的第一步也是 `/user/querySpecTokenV2`
-#   （`toSourceId` 不同 —— 直播侧是 `017027`）。放在 ⑥ 之前的话，
-#   ⑥ 那段"四步顺序固定"的断言会多出两发、以"顺序不对"的面目失败。
+
+# 注意： 为什么放在**最后**：这一族的第一步也是 `/user/querySpecTokenV2`
+# （`toSourceId` 不同 —— 直播侧是 `017027`）。放在 ⑥ 之前的话，
+# ⑥ 那段"四步顺序固定"的断言会多出两发、以"顺序不对"的面目失败。
 echo "⑦ 直播日程（门）：三步、只读、结果落池"
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
   -d "{\"gateBase\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config"
@@ -813,7 +813,7 @@ mine = [r for r in specs if json.loads(r.get('body') or '{}').get('toSourceId') 
 assert len(mine) == 1, f'门该换一发直播侧的 SSO（toSourceId=017027），实际 {len(mine)}'
 sso_req = mine[0]
 assert sso_req['method'] == 'POST', sso_req
-# ⚠ 这一步要的是**原生凭据**（与签到那一步同一个端点、同一个头）
+#  这一步要的是**原生凭据**（与签到那一步同一个端点、同一个头）
 assert sso_req['headers'].get('authorization', '').startswith('Basic '), sso_req['headers']
 
 # 门的四发（按时间顺序）：①② 一次调用、③③ 一次调用
@@ -848,7 +848,7 @@ assert len(preview) == 1 and preview[0]['expectStartTime'], preview
 
 # ── ③ 落池：日程 + 门 + 场次；「下一场」就是那间预告场 ──
 pool = live['pool']
-# ⚠ `pool` 是**摘要**（`poolSummary`）：日程那一整张表在门的读数里（上面已断言 4 间），
+#  `pool` 是**摘要**（`poolSummary`）：日程那一整张表在门的读数里（上面已断言 4 间），
 #   摘要只带"什么时候探的 / 下一场是几点 / 见过几场"这几格。
 assert pool.get('scheduleAtMs'), pool
 assert pool['nextStart'] == preview[0]['expectStartTime'], (pool.get('nextStart'), preview)
@@ -860,12 +860,12 @@ print('   ✅ 直播日程：三步四发、只查 127/129、去重、日程与�
 GATEPY
 
 # ── ⑧ 听弹幕（WS / SockJS）—— 真连接、真帧、真口令 ────────────────────────────
-#
-# 这一支以前**没有 e2e**：宿主在第二十一轮之前根本没有 WebSocket，而 mock 也不会
+
+# 这一支以前**没有 e2e**：宿主在之前根本没有 WebSocket，而 mock 也不会
 # 讲 WS。两边都补齐之后，这里才是"弹幕真的能听"的唯一端到端证据（**只打 mock**）。
-#
-# ⚠ 顺序：它接在门后面 —— 因为听弹幕的第一步就是**自己走一遍门**（换票 → 看页签 → roomBeat）。
-# ⚠ 它用 `wsBase` 这个**另一个口子**（`ws://`，带端口），与门的 `gateBase` 不是同一个。
+
+# 注意： 顺序：它接在门后面 —— 因为听弹幕的第一步就是**自己走一遍门**（换票 → 看页签 → roomBeat）。
+# 注意： 它用 `wsBase` 这个**另一个口子**（`ws://`，带端口），与门的 `gateBase` 不是同一个。
 echo "⑧ 听弹幕（WS/SockJS）"
 try_write /dev/null "${W[@]}" -X POST \
   -d "{\"wsBase\":\"ws://127.0.0.1:$MOCK_PORT\",\"imBase\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config"
@@ -875,7 +875,7 @@ import json, sys
 cfg = json.load(open(sys.argv[1]))
 assert cfg['wsBase'].startswith('ws://127.0.0.1:'), cfg
 print('   ✅ 配置口子：wsBase 指到 mock（`ws://` 而不是 `http://`）')
-# ⚠ `imBase`（进房间那一台）**必须单独指**：不指的话 `member/apply` 会打到真主机
+#  `imBase`（进房间那一台）**必须单独指**：不指的话 `member/apply` 会打到真主机
 #   `videoim.cmcc-cs.cn:20103` 上，现象是一个 **401**（看起来像"凭据不对"）。
 assert cfg['imBase'].startswith('http://127.0.0.1:'), cfg
 print('   ✅ 配置口子：imBase 指到 mock（进房间那一台也是另一个键）')
@@ -909,8 +909,8 @@ assert 3 in cmds, cmds
 print(f"   ✅ WS：连上、PROVISION 已发（客户端帧命令 {cmds[:4]}…）、升级头形状照抓包")
 WSPY
 
-# ⚠ 关掉 mock 的**自动随机弹幕流**：它默认开（像真直播间），会在 1.5~4 秒推一条，
-#   混入闲聊/随机口令 ⇒ 下面「恰好这一条口令入池」的断言就不稳。e2e 要确定性。
+# 注意： 关掉 mock 的**自动随机弹幕流**：它默认开（像真直播间），会在 1.5~4 秒推一条，
+# 混入闲聊/随机口令 ⇒ 下面「恰好这一条口令入池」的断言就不稳。e2e 要确定性。
 curl -fsS -X POST -d '{"enabled":false}' "http://127.0.0.1:$MOCK_PORT/_debug/ws/auto" > /dev/null
 
 # 推一条弹幕（`command=2`，文本在 MSync.9→.2→.6→.4→.2）—— 插件该解出文本、回 ack、把口令落池
@@ -936,10 +936,10 @@ print('   ✅ 弹幕：文本解出来、回了 ack、口令落池（来源 danm
 DANPY
 
 # ── ⑨ 直播自动定时（mcloud 的 `live_auto`）：时刻 = 「下一场」+ 1 小时 ──────────
-# ⚠ 这条判据只靠读数就能核：`live-auto` 每 5 分钟算一次、**零上游请求**，
-#   而它算出来的时刻必须等于"池里那间预告场的开播时间 + 1 小时"。
-# ⚠ `live-auto` 已经合成进「直播」任务（②-1）—— 它只算时刻、零请求，
-#   所以这里再跑一次直播任务来推进它
+# 注意： 这条判据只靠读数就能核：`live-auto` 每 5 分钟算一次、**零上游请求**，
+# 而它算出来的时刻必须等于"池里那间预告场的开播时间 + 1 小时"。
+# 注意： `live-auto` 已经合成进「直播」任务（②-1）—— 它只算时刻、零请求，
+# 所以这里再跑一次直播任务来推进它
 try_write /dev/null "${W[@]}" -X POST "$B/api/tasks/mcloud-live/%E7%9B%B4%E6%92%AD/run"
 curl -fsS "${W[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/live-auto.json"
 python3 - "$TMP/live-auto.json" <<'AUTOPY'
@@ -961,19 +961,19 @@ print(f"   ✅ 自动定时：下一场 {auto['nextStart']} ⇒ {auto['wakeAt']}
 AUTOPY
 
 # ── ⑩ 「听到就领」的节拍 ────────────────────────────────────────────────
-#
+
 # 旧模型用两条 cron 拼出这条链：`live-listen`（@every 10s 听）+ `live-draw`
 # （@every 30s 领）。判据是「领那条必须比每 5 分钟快」—— 因为听到之后最多
 # 5 分钟才动手是不可接受的（口令是**当场有效**的东西）。
-#
+
 # 新模型把「听」和「领」合进**同一条任务**的一个听窗口：窗口里连听几十秒，然后
 # **紧接着**领。所以那条「衔接延迟」根本不存在了 —— 听到的那一刻就在同一个函数里往下走。
-#
-# ⚠ 判据是这三条（都不看具体时钟）：
-#   ①「听」和「领」是**同一条任务**（分开就又回到衔接延迟的问题）
-#   ② 它有**长预算**（一个听窗口要连续占几十秒）
-#   ③ 时钟是**用户定的那两跳**（2026-10-17 口径：每天 10:30 / 15:30）—— 开播日期不固定，
-#      所以是「碰运气」两次；具体时刻属于业务口径，改了要用户点头，这里只是把它钉住。
+
+# 注意： 判据是这三条（都不看具体时钟）：
+# ①「听」和「领」是**同一条任务**（分开就又回到衔接延迟的问题）
+# ② 它有**长预算**（一个听窗口要连续占几十秒）
+# ③ 时钟固定为两跳（2026-10-17 口径：10:30 / 15:30，时间由上游场次决定）；开播日期不固定，
+# 所以是「碰运气」两次；具体时刻属于业务口径，改了要用户点头，这里只是把它钉住。
 curl -fsS "${H[@]}" "$B/api/state" -o "$TMP/state2.json"
 python3 - "$TMP/state2.json" <<'CADPY'
 import json, sys
@@ -983,7 +983,7 @@ assert len(live) == 1, f'直播插件该只有一条任务（听和领在同一�
 d = live[0]
 assert d['name'] == '直播', d['name']
 expr = d.get('cron') or d.get('cron_base') or d.get('expr') or d.get('schedule') or ''
-assert expr == '30 10,15 * * *', f'直播的调度是 {expr!r}，应当是用户定的两跳 30 10,15 * * *'
+assert expr == '30 10,15 * * *', f'直播的调度是 {expr!r}，应当是约定的两跳 30 10,15 * * *'
 # 长预算：一个听窗口要连续占几十秒
 assert (d.get('budget_ms') or 0) >= 60000, f'听窗口需要长预算，实际 {d.get("budget_ms")}'
 print(f'   ✅ 衔接：听与领在**同一条任务**里（{expr}，预算 {d["budget_ms"]}ms）—— 没有衔接延迟')
@@ -992,7 +992,7 @@ CADPY
 # ═══════════════════════════════════════════════════════════════════════════
 # ⑪ 失败/边界分支（完善性）—— 用 mock 的直播专用注入口，测完复位
 # ═══════════════════════════════════════════════════════════════════════════
-#
+
 # 前面 ①~⑩ 验的都是「成功路径 + 业务分叉」，但**错误路径**不测等于没测：
 # 门失败 ≠ 没开播（凭据坏了不能被说成「今天没直播」）、draw 失败要如实上报。
 # 这里用 /_debug/live/behavior 只注入直播族（不碰签到族的 behavior），
@@ -1055,8 +1055,8 @@ DRAWFAIL
 # ⑪-4 复位：后面用例必须在干净状态下跑
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/live/behavior" \
   -d '{"behavior":"normal"}' > /dev/null
-# ⚠ 关键：⑪-3 的失败把步骤机卡在 balance-before（没推进）⇒ 必须先把那一轮
-#   正常跑完到 done，否则下一节贴的新口令进不去（步骤机会继续旧那轮 codes）。
+# 注意： 关键：⑪-3 的失败把步骤机卡在 balance-before（没推进）⇒ 必须先把那一轮
+# 正常跑完到 done，否则下一节贴的新口令进不去（步骤机会继续旧那轮 codes）。
 draw_until_done
 echo "   ✅ 失败注入已复位（behavior=normal），卡住的步骤机已收尾"
 
@@ -1064,8 +1064,8 @@ echo "   ✅ 失败注入已复位（behavior=normal），卡住的步骤机已�
 # ⑫ draw 业务码分叉（端到端）—— 200108 无效 / 200112 已领 各自归类正确
 # ═══════════════════════════════════════════════════════════════════════════
 # ⑤ 段已验 200118（本场结束，不是口令问题）；这里补齐另两条：
-#   200108 ⇒ invalid-kouling（会让插件重听/重贴）
-#   200112 ⇒ already-drawn（算成功幂等，不重复发奖）
+# 200108 ⇒ invalid-kouling（会让插件重听/重贴）
+# 200112 ⇒ already-drawn（算成功幂等，不重复发奖）
 echo "⑫ draw 业务码分叉：200108 / 200112"
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
@@ -1085,7 +1085,7 @@ DRAWCODES
 # ⑬ 空聊天室 + WS 心跳/关闭帧 —— 用 mock 的边界开关
 # ═══════════════════════════════════════════════════════════════════════════
 # ⑬-1 roomBeat 回 chatRoomId=null ⇒ 插件不该发 member/apply、不该开 WS
-#     （抓包 §5.2：没有聊天室就没有弹幕可听，硬连只会空转）
+# （抓包 §5.2：没有聊天室就没有弹幕可听，硬连只会空转）
 echo "⑬ 边界：空聊天室 / 心跳 / 关闭帧"
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/live/state" \
   -d '{"liveChatRoomId":null}' > /dev/null
@@ -1141,17 +1141,17 @@ print('   ✅ 路径总闸：整趟 live 路径都在白名单内（无拼错/�
 PATHSET
 # ══════════════════════════════════════════════════════════════════
 # ⑭ 趣玩AI赢好礼（`National_playAI`）：读 → （没有会做的任务）→ 抽
-#
-# ⚠ mock 的页面任务表里**故意不放 `aizhushou`**：那一件的动作链会去打
-#   `mail.10086.cn` / `ai.yun.139.com`（真主机，mock 拦不到），放进来会卡在真网络上。
-#   所以这一节验的是"读数落地 + 代抽开关 + 抽一发的字节"，动作链由单测钉。
+
+# 注意： mock 的页面任务表里**故意不放 `aizhushou`**：那一件的动作链会去打
+# `mail.10086.cn` / `ai.yun.139.com`（真主机，mock 拦不到），放进来会卡在真网络上。
+# 所以这一节验的是"读数落地 + 代抽开关 + 抽一发的字节"，动作链由单测钉。
 # ══════════════════════════════════════════════════════════════════
 echo
 echo "⑭ 趣玩AI（读 + 抽）"
 # 代抽**缺省关**：先跑一趟，应该一发 lottery 都没有
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" -o /dev/null || true
 try_write /dev/null "${W[@]}" -X POST "$B/api/tasks/mcloud-daily/%E6%97%A5%E5%B8%B8/run" > /dev/null 2>&1 || true
-# ⚠ 面板的 `/run` 只是**派发**，任务可能还在跑 ⇒ 等 funai 的请求真的出现（最多 15 秒）
+# 注意： 面板的 `/run` 只是**派发**，任务可能还在跑 ⇒ 等 funai 的请求真的出现（最多 15 秒）
 for _ in $(seq 1 30); do
   curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/playai-req1.json" || true
   if grep -q 'funai/api/page/getmodule' "$TMP/playai-req1.json" 2>/dev/null; then break; fi
@@ -1177,7 +1177,7 @@ print('   ✅ 读数落地；代抽缺省关 ⇒ 零 lottery、零 register')
 PLAYAI1
 
 # 打开代抽，再跑一趟：应该正好一发 lottery，body 只有 moduleId
-# ⚠ 面板对写口有速率限制：连着两趟跑完立刻再写会回 429 ⇒ 重试几次（最多 5 秒）
+# 注意： 面板对写口有速率限制：连着两趟跑完立刻再写会回 429 ⇒ 重试几次（最多 5 秒）
 ok_toggle=0
 for _ in $(seq 1 10); do
   if curl -fsS -X POST "${W[@]}" -H 'content-type: application/json' \
@@ -1204,7 +1204,7 @@ PLAYAI2
 
 # ══════════════════════════════════════════════════════════════════
 # ⑮ 「只跑一族」在真面板里真的只跑那一族（调试页背后那套 `only`）
-#
+
 # 单测钉的是 `parseTaskRunParams` 与 `selected()`；这一节钉**整条路**：
 # 面板 `POST …/run` 带 `{params}` → handler → runDaily(only) → 只发那一族的请求。
 # ══════════════════════════════════════════════════════════════════

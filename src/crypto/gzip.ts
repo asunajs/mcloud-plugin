@@ -2,23 +2,24 @@
 //
 // 权威源：`mcloud/crates/mcloud-crypto/src/gzip.rs`（`gzip_with_os19_base64`）。
 //
-// ⚠ **这里刻意用 DEFLATE 的 stored 块，不做任何压缩。**
+// 注意：**这里刻意用 DEFLATE 的 stored 块，不做任何压缩。**
 //
 // 理由不是"偷懒"，是**收益与风险不成比例**：
-//   · 要压就得实现 Huffman 编码（~300 行），而它是这条链里**最难对拍**的一段 ——
-//     不同实现的压缩结果**本来就不一样**（同一份数据可以有无数种合法 DEFLATE 流），
-//     所以"跟 mcloud 的输出逐字节比"这条最有力的验证手段**在这里根本用不了**；
-//   · stored 块是**合法 DEFLATE**，任何解压器都收；
-//   · 代价只是上报体大一点（特征体约 1-2 KB），而它不是带宽敏感的东西。
+// · 要压就得实现 Huffman 编码（~300 行），而它是该链路里**最难对拍**的一段 ——
+// 不同实现的压缩结果**本来就不一样**（同一份数据可以有无数种合法 DEFLATE 流），
+// 所以"跟 mcloud 的输出逐字节比"这条最有力的验证手段**在这里根本用不了**；
+// · stored 块是**合法 DEFLATE**，任何解压器都收；
+// · 代价只是上报体大一点（特征体约 1-2 KB），而它不是带宽敏感的东西。
 //
 // ⇒ 换来的是：这一段可以用"**用 Node 的 zlib 解回来，逐字节等于原文**"来验，
-// 而那是比"跟我自己算的一样"强得多的assertion。
+// 而那是比"跟插件自身算的一样"强得多的assertion。
 
 import { toBase64 } from './bytes.ts';
 
-/** gzip 头里的 OS 字节。**19** 是 mcloud 逐字照抄的值（不是 3=Unix、也不是 255=未知）。
- *
- *  个别服务端会看这一位来判"这是哪个客户端"—— 所以它不是无关紧要的字节。 */
+/**
+ * gzip 头里的 OS 字节。**19** 是 mcloud 逐字照抄的值（不是 3=Unix、也不是 255=未知）。
+ * 个别服务端会看这一位来判"这是哪个客户端"—— 所以它不是无关紧要的字节。
+ */
 export const GZIP_OS = 19;
 
 const CRC_TABLE: Uint32Array = (() => {
@@ -40,10 +41,11 @@ export function crc32(data: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** DEFLATE 的**非压缩（stored）**块序列：每块最多 65535 字节。
- *
- *  ⚠ 长度 0 的输入**也要发一个块**（一个空的 stored 块带 `BFINAL=1`）——
- *  一个字节都不发的话那份流是**不完整的**，解压器会报"unexpected end of file"。 */
+/**
+ * DEFLATE 的**非压缩（stored）**块序列：每块最多 65535 字节。
+ * 注意：长度 0 的输入**也要发一个块**（一个空的 stored 块带 `BFINAL=1`）——
+ * 一个字节都不发的话那份流是**不完整的**，解压器会报"unexpected end of file"。
+ */
 export function deflateStored(data: Uint8Array): Uint8Array {
   const MAX = 65535;
   const chunks = data.length === 0 ? [data.subarray(0, 0)] : [];

@@ -10,15 +10,15 @@
 // # 搬什么（照 mcloud-sign 的旧格式）
 //
 // ```text
-//   caiyun[].auth / nickname / label / disabled   → 账号表（shared.json，契约不变）
-//   caiyun[].红包派对.开启                          → mcloud.task.redpack.on
-//   caiyun[].算力大作战.开启 / .代抽                → mcloud.task.tokenpk.on / mcloud.tokenpk.draw
-//   common.红包派对.开启 / common.算力大作战.开启    → 公共默认（config.json 的 task_*）
-//   standalone.http.* / standalone.ws.*            → cli.http.* / cli.ws.*
+// caiyun[].auth / nickname / label / disabled → 账号表（shared.json，契约不变）
+// caiyun[].红包派对.开启 → mcloud.task.redpack.on
+// caiyun[].算力大作战.开启 / .代抽 → mcloud.task.tokenpk.on / mcloud.tokenpk.draw
+// common.红包派对.开启 / common.算力大作战.开启 → 公共默认（config.json 的 task_*）
+// standalone.http.* / standalone.ws.* → cli.http.* / cli.ws.*
 // ```
 //
-// ⚠ **不认识的键不搬**，但要在报告里列出来（用户要能看出"我那份配置里哪些没进来"）。
-// ⚠ 幂等：账号按手机号 / auth / 配置顺序对齐，已有的更新、缺的补上；开关同值不重写。
+// 注意：**不认识的键不搬**，但要在报告里列出来（用户要能看出"插件那份配置里哪些没进来"）。
+// 注意：幂等：账号按手机号 / auth / 配置顺序对齐，已有的更新、缺的补上；开关同值不重写。
 
 import { loadAccounts, phoneOf, upsertAccount, type Account } from './accounts.ts';
 import { rawStoreOf, scoped } from '../store/scoped.ts';
@@ -47,10 +47,10 @@ export interface SeedableConfig {
   commonTokenPkDraw?: PkDrawConfig | undefined;
 }
 
-/** 把旧配置里的账号并进账号表（**纯 store 写入**，不碰文件）。
- *
- *  三层合并照参照实现：账号那层赢，其次 `common`，**都没写就不写这一格**。
- *  ⚠ 这一格是 `account` 作用域 ⇒ 必须经 `scoped(raw, acctId)` 写。
+/**
+ * 把旧配置里的账号并进账号表（**纯 store 写入**，不碰文件）。
+ * 三层合并照参照实现：账号那层赢，其次 `common`，**都没写就不写这一格**。
+ * 注意：这一格是 `account` 作用域 ⇒ 必须经 `scoped(raw, acctId)` 写。
  */
 export function seedAccounts(raw: Store, config: SeedableConfig): void {
   const nowIso = new Date().toISOString();
@@ -62,9 +62,9 @@ export function seedAccounts(raw: Store, config: SeedableConfig): void {
   const draws: { id: string; cfg: PkDrawConfig }[] = [];
   for (const [index, seed] of config.accounts.entries()) {
     const phone = phoneOf(seed.auth);
-    // ⚠ 「按配置顺序对齐」只在**认不出手机号**时才用。
-    //   认得出手机号却对不上任何账号 ⇒ 这是一个**新号**，绝不能拿第 N 个已有账号
-    //   去顶替（那样会把别人的号改名、并把开关写到别人名下）。
+    // 注意：「按配置顺序对齐」只在**认不出手机号**时才用。
+    // 认得出手机号却对不上任何账号 ⇒ 这是一个**新号**，绝不能拿第 N 个已有账号
+    // 去顶替（那样会把别人的号改名、并把开关写到别人名下）。
     const hit =
       existing.find((a) => (phone !== undefined && phoneOf(a.auth) === phone) || a.auth === seed.auth) ??
       (phone === undefined ? existing.find((a, i) => i === index && !used.has(a.id)) : undefined) ??
@@ -103,8 +103,8 @@ export function seedAccounts(raw: Store, config: SeedableConfig): void {
   if (next.length > 0 && (raw.getState('mcloud.account.current') ?? '') === '') {
     raw.setState('mcloud.account.current', next[0]!.id, nowIso);
   }
-  // ⚠ 调用方可能传进来的是**已经 scoped 过**的 store（面板路由就是）——
-  //   直接 `scoped()` 会双重包装然后抛。统一先取裸 store。
+  // 注意：调用方可能传进来的是**已经 scoped 过**的 store（面板路由就是）——
+  // 直接 `scoped()` 会双重包装然后抛。统一先取裸 store。
   const bare = rawStoreOf(raw);
   for (const one of switches) setTaskOn(scoped(bare, one.id), one.switchId, one.on, nowIso);
   for (const one of draws) setTokenPkDraw(scoped(bare, one.id), one.cfg, nowIso);
@@ -116,14 +116,15 @@ export interface LegacyPlan {
   settings: { path: string; value: unknown }[];
   /** 公共层的三个开关（`task_redpack` / `task_tokenpk` / `tokenpk.draw`） */
   common: SeedableConfig;
-  /** 旧文件里我们不认识的键（原样给用户看，**不搬**） */
+  /** 旧文件里插件不认识的键（原样给用户看，**不搬**） */
   skipped: string[];
 }
 
-/** 这份计划会搬哪些**账号级开关**（人话，`假号 红包派对=开` 那种）。
- *
- *  两个入口共用：CLI 的 `config:import` 小结、面板「先看看会搬什么」的预览。
- *  ⚠ 不写在这里的话，两端会各写一份，然后慢慢不一致（R3）。 */
+/**
+ * 这份计划会搬哪些**账号级开关**（人话，`假号 红包派对=开` 那种）。
+ * 两个入口共用：CLI 的 `config:import` 小结、面板「先看看会搬什么」的预览。
+ * 注意：不写在这里的话，两端会各写一份，然后慢慢不一致（R3）。
+ */
 export function describePlanSwitches(plan: LegacyPlan): string[] {
   const out: string[] = [];
   for (const one of plan.common.accounts) {
@@ -229,10 +230,11 @@ function numOf(v: unknown): number | undefined {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
 }
 
-/** 从**已解析**的旧配置（`standalone/config.ts::loadConfig` 的产物）做计划。
- *
- *  CLI 走这条：`asign.config.js|mjs` 得先被 `loadConfig` 求值，我们拿不到原始 JSON。
- *  映射与 `parseLegacyAsign` **同源**（都产出 `LegacyPlan`），所以两端不会漂。 */
+/**
+ * 从**已解析**的旧配置（`standalone/config.ts::loadConfig` 的产物）做计划。
+ * CLI 走这条：`asign.config.js|mjs` 得先被 `loadConfig` 求值，插件拿不到原始 JSON。
+ * 映射与 `parseLegacyAsign` **同源**（都产出 `LegacyPlan`），所以两端不会漂。
+ */
 export function planFromSeedableConfig(cfg: {
   accounts: LegacyAccountSeed[];
   commonRedpackEnabled?: boolean | undefined;

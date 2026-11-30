@@ -18,10 +18,12 @@ export const ENTRIES = {
   redflower: 'src/standalone/entries/redflower.ts',
 };
 
-/** `ws` 是 CJS，esbuild 的 ESM 产物里会留下 `__require("events")`。
- *  给 worker 加一行 `createRequire`，那几处动态 require 才解得开。
- *  ⚠ 用 `process.cwd()` 当基准（不是 `import.meta.url`）—— 单文件版把 worker 内嵌成
- *  `data:` URL，`import.meta.url` 是 `data:`，`createRequire` 不认。 */
+/**
+ * `ws` 是 CJS，esbuild 的 ESM 产物里会留下 `__require("events")`。
+ * 给 worker 加一行 `createRequire`，那几处动态 require 才解得开。
+ * 注意：用 `process.cwd()` 当基准（不是 `import.meta.url`）—— 单文件版把 worker 内嵌成
+ * `data:` URL，`import.meta.url` 是 `data:`，`createRequire` 不认。
+ */
 const WORKER_BANNER = {
   js: "import { createRequire as __mcloudCreateRequire } from 'node:module';\nconst require = __mcloudCreateRequire(process.cwd() + '/');",
 };
@@ -41,8 +43,8 @@ async function workerSources() {
     charset: 'utf8',
     banner: WORKER_BANNER,
   });
-  // ⚠ 只剩 WS 一个 worker 了：HTTP 那层在 P3（端口改 async）之后不再需要同步桥，
-  //   CLI 直接 await Node 的 fetch —— 见 src/standalone/httpBridge.ts 头注。
+  // 注意：只剩 WS 一个 worker 了：HTTP 那层在 P3（端口改 async）之后不再需要同步桥，
+  // CLI 直接 await Node 的 fetch —— 见 src/standalone/httpBridge.ts 头注。
   return { ws: wr.outputFiles[0].text };
 }
 

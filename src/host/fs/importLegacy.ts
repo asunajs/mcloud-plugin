@@ -29,9 +29,10 @@ export interface LegacyRows {
   runs: (RunRecord & { id?: number })[];
 }
 
-/** CLI 的老状态文件（`~/.mcloud/state.json`：`{version, state:{…}, runs:[…]}`）。
- *
- *  只在 store 目录里还没有 meta.json 时调；找不到文件就是"没有旧数据"（返回 null）。 */
+/**
+ * CLI 的老状态文件（`~/.mcloud/state.json`：`{version, state:{…}, runs:[…]}`）。
+ * 只在 store 目录里还没有 meta.json 时调；找不到文件就是"没有旧数据"（返回 null）。
+ */
 export function importLegacyStateFile(dir: string, stateFile: string): { keys: number; runs: number } | null {
   let text: string;
   try {

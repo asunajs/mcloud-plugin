@@ -204,7 +204,7 @@ test('多账号：querySpecTokenV2/tyrzLogin 按 Basic 里的手机号发不同 
   const mock = await startMock();
   try {
     const jwts: string[] = [];
-    for (const phone of ['13500135000', '13500135001']) {
+    for (const phone of ['13800013800', '19900000000']) {
       const auth = 'Basic ' + Buffer.from('pc:' + phone + ':tok').toString('base64');
       const spec = await call(mock, '/user/querySpecTokenV2', { method: 'POST', headers: { authorization: auth }, body: '{"toSourceId":"001005"}' });
       const sso = JSON.parse(spec.text).data.token as string;

@@ -1,10 +1,10 @@
 // 直播口令（`live-room`）—— **只读那一半**。
 //
 // 重点在四条"照实说"的地方：
-//   · 它**不需要凭据**（主页是公开 GET）—— 这是全插件第一条，很容易被误当成"要 jwt"
-//   · 整轮**只发一个请求**（面板执行预算 2000ms，见 liveRoom.ts 文件头）
-//   · 没读到口令**不是失败**（多半是"这期没发"），报红只会在面板上刷噪声
-//   · "空壳页"与"这期没发"在解析层**长得一样** ⇒ 只能给**标注为猜测**的提示，不能下结论
+// · 它**不需要凭据**（主页是公开 GET）—— 这是全插件第一条，很容易被误当成"要 jwt"
+// · 整轮**只发一个请求**（面板执行预算 2000ms，见 liveRoom.ts 文件头）
+// · 没读到口令**不是失败**（多半是"这期没发"），报红只会在面板上刷噪声
+// · "空壳页"与"这期没发"在解析层**长得一样** ⇒ 只能给**标注为猜测**的提示，不能下结论
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -55,7 +55,7 @@ function transportReturning(body: string, status = 200): { transport: Transport;
 
 test('只读且**不需要凭据**：store 里没有会话也照样抓（第一条这样的任务）', async () => {
   const store = memStore();
-  store.ensureSchema(); // ⚠ 故意**不**写 SESSION_KEY
+  store.ensureSchema(); // 注意：故意**不**写 SESSION_KEY
   const { transport, sent } = transportReturning(bigPage('小红花口令：最新一期口令在此'));
 
   const out = await runLiveRoom({ store, transport, nowIso: NOW });
@@ -118,7 +118,7 @@ test('HTTP 非 200 也算失败，且把正文留在日志里', async () => {
   assert.equal(readLiveReading(store), null);
 });
 
-// ── 输入口（人给的口令）
+// 输入口（人给的口令）
 
 test('输入口：存进去能读回；解析失败时**什么都不写**（半截数据比没有更难查）', async () => {
   const store = memStore();
@@ -138,7 +138,7 @@ test('输入口：存进去能读回；解析失败时**什么都不写**（半�
   assert.equal(loadLiveCodes(store), null);
 });
 
-// ── 路由（界面吃这两个）
+// 路由（界面吃这两个）
 
 async function callRoute(deps: Parameters<typeof mcloudRoutes>[0], method: string, path: string, body?: unknown) {
   const key = `${method} ${path}`;
@@ -219,7 +219,7 @@ test('读数与输入口是两个键 —— 抓主页不会把人给的口令冲
   assert.notEqual(STATE_CODES, STATE_READING);
 });
 
-// ── 主页地址可配置（CI 必须能把它指到 mock，否则就得去敲真站点）
+// 主页地址可配置（CI 必须能把它指到 mock，否则就得去敲真站点）
 
 test('⚠ 小红书请求必须显式压掉 Accept-Encoding：宿主会自动补 gzip，而 gzip 头会换回空壳页', async () => {
   const h = xiaohongshuProfileHeaders();
@@ -276,7 +276,7 @@ test('路由 GET /api/live：主页地址取的是**当前配置**，不是写�
   assert.equal(d.url, 'http://127.0.0.1:19040/xhs/profile');
 });
 
-// ── 口令池（业务档）：两条口径 + 一处真 bug 的修复
+// 口令池（业务档）：两条口径 + 一处真 bug 的修复
 
 test('⚠ 两次抓主页之间至少隔 30 分钟（抓太勤会被风控挡成空壳，而那与"没发"长得一样）', async () => {
   const store = memStore();
@@ -332,7 +332,7 @@ test('⚠ 人贴进来的一栏文本：**空白也算分隔符**（原先会被
   const store = memStore();
   store.ensureSchema();
 
-  // 这条是 mcloud 吃过的亏：「我明明填了两条，怎么只领了一条还说口令错」
+  // 这条是 mcloud 吃过的亏：「用户已经填了两条，怎么只领了一条还说口令错」
   const r = saveLiveCodes(store, '短漫上新免费看 云盘AI高效复盘', NOW);
   assert.equal(r.ok, true);
   assert.deepEqual(r.codes, ['短漫上新免费看', '云盘AI高效复盘'], '空白分隔');
@@ -343,9 +343,9 @@ test('⚠ 人贴进来的一栏文本：**空白也算分隔符**（原先会被
   const mixed = saveLiveCodes(store, '口令是什么 云盘AI高效复盘', NOW);
   assert.deepEqual(mixed.codes, ['云盘AI高效复盘'], '切完之后**还要滤一次提问**（整行不是提问，切出来那段是）');
 
-  // ⚠ 算法层的契约**没动**（`extractKouling` 仍然回 `['AAA 无随机','AAA']` 两条候选，
-  //   那是它刻意的"更全"）；这里是**另一个问题**：到底拿哪几条去发。
-  //   按 mcloud 的分隔符口径，`AAA 无随机` 切开就是 `AAA` + 标记 ⇒ 只发一条。
+  // 注意：算法层的契约**没动**（`extractKouling` 仍然回 `['AAA 无随机','AAA']` 两条候选，
+  // 那是它刻意的"更全"）；这里是**另一个问题**：到底拿哪几条去发。
+  // 按 mcloud 的分隔符口径，`AAA 无随机` 切开就是 `AAA` + 标记 ⇒ 只发一条。
   const marker = saveLiveCodes(store, '小红花口令：AAA 无随机', NOW);
   assert.deepEqual(marker.codes, ['AAA'], '收尾标记不是口令，别拿它去白跑一枪');
 });
@@ -364,7 +364,7 @@ test('路由 GET /api/live：带上池快照（界面要能看见"够没够两�
   assert.deepEqual(d.pool.codes, []);
 });
 
-// ── 线上层：起 mock 当真站点，把**真实响应**喂给任务
+// 线上层：起 mock 当真站点，把**真实响应**喂给任务
 //
 // 宿主 API 的请求是**同步**的，所以这里没法让任务自己去发 ——
 // 但可以真发一次拿到响应，再把它当宿主返回喂进去。这样覆盖的是**夹具与提取器两端**

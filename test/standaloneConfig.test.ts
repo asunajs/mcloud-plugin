@@ -73,9 +73,9 @@ test('「红包派对.开启」只在**明确写了**时才读成值：没写 / 
   );
   const c = await loadConfig(p);
   assert.equal(c.accounts[0]!.redpackEnabled, false);
-  // ⚠ 第二账号是 `undefined` 而不是 `false`：那一层留给 runtime 去合 common，
-  //   在这里就折成 false 的话，「没写过」与「写过关掉」再也分不开 —— 重启会把
-  //   用户在面板上开的号偷偷关掉。
+  // 注意：第二账号是 `undefined` 而不是 `false`：那一层留给 runtime 去合 common，
+  // 在这里就折成 false 的话，「没写过」与「写过关掉」再也分不开 —— 重启会把
+  // 用户在面板上开的号偷偷关掉。
   assert.equal(c.accounts[1]!.redpackEnabled, undefined);
   assert.equal(c.commonRedpackEnabled, false);
 

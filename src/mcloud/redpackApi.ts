@@ -1,35 +1,34 @@
 // 红包派对（移动云手机的活动站）—— **协议层**：只造请求、只解响应，不认识"该不该发"。
 //
-// # 这一族为什么单独一套
+// # 该协议族为什么单独一套
 //
 // 它挂在**另一个站点**上，跟仓库里已有的族都不共用凭据：
 //
 // | 族 | 站点 | 凭证 |
-// |---|---|---|
 // | 签到族 / 网盘 | `m.mcloud.139.com`、`*.yun.139.com` | `jwttoken` / `Authorization` |
 // | 活动页（旧备份好礼/消息推送，已随任务一起删） | `caiyun.feixin.10086.cn` | `jwttoken` |
 // | **红包派对** | **`cpactiv.buy.139.com/cloudphone-market`** | **它自己的 `token` 头** |
 //
 // 那个 `token` 是用 SSO 票向 `/user/tokenValidate` 换来的，**不能**拿网盘的
 // `Authorization` 或 H5 的 `jwttoken` 顶替。而 `cpactiv.buy.139.com` **不在**
-// `cloudUpload.ts::AUTH_DOMAINS` 那四条后缀里 ⇒ 传输层不会往这一族注入凭据（这是对的）。
+// `cloudUpload.ts::AUTH_DOMAINS` 那四条后缀里 ⇒ 传输层不会往该协议族注入凭据（这是对的）。
 //
-// # 证据等级：零抓包，依据是参照实现**跑通过的读数**
+// # 证据等级：零抓包，依据是参照实现**成功执行过的读数**
 //
 // `mcloud-capture` 里搜不到任何 `cpactiv` 的样本（含 `har/` 全量），所以路径与字段名
-// **不是**逐字实拍来的。但我手上有更硬的一格：参照实现自己**真跑成功过**，那一次的
-// 逐行产出留了档（`mcloud-sign/packages/api/data/history.json` 里 2026-09-16 两条账号
-// 的运行，3.7s / 3.9s 都判成功）。⇒ 这一族的**语义**（状态码、金额单位、任务表结构）
+// **不是**逐字实拍来的。但有更硬的一格：参照实现自己**真跑成功过**，那一次的
+// 逐行产出留了档（`mcloud-sign/packages/api/data/history.json` 里 两条账号
+// 的运行，3.7s / 3.9s 都判成功）。⇒ 该协议族的**语义**（状态码、金额单位、任务表结构）
 // 有真实读数撑着；**线格式**没有。所以：
 //
 // * 请求形状照"那一次成功运行经由的那套 http 层"复刻（含 UA / `deviceid`，见下面
-//   {@link redpackHeaders} 的注释）—— 这不是"旧实现这么做所以我也这么做"，
-//   而是那是手上唯一一份**已知能拿到 200 的**请求形状；
+// {@link redpackHeaders} 的注释）—— 这不是"旧实现这么做所以插件也这么做"，
+// 而是那是手上唯一一份**已知能拿到 200 的**请求形状；
 // * 任何"上游大概会……"的话都不写，真跑第一次的读数才算数（见 `tasks/redpack.ts` 文件头）。
 //
 // # 信封与签到族**不是一回事**
 //
-// 签到族判成功看 `code`（0 / "0000"），这一族看 `String(header.status) === "200"`，
+// 签到族判成功看 `code`（0 / "0000"），该协议族看 `String(header.status) === "200"`，
 // 错误文案按 `data.errorMsg → header.errMsg → header.respMsg` 依次取。
 // ⇒ 不能套 `envelope.ts::parseSignInEnvelope`（那个会把形状不认识的响应悄悄判成成功）。
 
@@ -39,7 +38,7 @@ import type { BuiltRequest } from './h5.ts';
 import { rootOrDefault } from './h5.ts';
 import { md5Hex } from '../crypto/index.ts';
 
-// ───────────────────────── 常量（逐字照参照实现）─────────────────────────
+// 常量（逐字照参照实现）─────────────────────────
 
 /** 业务路径前缀。界面/CI 要指到 mock 时替换的是**根**（见 `loadRedpackBase`）。 */
 export const REDPACK_BASE = 'https://cpactiv.buy.139.com/cloudphone-market';
@@ -51,11 +50,12 @@ export const REDPACK_ORIGIN =
 /** 除 `tokenValidate` 外，每条请求体里的 `version`。 */
 export const REDPACK_VERSION = 'SYS_CONFIG_Y';
 
-/** `tokenValidate` 请求体里的 `version` —— ⚠ **故意与其余 16 条不同**。
- *
- *  参照实现的 `req()` 先写 `{version: SYS_CONFIG_Y, ...data}`，而它 `tokenValidate`
- *  的 `data` 里又有一个 `version: "1.0"`，对象展开是**后面的赢** ⇒ 发出去的是 `"1.0"`。
- *  顺手统一成 `SYS_CONFIG_Y` 就会打到一个上游不认的版本上。 */
+/**
+ * `tokenValidate` 请求体里的 `version` —— 注意：**故意与其余 16 条不同**。
+ * 参照实现的 `req()` 先写 `{version: SYS_CONFIG_Y, ...data}`，而它 `tokenValidate`
+ * 的 `data` 里又有一个 `version: "1.0"`，对象展开是**后面的赢** ⇒ 发出去的是 `"1.0"`。
+ * 同时统一成 `SYS_CONFIG_Y` 就会打到一个上游不认的版本上。
+ */
 export const REDPACK_TOKEN_VALIDATE_VERSION = '1.0';
 
 export const REDPACK_APP_ID = '12345681';
@@ -71,11 +71,12 @@ export const REDPACK_DEVICE_INFO_HEAD =
 /** `x-DeviceInfo` 的后半段（屏幕那一截）。 */
 export const REDPACK_DEVICE_INFO_TAIL = '|||375X667|zh||';
 
-/** 活动站那一族在 HTTP 层上的固定 UA。
- *
- *  ⚠ 它与 `x-DeviceInfo` 里那串 **iPad** UA 是两回事：前者是**传输层**默认头，
- *  后者是业务头 —— 参照实现那一次成功的运行**两串都发了**。
- *  这里跟着发，理由不是"旧实现发了"，而是**那是唯一一份已知能拿到 200 的请求形状**。 */
+/**
+ * 活动站那一族在 HTTP 层上的固定 UA。
+ * 注意：它与 `x-DeviceInfo` 里那串 **iPad** UA 是两回事：前者是**传输层**默认头，
+ * 后者是业务头 —— 参照实现那一次成功的运行**两串都发了**。
+ * 这里跟着发，理由不是"旧实现发了"，而是**那是唯一一份已知能拿到 200 的请求形状**。
+ */
 export const REDPACK_HTTP_UA =
   'Mozilla/5.0 (Linux; Android 14; 22041216C Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/128.0.6613.88 Mobile Safari/537.36';
 
@@ -83,7 +84,7 @@ export const REDPACK_HTTP_UA =
 export const REDPACK_PINTYPE = 13;
 export const REDPACK_LOGIN_CONFIG = 'redpacketLoginConfig';
 
-/** 请求体里那条链共用的 `platformType`。 */
+/** 请求体里该链路共用的 `platformType`。 */
 export const REDPACK_PLATFORM_TYPE = 1;
 
 /** 信封判成功的那个值（**字符串比**，上游给的是数字 200）。 */
@@ -98,12 +99,13 @@ export const REDPACK_STATUS_TOMORROW = 4;
 /** 换 SSO 票时的 `toSourceId` —— 别的族各有各的值（001003 / 001005 / 001248 / 这一条）。 */
 export const REDPACK_SSO_SOURCE_ID = '001216';
 
-// ───────────────────────── 签名与头 ─────────────────────────
+// 签名与头
 
-/** 一次调用要带的"每次现算"的四样东西。
- *
- *  ⚠ `timestampMs` 与 `requestId` 里那段毫秒**必须是同一个值**：签名含 `requestId`，
- *  两边不同就会差 1ms 而对不上（参照实现里那是两次 `Date.now()`，属它手滑）。 */
+/**
+ * 一次调用要带的"每次现算"的四样东西。
+ * 注意：`timestampMs` 与 `requestId` 里那段毫秒**必须是同一个值**：签名含 `requestId`，
+ * 两边不同就会差 1ms 而对不上（参照实现里那是两次 `Date.now()`，属它手滑）。
+ */
 export interface RedpackCall {
   token: string;
   timestampMs: number;
@@ -112,11 +114,12 @@ export interface RedpackCall {
   deviceRand: string;
 }
 
-/** 签名配方：`md5(requestId + appId + token + salt + timestamp)`。
- *
- *  ⚠ **五项的顺序就是配方本身**，中间**没有任何分隔符** —— 少一项、换一次序都会
- *  得到一个形状完全合法、上游直接拒的签名。所以它由外部算出来的摘要钉死
- *  （见 `test/redpackApi.test.ts`，不是拿 `md5Hex` 自证）。 */
+/**
+ * 签名配方：`md5(requestId + appId + token + salt + timestamp)`。
+ * 注意：**五项的顺序就是配方本身**，中间**没有任何分隔符** —— 少一项、换一次序都会
+ * 得到一个形状完全合法、上游直接拒的签名。所以它由外部算出来的摘要钉死
+ * （见 `test/redpackApi.test.ts`，不是拿 `md5Hex` 自证）。
+ */
 export function redpackSign(requestId: string, token: string, timestampMs: number): string {
   return md5Hex(`${requestId}${REDPACK_APP_ID}${token}${REDPACK_SIGN_SALT}${timestampMs}`);
 }
@@ -135,8 +138,10 @@ export function localStamp(ms: number): string {
   );
 }
 
-/** 小写 base36 随机片段（长度固定 —— 参照实现那个 `Math.random().toString(36)`
- *  偶尔会短几位，上游只看"一串字母数字"，定长更稳，也不参与任何判据）。 */
+/**
+ * 小写 base36 随机片段（长度固定 —— 参照实现那个 `Math.random().toString(36)`
+ * 偶尔会短几位，上游只看"一串字母数字"，定长更稳，也不参与任何判据）。
+ */
 function base36(len: number): string {
   const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz';
   let s = '';
@@ -154,10 +159,11 @@ export function makeRedpackCall(
   return { token, timestampMs: nowMs, requestId, deviceRand: inputs.deviceRand ?? base36(16) };
 }
 
-/** 这一族的 10 枚业务头（外加传输层默认那两枚）。
- *
- *  ⚠ `token` 在**换票那一枪**里是空串，签名也按空串算（见 `tokenValidateRequest`）：
- *  头和签名都由同一个 `RedpackCall` 出，不会出现"头是空的、签名按有票算"。 */
+/**
+ * 该协议族的 10 枚业务头（外加传输层默认那两枚）。
+ * 注意：`token` 在**换票那一枪**里是空串，签名也按空串算（见 `tokenValidateRequest`）：
+ * 头和签名都由同一个 `RedpackCall` 出，不会出现"头是空的、签名按有票算"。
+ */
 export function redpackHeaders(call: RedpackCall, deviceId = ''): Record<string, string> {
   const ts = String(call.timestampMs);
   return {
@@ -182,10 +188,11 @@ export function redpackUrl(base: string | undefined, path: string): string {
   return `${rootOrDefault(base, REDPACK_BASE)}${path}`;
 }
 
-/** 一条业务请求：`POST <base><path>`，体是 `{version, ...data}`。
- *
- *  ⚠ 体里**不写** `content-type`：那是传输层补的（见 `client.ts::applyDefaultContentType`），
- *  散到构造器里就会漏 —— 而这一族的网关和网盘那族一样，缺它可能直接路由不到。 */
+/**
+ * 一条业务请求：`POST <base><path>`，体是 `{version, ...data}`。
+ * 注意：体里**不写** `content-type`：那是传输层补的（见 `client.ts::applyDefaultContentType`），
+ * 散到构造器里就会漏 —— 而该协议族的网关和网盘那族一样，缺它可能直接路由不到。
+ */
 export function redpackPost(
   call: RedpackCall,
   path: string,
@@ -201,18 +208,19 @@ export function redpackPost(
   };
 }
 
-// ───────────────────────── 17 条请求 ─────────────────────────
+// 17 条请求
 //
 // 只读 9 条：configTaskLoginList / userAccountInfo / userToastInfo / configTopicList /
 // thirdQueryUserRelationshipV2 / configAppList / gethwToken /
 // instanceApkInstallStatus / appInstallTaskStatus。
 // 写 7 条（+ 有副作用的 getRcsToken）：userSign / userCompleteTask / userBrowse /
 // userTopicAnswer / apkInstall / userInstallApp。
-// ⚠ 这一层**只构造**；发不发由 `tasks/redpack.ts` 按 `userStatus` 判。
+// 注意：这一层**只构造**；发不发由 `tasks/redpack.ts` 按 `userStatus` 判。
 
-/** ② 用 SSO 票换这一族自己的 token。**它自己不带业务 `version` 之外的一切**。
- *
- *  ⚠ 头里的 `token` 与签名**按空串**算（照参照实现），`ssoToken` 是**请求体**里的字段。 */
+/**
+ * ② 用 SSO 票换该协议族自己的 token。**它自己不带业务 `version` 之外的一切**。
+ * 注意：头里的 `token` 与签名**按空串**算（照参照实现），`ssoToken` 是**请求体**里的字段。
+ */
 export function tokenValidateRequest(
   call: RedpackCall,
   ssoToken: string,
@@ -331,8 +339,10 @@ export const installTaskStatusRequest = (
 ) =>
   redpackPost(call, '/app/activity/appInstallTaskStatus', { taskId: installTaskId, hwToken }, { base });
 
-/** 真的往云机里装一个包（**写**，装到用户的云手机上）。
- *  ⚠ `appId` 这一发要的是 `packageId` 的**字符串**形式，而下一发上报要的是 `id`。 */
+/**
+ * 真的往云机里装一个包（**写**，装到用户的云手机上）。
+ * 注意：`appId` 这一发要的是 `packageId` 的**字符串**形式，而下一发上报要的是 `id`。
+ */
 export const apkInstallRequest = (
   call: RedpackCall,
   instanceId: string,
@@ -355,7 +365,7 @@ export const reportInstallRequest = (
   return redpackPost(call, '/redpacket/userInstallApp', data, { base });
 };
 
-// ───────────────────────── 信封与取值 ─────────────────────────
+// 信封与取值
 
 export interface RedpackEnvelope {
   /** `String(header.status) === "200"` */
@@ -373,8 +383,10 @@ export interface RedpackEnvelope {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** 错误文案的取法：`data.errorMsg` → `header.errMsg` → `header.respMsg` → 兜底。
- *  （`data` 是数组时它没有 `errorMsg`，那就照后两档走。） */
+/**
+ * 错误文案的取法：`data.errorMsg` → `header.errMsg` → `header.respMsg` → 兜底。
+ * （`data` 是数组时它没有 `errorMsg`，那就照后两档走。）
+ */
 export function redpackError(env: unknown, fallback = '活动站没给原因'): string {
   if (!isRecord(env)) return fallback;
   const data = env.data;
@@ -386,8 +398,10 @@ export function redpackError(env: unknown, fallback = '活动站没给原因'): 
   return typeof first === 'string' ? first.trim() : fallback;
 }
 
-/** 解这一族的信封。**非 JSON 不当成功**（参照实现判的是 `header.status`，
- *  形状完全不对时它 likewise 判失败），但错误要说清是"不是 JSON"还是"status 不对"。 */
+/**
+ * 解该协议族的信封。**非 JSON 不当成功**（参照实现判的是 `header.status`，
+ * 形状完全不对时它 likewise 判失败），但错误要说清是"不是 JSON"还是"status 不对"。
+ */
 export function parseRedpackEnvelope(body: string): RedpackEnvelope {
   let v: unknown;
   try {

@@ -3,17 +3,17 @@
 // # 三条设计约束（与 index.html 的文件头是同一件事，这里说的是怎么落实）
 //
 // ① **一次调用画全部**。`/plugins/mcloud/api/readings` 一次给全六个区块的主体读数
-//    （AI豆 / 领奖 这两格是"进这一页才自己取"的，见各自那一节的模块头）。
-//    旧版是一个区块一个接口，于是每块各有各的加载/错误状态 —— 用户看到
-//    「有的块有数、有的块空着、有的块报错」，而没人知道该看哪个。
-//    现在只有两种状态：**有读数** 或者 **一次都没读到**（一个错误信息）。
+// （AI豆 / 领奖 这两格是"进这一页才自己取"的，见各自那一节的模块头）。
+// 旧版是一个区块一个接口，于是每块各有各的加载/错误状态 —— 用户看到
+// 「有的块有数、有的块空着、有的块报错」，而没人知道该看哪个。
+// 现在只有两种状态：**有读数** 或者 **一次都没读到**（一个错误信息）。
 //
 // ② **区块第一行回答用户的问题**，不是复述接口字段。
-//    「登录了吗」「今天跑了吗」「下一场几点」—— 这些是用户会问的；
-//    「session.expireAt」不是。
+// 「登录了吗」「今天跑了吗」「下一场几点」—— 这些是用户会问的；
+// 「session.expireAt」不是。
 //
 // ③ **动作按钮只有一个语义**：跑一次 / 领取 / 保存。
-//    没有「推进一步」—— 任务是一次跑完的（见 docs/redesign-plan.md 阶段 ②）。
+// 没有「推进一步」—— 任务是一次跑完的（见 docs/redesign-plan.md 阶段 ②）。
 //
 // # 关于 `x-panel: 1`
 //
@@ -24,9 +24,8 @@
 'use strict';
 
 // 页面版本号：和 style.css 里的 --style-ver 一起人工递增。
-// 「样式自检」（boot.js 的 ?diag=1）会读它 —— 用来区分「CSS 是新的、JS 还是旧的」这种
-// 半新半旧状态（第 155 轮：样式表是 v155，但 DOM 里根本没有 .ex-group-row 这种行）。
-document.documentElement.dataset.appVer = '185';
+// 「样式自检」（boot.js 的 ?diag=1）会读它，用于识别 CSS 已更新但 JS/DOM 仍是旧版本的半新半旧状态。
+document.documentElement.dataset.appVer = '188';
 
 /** 插件自己的接口。 */
 const API = '/plugins/mcloud/api';
@@ -46,26 +45,30 @@ const TASK = {
  */
 const evEl = (ev) => ev.target;
 
-/** 当前元素同样宽松：同一个 handler 可能挂在任意元素上。
- *  @type {(ev: Event) => any} */
+/**
+ * 当前元素同样宽松：同一个 handler 可能挂在任意元素上。
+ * @type {(ev: Event) => any}
+ */
 const evCur = (ev) => ev.currentTarget;
 
-/** 取元素。@type {(id: string) => PanelEl} —— 面板控件把 value/label/disabled/busy 挂在自身上
- *  （契约见 types/panel-ui.d.ts，真源是 panel-llrt/web/ui.d.ts）。 */
+/**
+ * 取元素。@type {(id: string) => PanelEl} —— 面板控件把 value/label/disabled/busy 挂在自身上
+ * （契约见 types/panel-ui.d.ts，真源是 panel-llrt/web/ui.d.ts）。
+ */
 const $ = (id) => /** @type {PanelEl} */ (document.getElementById(id));
 
 /** 最近一次读数。 */
 let last = null;
 
-// ──────────────────────────────────────────────────────────── 基础
+// 基础
 
 /**
  * 调一个接口。传输层用面板的 `PanelUI.api`（超时 / JSON / 后端 error+ref 都在面板一处），
- * 这里只补本仓的两条老约定：
- *   ① **整个响应体挂在 error 上**（`.data`）—— 有些接口要用别的字段驱动界面
- *      （比如 `/accounts` 的 `needPcPlatform` 决定"要不要把 win/mac 那个选择露出来"），
- *      只抛 message 就会逼调用方去比字符串，改文案时静默失效；
- *   ② 2xx 但 `data.error` 也算失败（老接口的写法）。
+ * 这里只补仓库的两条老约定：
+ * ① **整个响应体挂在 error 上**（`.data`）—— 有些接口要用别的字段驱动界面
+ * （比如 `/accounts` 的 `needPcPlatform` 决定"要不要把 win/mac 那个选择露出来"），
+ * 只抛 message 就会逼调用方去比字符串，改文案时静默失效；
+ * ② 2xx 但 `data.error` 也算失败（老接口的写法）。
  *
  * @param {string} url
  * @param {{ method?: string, body?: unknown, write?: boolean, timeoutMs?: number }} [opts]
@@ -97,23 +100,22 @@ const api = (path, opts) => call(API + path, opts);
 
 /** 跑一条任务（面板的任务接口）。 */
 
-// ══════════ 跑一次（触发 → **等它真跑完** → 说结果） ══════════
+// 跑一次（触发 → **等它真跑完** → 说结果）
 //
 // 面板那个 `…/run` 接口是**异步触发**：它回 `{ok:true}` 只表示"已经交给它了"，
 // 任务还要跑几十秒。原来这里立刻弹「跑完了」并重画读数 —— 那两句都是假的：
-// 用户看到"跑完了"、读数却还是上一次的。
 //
 // 所以：触发之后**盯着面板的运行记录**，直到这一次有了 `ended_at`；
 // 期间按钮上写着秒数（**证明它还活着**），而日志面板那边本来就是一行一行往下走的。
 //
-// ⚠ 2026-11-16 现场（用户原话「跑完了不停止」）：原来查的是
-//   `GET /api/runs?plugin=&task=&limit=1` + `one.finished_at`，而新面板（panel-llrt）两处都对不上：
-//   ① 它的 `/api/runs` **不认 `?task=`**（未知字段 ⇒ 直接 400），
-//   ② 字段叫 `ended_at` / `status`，没有 `finished_at` / `ok` / `duration_ms`，
-//      `started_at` 还是**毫秒数**（不是日期字符串，`Date.parse` 得 NaN）。
-//   结果就是：任务早跑完了，按钮还一直写着「跑着呢 76s」，直到 180 秒超时才放弃。
-//   现在优先按 `POST …/run` 回的 `run_id` 去取那一条（最准，不用比时间），
-//   拿不到再退回"按插件列最近几条、自己挑这一次"。
+// 注意： 故障现场（「跑完了不停止」）：原来查的是
+// `GET /api/runs?plugin=&task=&limit=1` + `one.finished_at`，而新面板（panel-llrt）两处都对不上：
+// ① 它的 `/api/runs` **不认 `?task=`**（未知字段 ⇒ 直接 400），
+// ② 字段叫 `ended_at` / `status`，没有 `finished_at` / `ok` / `duration_ms`，
+// `started_at` 还是**毫秒数**（不是日期字符串，`Date.parse` 得 NaN）。
+// 结果就是：任务早跑完了，按钮还一直写着「跑着呢 76s」，直到 180 秒超时才放弃。
+// 现在优先按 `POST …/run` 回的 `run_id` 去取那一条（最准，不用比时间），
+// 拿不到再退回"按插件列最近几条、自己挑这一次"。
 const RUN_WAIT_MAX_MS = 180_000;
 
 /** 时间戳统一成毫秒：新面板给数字，旧面板给 `2026-11-16 22:45:08` 这种字符串。 */
@@ -124,10 +126,11 @@ function msOf(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** 面板那条运行记录 → 调用方要的形状（`ok` / `duration_ms`）。
- *
- *  **纯函数**：单测会把它从本文件里抠出来单独喂两种面板的记录（见 test/webui.test.ts）。
- *  没跑完（`ended_at` 为空）返回 `null` —— 这就是"还没完"的唯一判据。 */
+/**
+ * 面板那条运行记录 → 调用方要的形状（`ok` / `duration_ms`）。
+ * **纯函数**：单测会把它从本文件里抠出来单独喂两种面板的记录（见 test/webui.test.ts）。
+ * 没跑完（`ended_at` 为空）返回 `null` —— 这就是"还没完"的唯一判据。
+ */
 function normalizeRun(one) {
   if (!one || typeof one !== 'object') return null;
   const started = msOf(one.started_at);
@@ -154,7 +157,7 @@ async function runRecordOf(plugin, task, sinceMs, runId) {
       return normalizeRun(j && j.run);
     }
     // 兜底（旧面板 / 没拿到 run_id）：按插件列最近几条，自己挑"这一次"。
-    // ⚠ 新面板**不认 `?task=`**，传了就是 400 —— 只能按 plugin 筛再自己比。
+    // 注意：新面板**不认 `?task=`**，传了就是 400 —— 只能按 plugin 筛再自己比。
     const r = await fetch(`/api/runs?plugin=${encodeURIComponent(plugin)}&limit=20`, {
       headers: { 'x-panel': '1' },
     });
@@ -162,7 +165,6 @@ async function runRecordOf(plugin, task, sinceMs, runId) {
     const j = await r.json();
     for (const one of j.runs || []) {
       if (!one || one.task !== task) continue;
-      // 只认**这一次**（上一次的记录会一直躺在那儿，不判时间就会立刻"完成"）
       if (msOf(one.started_at) < sinceMs - 2000) continue;
       const done = normalizeRun(one);
       if (done) return done;
@@ -173,9 +175,10 @@ async function runRecordOf(plugin, task, sinceMs, runId) {
   }
 }
 
-/** 等这一次跑完。`onTick` 每秒叫一次（按钮拿它写秒数）。
- *
- *  返回那条运行记录；超时返回 `null`（**别假装成功**）。 */
+/**
+ * 等这一次跑完。`onTick` 每秒叫一次（按钮拿它写秒数）。
+ * 返回那条运行记录；超时返回 `null`（**别假装成功**）。
+ */
 async function waitRun(plugin, task, sinceMs, onTick, runId) {
   for (;;) {
     const ms = Date.now() - sinceMs;
@@ -190,17 +193,16 @@ async function waitRun(plugin, task, sinceMs, onTick, runId) {
 /** 触发一条任务，等它跑完，再把真结果说出来。 */
 async function runTaskAndWait(key, btn, params) {
   const pair = TASK[key];
-  // ⚠ 筛在「提醒以上」时，一次跑完界面上一行都没有 —— 用户的原话就是
-  //   「没看到任何日志」。**提示要跟在结果那句里**：单发一条 toast 会被
-  //   0.4 秒后的「跑完了」直接覆盖掉，等于没说。
-  // ⚠ `level` 在 `el()` **里面**（`TERMS[k].level` 是 undefined，踩过）
+  // 注意：筛在「提醒以上」时，一次跑完界面上一行都没有 —— 验证：就是
+  // 「没看到任何日志」。**提示要跟在结果那句里**：单发一条 toast 会被
+  // 0.4 秒后的「跑完了」直接覆盖掉，等于没说。
+  // 注意：`level` 在 `el()` **里面**（`TERMS[k].level` 是 undefined，已知问题）
   const lv = TERMS[key] ? TERMS[key].el().level.value : 'info';
   const only = lv === 'info' ? '' : lv === 'warn' ? '提醒以上' : '只看错误';
   const hidden = only === '' ? '' : ` · 日志只显示「${only}」，这趟的行大多被挡掉了`;
   const label = btn.textContent;
   const stopBtn = $(`${key}-stop`);
   btn.disabled = true;
-  // 触发前先把终端流连上：否则前几行会落在连接之前
   if (TERMS[key]) termHandle(key).open();
   if (stopBtn) {
     stopBtn.hidden = false;
@@ -248,7 +250,7 @@ async function runTaskAndWait(key, btn, params) {
 
 /// 停止当前任务：面板侧会打断 QuickJS；已经卡在宿主调用里的部分只能等它返回。
 ///
-/// ⚠ 面板的打断口子是**插件级**的 `POST /api/plugins/{name}/stop` ——
+///  面板的打断口子是**插件级**的 `POST /api/plugins/{name}/stop` ——
 ///   任务级路由只有 run/pause/resume/reset/schedule/restore，**没有 `/stop`**
 ///   （调它就是 404，任务根本停不下来 —— findings F-145，与 F-144 同族）。
 async function stopRunning(key, btn) {
@@ -297,23 +299,24 @@ function toast(msg, bad) {
   );
 }
 
-/** 把一次动作包起来：按钮禁用 → 跑 → 提示 → 重画。
- *
- *  为什么统一包一层：旧版每个按钮各写一遍 try/catch + 提示 + 刷新，
- *  于是有的忘了刷新（点了没反应）、有的忘了提示（不知道成没成）、
- *  有的错误只 `console.log`（用户看不见）。
- *  ⚠ 只喂**普通按钮**（.btn）。发码那格走 <p-sms-code> 的 `send` 事件，由
- *    `sendCode` 接（按钮在控件内部，textContent / disabled 归控件管，
- *    `act` 插手会把「重新获取（N 秒）」改回去）。 */
+/**
+ * 把一次动作包起来：按钮禁用 → 跑 → 提示 → 重画。
+ * 为什么统一包一层：旧版每个按钮各写一遍 try/catch + 提示 + 刷新，
+ * 于是有的忘了刷新（点了没反应）、有的忘了提示（不知道成没成）、
+ * 有的错误只 `console.log`（用户看不见）。
+ * 注意：只喂**普通按钮**（.btn）。发码那格走 <p-sms-code> 的 `send` 事件，由
+ * `sendCode` 接（按钮在控件内部，textContent / disabled 归控件管，
+ * `act` 插手会把「重新获取（N 秒）」改回去）。
+ */
 async function act(btn, fn, okMsg) {
   const old = btn.textContent;
   btn.disabled = true;
   btn.textContent = '…';
   try {
     const r = await fn();
-    // ⚠ 空串 = 「这次别提示」（比如切到「数据」页时那次自动取豆）。
+    // 注意：空串 = 「这次别提示」（比如切到「数据」页时那次自动取豆）。
     // 以前这里无条件 toast，于是 `act(..., () => '')` 会在页面顶上一个**没有字的空卡片**
-    // —— 用户看到的就是「啥也没写的提示条」（第 145 轮实测：切 tab 就冒一下）。
+    // —— 用户看到的就是「啥也没写的提示条」（切 tab 时会复现）。
     const msg = typeof okMsg === 'function' ? okMsg(r) : okMsg;
     if (msg) toast(msg);
     await load();
@@ -325,13 +328,13 @@ async function act(btn, fn, okMsg) {
   }
 }
 
-// ──────────────────────────────────────────────────────────── 小工具
+// 小工具
 
 function esc(s) {
   return PanelUI.esc(s);
 }
 
-/** 把 ISO 时刻说成人话。读数是给用户看的，「2026-10-15T00:12:03.000Z」不是人话。 */
+/** 把 ISO 时刻说成人话。读数是给用户看的，「T00:12:03.000Z」不是人话。 */
 function when(iso) {
   if (!iso) return '';
   const t = Date.parse(iso);
@@ -349,11 +352,12 @@ function when(iso) {
   return `${d.getMonth() + 1}-${d.getDate()} ${hm}`;
 }
 
-/** 具体到分钟的日期时间：`2026-11-17 18:11`。
- *
- *  ⚠ 和 `when()` 分工：`when()` 给「今天/昨天」这种顺口的说法，适合刚发生的提示；
- *  凡是要回答「这是**什么时候**」的地方（上一轮、口令是什么时候进来的）必须用它 ——
- *  用户原话：「说上一轮，也没人知道上一轮是什么时候」。 */
+/**
+ * 具体到分钟的日期时间：`2026-11-17 18:11`。
+ * 注意：和 `when()` 分工：`when()` 给「今天/昨天」这种顺口的说法，适合刚发生的提示；
+ * 凡是要回答「这是**什么时候**」的地方（此前、口令是什么时候进来的）必须用它 ——
+ * 「说此前，也没人知道此前是什么时候」。
+ */
 function stamp(ms) {
   const d = new Date(ms);
   if (!Number.isFinite(d.getTime())) return '';
@@ -362,14 +366,14 @@ function stamp(ms) {
 }
 
 /** 建一个元素。`el('div', 'row')` —— 比到处 `createElement` + `className` 短得多。 */
-/** 把日志的三种来路统一成**本地**的 `2026-11-17 18:11:30.625`。
- *
- *  ① 旧面板 SSE：`2026-10-17 10:50:42.498` —— 已经是本地时间，原样留；
- *  ② 面板日志流 / 本地环：**epoch 毫秒**，或者带 T/Z 的 ISO（UTC）—— 都要转成本地；
- *  ③ 老历史：只有 `10:50:42.498` —— 补不出日期，只能原样（新代码不再产生这种）。
- *
- *  ⚠ 为什么一律带日期：只写时分秒的话，翻到几百行以前就不知道是哪天的了。
- *  用户原话：「说上一轮，也没人知道上一轮是什么时候」。 */
+/**
+ * 把日志的三种来路统一成**本地**的 `2026-11-17 18:11:30.625`。
+ * ① 旧面板 SSE：`2026-10-17 10:50:42.498` —— 已经是本地时间，原样留；
+ * ② 面板日志流 / 本地环：**epoch 毫秒**，或者带 T/Z 的 ISO（UTC）—— 都要转成本地；
+ * ③ 老历史：只有 `10:50:42.498` —— 补不出日期，只能原样（新代码不再产生这种）。
+ * 注意：为什么一律带日期：只写时分秒的话，翻到几百行以前就不知道是哪天的了。
+ * 「说此前，也没人知道此前是什么时候」。
+ */
 function logStamp(raw) {
   const s = String(raw ?? '');
   const p = (n, w = 2) => String(n).padStart(w, '0');
@@ -399,7 +403,7 @@ function fmtMs(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} 秒`;
   if (s < 3600) return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
-  // ⚠ 一小时后要进位：`1278 分 34 秒` 没人算得出那是多久
+  // 注意：一小时后要进位：`1278 分 34 秒` 没人算得出那是多久
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   return m === 0 ? `${h} 小时` : `${h} 小时 ${m} 分`;
@@ -428,22 +432,22 @@ function paintList(id, rows, emptyText) {
     .join('');
 }
 
-// ──────────────────────────────────────────────────────────── 六个区块
+// 六个区块
 
 /** 登录那一节。三种方式各自的状态由**路由**推，界面只负责显示与触发。 */
 function renderLogin(l) {
   const qr = l.qr;
   const sms = l.sms;
 
-  // ⚠ 这里**不再直接改 pane 的 hidden** —— 弹窗里页签的显隐由 `showAddTab` 统一管
-  //   （原来改的是 `pane-qr`/`pane-sms`，那两个 id 现在不存在了）。
-  //   这里的职责变成"**把页签跳到有事的那一个**"：
+  // 注意：这里**不再直接改 pane 的 hidden** —— 弹窗里页签的显隐由 `showAddTab` 统一管
+  // （原来改的是 `pane-qr`/`pane-sms`，那两个 id 现在不存在了）。
+  // 这里的职责变成"**把页签跳到有事的那一个**"：
   if (qr) {
     if ($('add-dialog').hidden === false) showAddTab('qr');
     if (qr.expired) {
-      // ⚠ 过期的码**不许画得像还活着**：它扫了也白扫（手机上会回"二维码已失效"），
-      //   而"等手机扫码 · 剩 0 秒"看着完全像还能扫 —— 用户会一直对着它试。
-      //   所以把码撤掉、直说下一步，并停掉轮询（再轮也只是问一个已经死掉的 sID）。
+      // 注意：过期的码**不许画得像还活着**：它扫了也白扫（手机上会回"二维码已失效"），
+      // 而"等手机扫码 · 剩 0 秒"看着完全像还能扫 —— 用户会一直对着它试。
+      // 所以把码撤掉、直说下一步，并停掉轮询（再轮也只是问一个已经死掉的 sID）。
       $('qr-box').hidden = true;
       $('qr-box').innerHTML = '';
       setText('qr-note', '二维码过期了 —— 点「生成二维码」重新出码');
@@ -452,13 +456,13 @@ function renderLogin(l) {
       // 二维码是**插件这一侧**渲染好的 SVG（浏览器里没有二维码库）
       $('qr-box').innerHTML = qr.svg || '';
       const sec = Math.ceil(qr.expiresInMs / 1000);
-      // ⚠ 相位不同文案要不同：`scanned` 之后**该等的是手机**，不是"再扫一次"。
+      // 注意：相位不同文案要不同：`scanned` 之后**该等的是手机**，不是"再扫一次"。
       setText(
         'qr-note',
         qr.scanned ? `已扫码，请在手机上确认 · 剩 ${sec} 秒` : `${qr.note} · 剩 ${sec} 秒`,
       );
     }
-    // 刷新页面 / 重开弹窗之后**接着轮**（会话是落盘的，手机扫的时候我们得在问上游）
+    // 刷新页面 / 重开弹窗之后**接着轮**（会话是落盘的，手机扫的时候插件需要轮询上游）
     syncQrPoll(qr);
   } else {
     stopQrPoll();
@@ -466,9 +470,9 @@ function renderLogin(l) {
     $('qr-box').innerHTML = '';
   }
 
-  // ⚠ 滑块**不画在界面上**（F-073）：坐标是这一侧从 `puzzleLeft` 解出来的
-  //   （`sliderAnswer`），发码那一路会自动取题、解坐标、带答案重发 ——
-  //   人只负责等短信。摆一张图反而像在要人肉眼看缺口。
+  // 注意：滑块**不画在界面上**（F-073）：坐标是这一侧从 `puzzleLeft` 解出来的
+  // （`sliderAnswer`），发码那一路会自动取题、解坐标、带答案重发 ——
+  // 人只负责等短信。摆一张图反而像在要人肉眼看缺口。
   if (sms) {
     if ($('add-dialog').hidden === false) showAddTab('sms');
     paintCodePane('sms', sms);
@@ -486,38 +490,40 @@ function renderLogin(l) {
   }
 }
 
-// ──────────────────────────────────────────────────────────── 手机号 + 验证码：一屏
+// 手机号 + 验证码：一屏
 
-/** 手机号打码：`13800000000` → `138****0000`。
- *
- *  ⚠ 只用在**说明文字**里（"验证码已发到 138****0000"）：输入框本身就是号码的
- *  显示位置，而它会一直留在屏幕上。 */
-// 掩码/转义交给面板（第 246 轮收口）：口径只留一份，四个插件不再各写各的。
+/**
+ * 手机号打码：`13800013800` → `138****3800`。
+ * 注意：只用在**说明文字**里（"验证码已发到 138****3800"）：输入框本身就是号码的
+ * 显示位置，而它会一直留在屏幕上。
+ */
+// 掩码/转义交给面板：口径只留一份，四个插件共用。
 function maskPhone(p) {
   return PanelUI.mask(p, 3, 4);
 }
 
-/** 主按钮（「登录」）的可用性：**只按"还差几个字符"**，不问服务端。
- *
- *  ⚠ 这是提前告知，不是替用户做判断 —— 点了才报错的写法，用户要先失败一次
- *  才知道规则（而这里唯一的规则就是位数）。
- *  ⚠ 手机号那一格的行内按钮**不走这里**：它现在是 <p-sms-code>（第 182 轮），
- *    门禁在控件里按位数自己算（含发码在途 / 重发倒计时里的禁用）。 */
+/**
+ * 主按钮（「登录」）的可用性：**只按"还差几个字符"**，不问服务端。
+ * 注意：这是提前告知，不是替用户做判断 —— 点了才报错的写法，用户要先失败一次
+ * 才知道规则（而这里唯一的规则就是位数）。
+ * 注意：手机号那一格的行内按钮**不走这里**：它由 <p-sms-code> 处理，
+ * 门禁在控件里按位数自己算（含发码在途 / 重发倒计时里的禁用）。
+ */
 function gate(btnId, value, need) {
   const el = $(btnId);
   if (el) el.disabled = String(value || '').trim().length !== need;
 }
 
-/** 画这一屏的状态（两条路共用）。`s === null` ⇒ 还没开始这一趟。
- *
- *  ⚠ **一屏**，排布照参考实现自己的登录页：手机号（右端嵌「获取验证码」）→ 验证码
- *  → 整宽「登录」。第一版我做成了"两步"（下一步 → 登录），用户把参考发过来之后
- *  改成了一屏 —— 别让用户先点一次「下一步」才看到验证码那一格。 */
+/**
+ * 画这一屏的状态（两条路共用）。`s === null` ⇒ 还没开始本次登录。
+ * 注意：**一屏**，排布照参考实现自己的登录页：手机号（右端嵌「获取验证码」）→ 验证码
+ * → 整宽「登录」。手机号与验证码同屏，避免多一次「下一步」点击。
+ */
 function paintCodePane(kind, s) {
   const ctl = $(`${kind}-send`);
   if (s) {
-    // ⚠ 控件的 value setter 只会整体重设：正在打字时别抢 —— 焦点落在控件**内部**
-    //   的输入框上（不是宿主元素），所以用 contains 判断
+    // 注意：控件的 value setter 只会整体重设：正在打字时别抢 —— 焦点落在控件**内部**
+    // 的输入框上（不是宿主元素），所以用 contains 判断
     if (ctl && !ctl.contains(document.activeElement)) ctl.value = s.phone;
     // 一句人话回答"现在该干什么"：没发码 ⇒ 点获取；发了 ⇒ 去看短信
     const left = Math.max(0, Math.round(Number(s.expiresInMs) / 60000));
@@ -531,12 +537,13 @@ function paintCodePane(kind, s) {
   gate(`${kind}-submit`, $(`${kind}-code`).value, 6);
 }
 
-/** 验证码输入框的实时反应：只留数字、按位数开关「登录」、回车等于点「登录」。
- *
- *  ⚠ 手机号那一格**不在这里**了：它是 <p-sms-code>（第 182 轮），只留数字、
- *    按位数开关行内按钮、回车点行内按钮都在控件里。
- *  ⚠ 输入框**当参数传进来**（而不是在函数里用 `${kind}-code` 拼）：
- *  界面测试按字面 id 检查"每个控件都真的被取用过"，拼出来的字符串它看不见。 */
+/**
+ * 验证码输入框的实时反应：只留数字、按位数开关「登录」、回车等于点「登录」。
+ * 注意：手机号那一格**不在这里**了：它由 <p-sms-code> 处理，只留数字、
+ * 按位数开关行内按钮、回车点行内按钮都在控件里。
+ * 注意：输入框**当参数传进来**（而不是在函数里用 `${kind}-code` 拼）：
+ * 界面测试按字面 id 检查"每个控件都真的被取用过"，拼出来的字符串它看不见。
+ */
 function wireCodeForm(kind, code) {
   code.addEventListener('input', () => {
     code.value = code.value.replace(/\D/g, '').slice(0, 6);
@@ -549,12 +556,13 @@ function wireCodeForm(kind, code) {
   });
 }
 
-/** 点「获取验证码」：**先把会话开起来再发**。
- *
- *  ⚠ 参考实现是一屏（手机号旁边就是「获取验证码」），而这一侧的后端要先有会话
- *  才肯发码（`/login/sms/start` 校验号码、并把"用哪种客户端形态"冻进会话）。
- *  所以这里**串一下**：先 start（纯本地，不发请求），再 send。用户看到的仍然是一屏。
- *  ⚠ 每次点都重新 start：形态可能刚被改过，而"界面上的选择"必须就是这一趟用的档案。 */
+/**
+ * 点「获取验证码」：**先把会话开起来再发**。
+ * 注意：参考实现是一屏（手机号旁边就是「获取验证码」），而这一侧的后端要先有会话
+ * 才肯发码（`/login/sms/start` 校验号码、并把"用哪种客户端形态"冻进会话）。
+ * 所以这里**串一下**：先 start（纯本地，不发请求），再 send。用户看到的仍然是一屏。
+ * 注意：每次点都重新 start：形态可能刚被改过，而"界面上的选择"必须就是本次登录使用的档案。
+ */
 async function requestCode(kind) {
   const phone = $(`${kind}-send`).value;
   if (kind === 'sms') {
@@ -565,13 +573,14 @@ async function requestCode(kind) {
   return api('/login/app/send', { method: 'POST', write: true });
 }
 
-/** 发码这一趟（<p-sms-code> 派 `send` 之后走这里）：busy → 开会话 + 发码 → 倒计时。
- *
- *  ⚠ 不走 `act`：`act` 会直接碰按钮的 textContent / disabled，而这一格的按钮
- *    在控件**内部**，状态归控件管 —— 这里只拨 `busy`（防连点）和 `startResend`
- *    （**界面节奏**：连点只会喂限流，能不能发最终是服务端说了算）。
- *  ⚠ 滑块由**后端**自动过（取新题 → 解坐标 → 带答案重发，见 `autoPassSlider`）：
- *    界面这一层只可能拿到 `sent` 或一句人话，没有"再点一次"这种中间态。 */
+/**
+ * 发码登录（<p-sms-code> 派 `send` 之后走这里）：busy → 开会话 + 发码 → 倒计时。
+ * 注意：不走 `act`：`act` 会直接碰按钮的 textContent / disabled，而这一格的按钮
+ * 在控件**内部**，状态归控件管 —— 这里只拨 `busy`（防连点）和 `startResend`
+ * （**界面节奏**：连点只会喂限流，能不能发最终是服务端说了算）。
+ * 注意：滑块由**后端**自动过（取新题 → 解坐标 → 带答案重发，见 `autoPassSlider`）：
+ * 界面这一层只可能拿到 `sent` 或一句人话，没有"再点一次"这种中间态。
+ */
 async function sendCode(kind) {
   const ctl = $(`${kind}-send`);
   ctl.busy = true;
@@ -594,7 +603,7 @@ function renderAccount(a, login) {
   const n = list.length;
 
   if (n === 0) {
-    // ⚠ 「有会话、没账号」是**一种正常状态**，不能一律说成「还没登录」。
+    // 注意：「有会话、没账号」是**一种正常状态**，不能一律说成「还没登录」。
     //
     // 贴一条会话串（凭据页那条路）不产生账号，但会话本身能用 —— 靠它的任务照跑。
     // 原来这里不管这一层，于是"能用的东西"在界面上长得和"什么都没配"一模一样，
@@ -618,9 +627,9 @@ function renderAccount(a, login) {
       chip.className = 'badge idle';
     }
   } else {
-    // ⚠ 原来这里挑「当前账号」那一个报名字（`list.find((x) => x.current)`）。
-    //   删徽章（F-106）时这一处一起改：多个号时按那个指针点名 = 在瞎指，
-    //   而它会被兑换任务停在**最后遍历的那个号**上。
+    // 注意：原来这里挑「当前账号」那一个报名字（`list.find((x) => x.current)`）。
+    // 删徽章（F-106）时这一处一起改：多个号时按那个指针点名 = 在瞎指，
+    // 而它会被兑换任务停在**最后遍历的那个号**上。
     const one = list[0];
     setText('acct-hero', n > 1 ? `已登录 ${n} 个账号` : `已登录 ${one.label || one.masked}`);
     setText('acct-sub', n > 1 ? `一共 ${n} 个账号，任务会挨个跑。` : '任务会用这个账号跑。');
@@ -628,14 +637,14 @@ function renderAccount(a, login) {
     chip.className = 'badge success';
   }
 
-  // 会话体检。这一条回答「我的登录还有效吗」—— 票过期时**所有**任务一起失败，
+  // 会话体检。这一条回答「登录还有效吗」—— 票过期时**所有**任务一起失败，
   // 而那个现象看起来像「账号被踢了」，其实是票到期。
   const ses = a.session || {};
   if (n > 0 && ses.note) setText('acct-sub', ses.note);
 
   // 账号卡 —— 照 mcloud：昵称 + 平台徽章 + `设备 … · 凭据 N 天后` + 五个动作。
   //
-  // ⚠ 用 `innerHTML` 直接搭（原来是 `paintList` 的三列网格，形状对不上卡片）。
+  // 注意：用 `innerHTML` 直接搭（原来是 `paintList` 的三列网格，形状对不上卡片）。
   const box = $('acct-list');
   box.innerHTML =
     n === 0
@@ -644,11 +653,11 @@ function renderAccount(a, login) {
           .map((x) => {
             // 平台徽章：手机端 / macOS / Windows。认不出就**如实说**，不猜。
             //
-            // ⚠ 用 `.badge lang`（**不带状态圆点**）—— 平台是"这是台什么设备"的
-            //   **描述**，不是状态。面板的圆点（`.badge::before`）是"状态"的视觉语言：
-            //   带圆点的「Windows」看起来像"Windows 处于某种状态"，
-            //   而旁边真状态徽章（「已停用」）反而被混淆了。
-            //   `.badge.lang` 在面板里就是这个用途（语言标签），只去掉圆点，底色不变。
+            // 注意：用 `.badge lang`（**不带状态圆点**）—— 平台是"这是台什么设备"的
+            // **描述**，不是状态。面板的圆点（`.badge::before`）是"状态"的视觉语言：
+            // 带圆点的「Windows」看起来像"Windows 处于某种状态"，
+            // 而旁边真状态徽章（「已停用」）反而被混淆了。
+            // `.badge.lang` 在面板里就是这个用途（语言标签），只去掉圆点，底色不变。
             const badge =
               x.platform === 'mobile'
                 ? '<span class="badge lang">手机端</span>'
@@ -657,10 +666,10 @@ function renderAccount(a, login) {
                   : '<span class="badge warning">平台未知</span>';
             // `凭据 N 天后`：`null` 是"这条凭据里没带到期时间"，**不能画成 0**
             //（那看起来像"已过期"，用户会去重新登录一个本来好好的账号）。
-            // ⚠ 这里**故意不提**票的到期时刻。
-            //   那是插件自己的内部机制（票很短命、任务会自己续），
-            //   用户既管不了也不需要知道 —— 摆出来只会让人以为要动手做什么。
-            //   真续不上时，跑单那句会说「重新导入会话」，那时才需要他。
+            // 注意：这里**故意不提**票的到期时刻。
+            // 那是插件自己的内部机制（票很短命、任务会自己续），
+            // 用户既管不了也不需要知道 —— 摆出来只会让人以为要动手做什么。
+            // 真续不上时，跑单那句会说「重新导入会话」，那时才需要他。
             const exp =
               x.expireDays === null
                 ? '不知道什么时候过期'
@@ -704,29 +713,31 @@ function renderAccount(a, login) {
   // 本机设备指纹：**只读显示**（它不是用户填的东西 —— 见 index.html 那段说明）。
   setText('device-id-show', login.deviceId || '（还没生成）');
 
-  // ⚠ 这几行原来往 `login-note` 写"扫码/短信/账密都能用…" —— 那个 id 现在是
-  //   弹窗里扫码页签的提示，写法也不对了（贴的是**凭据**不是"会话串"）。删掉。
+  // 注意：这几行原来往 `login-note` 写"扫码/短信/账密都能用…" —— 那个 id 现在是
+  // 弹窗里扫码页签的提示，写法也不对了（贴的是**凭据**不是"会话串"）。删掉。
   renderLogin(login || { qr: null, sms: null });
 }
 
 
-// ══════════ 下拉：统一用面板的 <p-select> ══════════
+// 下拉：统一用面板的 <p-select>
 //
-// ⚠ 别再用原生 `<select>`：它的下拉列表是**操作系统画的**（macOS 上是一块深色浮层），
-//   与面板的配色、圆角、字体都不是一套，深色/浅色主题也不跟（用户截图圈出来的就是这个）。
+// 注意：别再用原生 `<select>`：它的下拉列表是**操作系统画的**（macOS 上是一块深色浮层），
+// 与面板的配色、圆角、字体都不是一套，深色/浅色主题也不跟，因此改用面板控件。
 //
-// ⚠ `<p-select>` 的选项只能在**挂载时**定（属性 `options` 或子 `<option>`），之后改不了 ⇒
-//   选项变了就**重建元素**。重建会换掉节点，所以事件**不许挂在元素上** ——
-//   统一登记到 `SELECT_HANDLERS`，由下面那个委派监听分发（`p-select` 的 change 会冒泡）。
+// 注意：`<p-select>` 的选项只能在**挂载时**定（属性 `options` 或子 `<option>`），之后改不了 ⇒
+// 选项变了就**重建元素**。重建会换掉节点，所以事件**不许挂在元素上** ——
+// 统一登记到 `SELECT_HANDLERS`，由下面那个委派监听分发（`p-select` 的 change 会冒泡）。
 
 /** id → change 处理函数。 */
 const SELECT_HANDLERS = {};
 
-/** 把 `id` 那一格换成（或重画成）`<p-select>`。
- *  @param {string} id
- *  @param {{value: string, label: string, disabled?: boolean}[]} opts
- *  @param {string} [value] 选中值（空串 = 没选中，显示 placeholder）
- *  @param {{disabled?: boolean, placeholder?: string, empty?: string}} [extra] */
+/**
+ * 把 `id` 那一格换成（或重画成）`<p-select>`。
+ * @param {string} id
+ * @param {{value: string, label: string, disabled?: boolean}[]} opts
+ * @param {string} [value] 选中值（空串 = 没选中，显示 placeholder）
+ * @param {{disabled?: boolean, placeholder?: string, empty?: string}} [extra]
+ */
 function pSelect(id, opts, value, extra) {
   const old = $(id);
   if (!old) return null;
@@ -756,14 +767,14 @@ document.addEventListener('change', (ev) => {
   if (fn) fn(ev);
 });
 
-// ══════════ 任务排期（来自**面板**，不是写死的文案） ══════════
+// 任务排期（来自**面板**，不是写死的文案）
 //
 // 界面上那句「它自己什么时候跑」必须是**真的**：原来写死成「白天每 30 分钟跑一次」，
 // 而排期早改成 `0 8,20 * * *`（一天两次）—— 用户看到的就是一句错话。
 // 真值在面板的 `GET /api/state` 里（`tasks[].cron` / `next_at` / `enabled`，F-145）。
 //
-// ⚠ 这是**面板**的接口（同源、同一套 cookie），不是插件的 —— 插件的路由不该
-//   替面板转述排期（那样两份数据迟早不一致）。
+// 注意：这是**面板**的接口（同源、同一套 cookie），不是插件的 —— 插件的路由不该
+// 替面板转述排期（那样两份数据迟早不一致）。
 let JOBS = [];
 
 /** 取某条任务的 job（`plugin` + 任务名）。 */
@@ -771,13 +782,14 @@ function jobOf(plugin, name) {
   return JOBS.find((j) => j.plugin === plugin && j.name === name) || null;
 }
 
-/** 把面板里的排期串说成人话。
- *
- *  只认我们真用到的这几种形状；**认不出就说"按面板里设的时间跑"** ——
- *  把一串星号糊到用户脸上比说不知道更糟，而编一句"每天几点"出来更糟。 */
+/**
+ * 把面板里的排期串说成人话。
+ * 只认插件真用到的这几种形状；**认不出就说"按面板里设的时间跑"** ——
+ * 把一串星号糊到用户脸上比说不知道更糟，而编一句"每天几点"出来更糟。
+ */
 function scheduleText(job) {
-  // ⚠ 字段名认**新面板**的：表达式叫 `cron`，下次时刻叫 `next_at`（**毫秒数**）。
-  //   以前认的 `schedule`/`next_run` 面板根本不发 ⇒ 这句永远空着（F-145，与 F-144 同族）。
+  // 注意：字段名认**新面板**的：表达式叫 `cron`，下次时刻叫 `next_at`（**毫秒数**）。
+  // 以前认的 `schedule`/`next_run` 面板根本不发 ⇒ 这句永远空着（F-145，与 F-144 同族）。
   const expr = String(job.cron ?? job.schedule ?? '').trim();
   const nextMs = msOf(job.next_at ?? job.next_run);
   const next = nextMs ? when(new Date(nextMs).toISOString()) : '';
@@ -796,11 +808,12 @@ function scheduleText(job) {
   return `按面板里设的时间跑${tail}`;
 }
 
-/** 拉一次面板的任务表（失败就安静：那只是第二行文案，不该弹错误）。
- *
- *  ⚠ 新面板把任务表叫 **`tasks`**（字段 `cron` / `next_at` / `enabled`）——
- *   以前读的 `jobs` 不存在 ⇒ JOBS 永远空、排期那行永远不显示（F-145）。
- *   `jobs` 那支留给可能认它的旧形状，认不出就当空（这里失败不该弹错）。 */
+/**
+ * 拉一次面板的任务表（失败就安静：那只是第二行文案，不该弹错误）。
+ * 注意：新面板把任务表叫 **`tasks`**（字段 `cron` / `next_at` / `enabled`）——
+ * 以前读的 `jobs` 不存在 ⇒ JOBS 永远空、排期那行永远不显示（F-145）。
+ * `jobs` 那支留给可能认它的旧形状，认不出就当空（这里失败不该弹错）。
+ */
 async function loadJobs() {
   try {
     const r = await fetch('/api/state', { headers: { 'x-panel': '1' } });
@@ -813,15 +826,14 @@ async function loadJobs() {
   }
 }
 
-/** 今天跑过**几趟** —— 按「一次运行」算，**不是**按账号。
- *
- *  ⚠ 一次触发会给**每个账号各写一条**运行记录（几条共用一个 `at`，见后端
- *    `runLog.ts::RunRecord.id` 与 `daily/run.ts` 的 `nowIso`）。所以「条数 ≠ 趟数」：
- *    3 个账号跑 1 趟 = 3 条记录。按 `at` 去重才是趟数。
- *
- *  ⚠ 2026-11-19 现场：三个账号跑了一趟，卡片写「今天跑过 3 趟」，
- *    而排期是「每天 08:00、20:00 各跑一次」—— 一眼就自相矛盾。
- *    这就是把条数当趟数算出来的。
+/**
+ * 今天跑过**几趟** —— 按「一次运行」算，**不是**按账号。
+ * 注意：一次触发会给**每个账号各写一条**运行记录（几条共用一个 `at`，见后端
+ * `runLog.ts::RunRecord.id` 与 `daily/run.ts` 的 `nowIso`）。所以「条数 ≠ 趟数」：
+ * 3 个账号跑 1 趟 = 3 条记录。按 `at` 去重才是趟数。
+ * 注意： 故障现场：三个账号跑了一趟，卡片写「今天跑过 3 趟」，
+ * 而排期是「每天 08:00、20:00 各跑一次」—— 一眼就自相矛盾。
+ * 这就是把条数当趟数算出来的。
  */
 function runsToday(recent, todayKey) {
   const seen = new Set();
@@ -836,11 +848,11 @@ function runsToday(recent, todayKey) {
 
 function renderDaily(d) {
   const run = d.last;
-  // ⚠ 这里**不能**写「今天已完成」—— 那读起来像"今天不会再跑了"。
-  //   每一趟都是**照跑**的：后一趟是兜底（插件没法证明所有小任务都到了预期，
-  //   见 `src/entries/daily.ts` 里那段）。所以这里说"跑过几趟"。
+  // 注意：这里**不能**写「今天已完成」—— 那读起来像"今天不会再跑了"。
+  // 每一趟都是**照跑**的：后一趟是兜底（插件没法证明所有小任务都到了预期，
+  // 见 `src/entries/daily.ts` 里那段）。所以这里说"跑过几趟"。
   const todayKey = new Date().toLocaleDateString('sv');
-  // ⚠ 按 `at` 去重算「趟」，不是数条数：一次触发每个账号各一条记录（见 runsToday）。
+  // 注意：按 `at` 去重算「趟」，不是数条数：一次触发每个账号各一条记录（见 runsToday）。
   const todayRuns = runsToday(d.recent, todayKey);
   if (!run) {
     setText('daily-hero', '还没跑过');
@@ -852,7 +864,7 @@ function renderDaily(d) {
     setText('daily-hero', '今天还没跑完');
   }
   // 第二行只放**两件事**：它什么时候自己跑（来自面板那条任务的排期）+
-  // 上一次的结果摘要。细节在下面的日志里 —— 用户的原话：
+  // 上一次的结果摘要。细节在下面的日志里 —— 验证：
   // 「这一块没必要了，用户看不懂」（指的是那一长串"未登录：state 里没有会话"）。
   const bits = [];
   const job = jobOf('mcloud-daily', '日常');
@@ -875,13 +887,14 @@ function renderDaily(d) {
   renderAcctChips('daily-accounts', 'daily-account-detail', d.recent, 'daily-accounts-when');
 }
 
-/** 上一次**每个号**的结果，一行 chips；点一个展开那个号的每一步。
- *
- *  ⚠ 数据源是读数里那些"一次一条"的运行记录：同一次触发写下的几条**共用一个 `at`**
- *   （id 里带账号，所以 id 各不相同 —— 见 `runLog.ts` 的 `RunRecord.id`）。
- *  ⚠ 名字用记录里的 `who`；只有旧记录没那一格时才去 `note` 的「名字：」里取。
- *  ⚠ 每一步的明细**点开才拉**（`/runs?id=`）—— 一次 16 步 × 3 个号全塞进读数
- *   就是几百 KB 的首屏。 */
+/**
+ * 上一次**每个号**的结果，一行 chips；点一个展开那个号的每一步。
+ * 注意：数据源是读数里那些"一次一条"的运行记录：同一次触发写下的几条**共用一个 `at`**
+ * （id 里带账号，所以 id 各不相同 —— 见 `runLog.ts` 的 `RunRecord.id`）。
+ * 注意：名字用记录里的 `who`；只有旧记录没那一格时才去 `note` 的「名字：」里取。
+ * 注意：每一步的明细**点开才拉**（`/runs?id=`）—— 一次 16 步 × 3 个号全塞进读数
+ * 就是几百 KB 的首屏。
+ */
 function renderAcctChips(boxId, detailId, recent, whenId) {
   const box = $(boxId);
   if (!box) return;
@@ -895,16 +908,16 @@ function renderAcctChips(boxId, detailId, recent, whenId) {
     return;
   }
   const runAt = list[0].at;
-  // ⚠ 先说清「这是**什么时候**的」—— 同一趟的几个号共用这一个时间（chips 按 at 归组）。
-  //   用户原话：「说上一轮，也没人知道上一轮是什么时候」。
+  // 注意：先说清「这是**什么时候**的」—— 同一趟的几个号共用这一个时间（chips 按 at 归组）。
+  // 「说此前，也没人知道此前是什么时候」。
   if (whenBox) {
     const ms = typeof runAt === 'number' ? runAt : Date.parse(String(runAt));
     whenBox.textContent = Number.isFinite(ms) ? `上一轮（${stamp(ms)}）` : '';
   }
   const sameRun = list.filter((x) => x.at === runAt);
-  // ⚠ 三个账号说**同一句话**的时候，三枚一模一样的 chip 只是噪声 ——
-  //   而且会让人以为"每个号各出了一件事"。合成一枚：「3 个账号」+ 那句话。
-  //   （现场：领小红花没开时，三个号都是「领小红花没开（要先在服务端那边开启）」。）
+  // 注意：三个账号说**同一句话**的时候，三枚一模一样的 chip 只是噪声 ——
+  // 而且会让人以为"每个号各出了一件事"。合成一枚：「3 个账号」+ 那句话。
+  // （故障现场：领小红花没开时，三个号都是「领小红花没开（要先在服务端那边开启）」。）
   const restOf = (one) => {
     const note = String(one.note || '');
     const cut = note.indexOf('：');
@@ -942,12 +955,13 @@ function renderAcctChips(boxId, detailId, recent, whenId) {
   }
 }
 
-/** 一行一个用户认得的任务 —— 与后端 `tasks/stepLog.ts::userLine` 同一套口径。
+/**
+ * 一行一个用户认得的任务 —— 与后端 `tasks/stepLog.ts::userLine` 同一套口径。
  *
- *  用户只要两件事：成了没有、没成是什么原因。所以：
- *   `签到：成了` / `签到：没成 —— <原因>` / `领取AI豆：今天没有可领的`
- *  内部管道步骤（后端在运行记录里标了 `plumb`）成功时不出现（`null`）——
- *  界面这侧**不维护名字表**：两份名字迟早不一致，而且那些词本身就是黑话。
+ * 用户只要两件事：成了没有、没成是什么原因。所以：
+ * `签到：成了` / `签到：没成 —— <原因>` / `领取AI豆：今天没有可领的`
+ * 内部管道步骤（后端在运行记录里标了 `plumb`）成功时不出现（`null`）——
+ * 界面这侧**不维护名字表**：两份名字迟早不一致，而且那些词本身就是黑话。
  */
 function stepLine(step) {
   const name = String(step.name || '');
@@ -969,8 +983,8 @@ function stepLine(step) {
     why = msg === '' ? `服务端没给原因（编号 ${raw[1]}）` : `服务端说：${msg}`;
   }
   why = why.replace(/（服务端回 \{[^）]*\}）/g, '（服务端确认了）').trim();
-  // ⚠ 与后端 `userLine` 同一套：不写"成了/成功/跳过"这种抽象词，
-  //   直接把这一步**发生了什么**说出来（用户的原话：「成了是啥啊」）。
+  // 注意：与后端 `userLine` 同一套：不写"成了/成功/跳过"这种抽象词，
+  // 直接把这一步**发生了什么**说出来（验证：「成了是啥啊」）。
   if (step.pending === true) return `${name}：${why === '' ? '等服务端确认' : why}`;
   if (!step.ok) return `${name}：没成${why === '' ? '' : ` —— ${why}`}`;
   return `${name}：${why === '' ? '好了' : why}`;
@@ -1018,15 +1032,15 @@ async function toggleRunDetail(box, runId, chip) {
 }
 
 
-// ══════════════ 兑换页（对齐原 Rust mcloud 的兑换页）══════════════
+// 兑换页（对齐原 Rust mcloud 的兑换页）══════════════
 //
 // 原页面有：关注、按组看清单、状态/库存、二次确认、立即兑换、定时。
 // 插件这一侧保留自己的多账号任务模型；下面这些是**能搬过来的行为**：
-//   · 关注（按账号存，见 exchangeList.ts 的 STATE_SUBS）
-//   · 按 groupId 分组、搜名字/编号、只看可兑
-//   · 每件显示价格 / 池子 / 今日份额 / 判据，被挡住的不给「立即兑换」
-//   · 「立即兑换」先确认（可在页面关掉），然后逐步推进后端 order 状态机
-//   · 「定时」写定时链读的那一格（不直接下单；真正几点抢在下面选）
+// · 关注（按账号存，见 exchangeList.ts 的 STATE_SUBS）
+// · 按 groupId 分组、搜名字/编号、只看可兑
+// · 每件显示价格 / 池子 / 今日份额 / 判据，被挡住的不给「立即兑换」
+// · 「立即兑换」先确认（可在页面关掉），然后逐步推进后端 order 状态机
+// · 「定时」写定时链读的那一格（不直接下单；真正几点抢在下面选）
 const EX_CONFIRM_KEY = 'mcloud-exchange-confirm';
 const EX_LOCAL_JUDGE_KEY = 'mcloud-exchange-local-judge';
 let exBusy = false;
@@ -1043,7 +1057,6 @@ function exSetConfirmFirst(on) {
   try {
     localStorage.setItem(EX_CONFIRM_KEY, on ? '1' : '0');
   } catch {
-    /* 存不进去只影响下次记不记得，不影响这次 */
   }
 }
 
@@ -1203,7 +1216,7 @@ function renderExchangeAccount() {
   );
 }
 
-/** 我关注的：固定在上面，和下面清单里的星星是同一份数据。 */
+/** 关注的：固定在上面，和下面清单里的星星是同一份数据。 */
 function renderExchangeSubs() {
   const box = $('ex-subs');
   const subLine = $('ex-subs-sub');
@@ -1460,7 +1473,7 @@ function openPlanDialog(p, plan) {
 /** 保存一条计划：写计划表 + 目标/时刻/提前量（不 startsOrder、不发请求）。 */
 async function savePlanDialog() {
   // 目标以下拉为准（编辑时可能是缓存里没有的旧目标）。
-  // ⚠ `<p-select>` 只有 value/label：名字 → prizeId 要回清单里查（见 `SELECT_HANDLERS`）。
+  // 注意：`<p-select>` 只有 value/label：名字 → prizeId 要回清单里查（见 `SELECT_HANDLERS`）。
   const t = $('ex-plan-target');
   if (t && t.value !== '') {
     planDialogQuery = t.value;
@@ -1625,8 +1638,8 @@ function renderExchange(e) {
   if ($('ex-plan-dialog').hidden) syncPlanFields(e);
 
   setText('ex-meta', e.reading && e.reading.at ? `清单读取于 ${when(e.reading.at)}` : '还没读过清单');
-  // ⚠ `jwtExpired` 是**两小时那张票**过期 —— 它由 `ensureH5Session()` 无感续，
-  //   不是"要用户处理"的事。只有**原生登录凭据**（auth）过期才需要人重新登录。
+  // 注意：`jwtExpired` 是**两小时那张票**过期 —— 它由 `ensureH5Session()` 无感续，
+  // 不是"要用户处理"的事。只有**原生登录凭据**（auth）过期才需要人重新登录。
   const warn = $('ex-session-warn');
   if (warn) {
     const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.current);
@@ -1643,9 +1656,9 @@ function renderExchange(e) {
   // 清单表读**缓存**（`picks`，全量、按天作废），不是摘要读数。
   exPicks = (e.picks && e.picks.items) || [];
   const can = exPicks.filter((p) => p.verdict === 'ok').length;
-  // ⚠ 不报"哪天那份"：缓存**只有今天那份**能读回来（过期即清），
-  //   所以这一格恒等于"今天"，写上只会有两个坏处 —— 多一串日期要读，
-  //   而且它像一个"可能不是今天"的暗示。
+  // 注意：不报"哪天那份"：缓存**只有今天那份**能读回来（过期即清），
+  // 所以这一格恒等于"今天"，写上只会有两个坏处 —— 多一串日期要读，
+  // 而且它像一个"可能不是今天"的暗示。
   setText(
     'ex-note',
     exPicks.length === 0
@@ -1675,11 +1688,12 @@ function renderExchange(e) {
   );
 }
 
-/** 两小时那张 `jwttoken` 过期时**无感续**：调 `/h5/step` 把四步续票走完。
- *
- *  参考 Rust mcloud 的 `H5Client`：票过期不该让用户看到"未登录"，
- *  只有**原生登录凭据**（auth）过期才需要人重新登录。
- *  `force` 用于移动云盘明确回 `90001`（票没被认）时强制续一轮。 */
+/**
+ * 两小时那张 `jwttoken` 过期时**无感续**：调 `/h5/step` 把四步续票走完。
+ * 参考 Rust mcloud 的 `H5Client`：票过期不该让用户看到"未登录"，
+ * 只有**原生登录凭据**（auth）过期才需要人重新登录。
+ * `force` 用于移动云盘明确回 `90001`（票没被认）时强制续一轮。
+ */
 let h5Refreshing = null;
 async function ensureH5Session(force = false) {
   const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.current);
@@ -1711,10 +1725,10 @@ async function refreshPicks() {
   return r;
 }
 
-/** 点开这一屏时补一枪，**只补一次**。
- *
- *  ⚠ 判据是"今天这份缓存有没有"，不是"我有没有点过"：昨天那份已经被服务端
- *  作废清掉了，所以这里读到空 ⇒ 才去打。已经有今天的 ⇒ 一个字都不发。 */
+/**
+ * 点开这一屏时补一枪，**只补一次**。
+ * 注意：判据是"今天这份缓存有没有"，不是"是否点击过"：昨天那份已经被服务端
+ */
 let exPicksAutoFetched = false;
 function autoFetchPicksOnce() {
   if (exPicksAutoFetched) return;
@@ -1750,12 +1764,12 @@ function renderLive(l) {
   const codes = (l.codes || []).filter((c) => c && c.code);
   const valid = pool.validCount || 0;
 
-  // ⚠ 第一行要回答"它现在在干什么"，不是"池子里有几条口令"（用户的原话：
-  //   这两件事接不上）。顺序：正在听 > 下一场几点 > 还没探到。
+  // 注意：第一行要回答"它现在在干什么"，不是"池子里有几条口令"（验证：
+  // 这两件事接不上）。顺序：正在听 > 下一场几点 > 还没探到。
   const lr = (l.listen && l.listen.reading) || null;
   const listenWindowMs = Math.max(1, Number(l.listenSeconds || 600)) * 1000;
-  // ⚠ 不能只看 `step === 'listen'`：窗口到点后如果没有下一拍来收尾，状态会
-  //   一直停在 listen，界面就会在几小时后仍说「正在听」。用窗口起点 + 时长判活。
+  // 注意：不能只看 `step === 'listen'`：窗口到点后如果没有下一拍来收尾，状态会
+  // 一直停在 listen，界面就会在几小时后仍说「正在听」。用窗口起点 + 时长判活。
   const listening = !!(
     lr &&
     lr.step === 'listen' &&
@@ -1777,12 +1791,12 @@ function renderLive(l) {
   );
   // 第二行只回答两件事：**下次什么时候跑**、**现在在不在听（为什么）**。
   //
-  // ⚠ 原来这里还有一段「还没有能用的口令（主播发的时候要人贴进来）」。三个毛病：
-  //   ① 它是"功能说明"，不是状态 —— 状态行该报"现在怎么样"；
-  //   ② 和刚定的口径打架：**没在播就不听、不看小红书**，那就不该在同一行里
-  //      提醒用户"记得贴口令"（等于暗示"我们会去拿"）；
-  //   ③ 位置错：口令有几条是**口令池**那一块的属性，那一块就在下面。
-  //   所以条数移到口令池那行去说，这里只留"在不在听 + 为什么"。
+  // 注意：原来这里还有一段「还没有能用的口令（主播发的时候要人贴进来）」。三个毛病：
+  // ① 它是"功能说明"，不是状态 —— 状态行该报"现在怎么样"；
+  // ② 和刚定的口径打架：**没在播就不听、不看小红书**，那就不该在同一行里
+  // 提醒用户"记得贴口令"（等于暗示"插件会去获取"）；
+  // ③ 位置错：口令有几条是**口令池**那一块的属性，那一块就在下面。
+  // 所以条数移到口令池那行去说，这里只留"在不在听 + 为什么"。
   const bits = [];
   const job = jobOf('mcloud-live', '直播');
   if (job) bits.push(scheduleText(job));
@@ -1809,20 +1823,20 @@ function renderLive(l) {
   if (secsBox && document.activeElement !== secsBox) {
     secsBox.value = Number.isFinite(secs) && secs > 0 ? String(secs) : '';
   }
-  // ⚠ 这里原来画「每个号一枚 chip」的上一轮结论（2026-11-17 用户要求去掉）。
-  //   理由：①它和下面口令池那行说的是同一件事，重复；
-  //        ②chip 上没有时间 —— 「本次没领」「进账 5 朵」到底是刚才还是昨天，读者分不出，
-  //          反而误导。上一轮到底领到没有，口令池那行（`live-pool-line`）说全了，
-  //          每一步在日志里。
-  //   别再加回来：真要给，就带上时间，并且先说清是哪一轮。
+  // 注意：这里原来画「每个号一枚 chip」的此前结论。
+  // 理由：①它和下面口令池那行说的是同一件事，重复；
+  // ②chip 上没有时间 —— 「本次没领」「进账 5 朵」到底是刚才还是昨天，读者分不出，
+  // 反而误导。此前到底领到没有，口令池那行（`live-pool-line`）说全了，
+  // 每一步在日志里。
+  // 别再加回来：真要给，就带上时间，并且先说清是哪一轮。
 
   // 领小红花的结论（四栏 + 进账）。这是「直播」这一块第二重要的读数 ——
-  // 它回答「上一轮到底领到没有、没领到是为什么」。
+  // 它回答「此前到底领到没有、没领到是为什么」。
   const draw = l.draw || {};
   const rep = draw.report;
   // 口令池那行先说"手里有几条"（条数是这一块的属性，不是上面那行的）
   const poolHead = valid > 0 ? `手里有 ${valid} 条能用的口令` : '还没有能用的口令';
-  // ⚠ 「上一轮」必须带时间（2026-11-17 用户原话：「说上一轮，也没人知道上一轮是什么时候」）。
+  // 注意：「此前」必须带时间。
   const roundAt = draw.at ? `上一轮（${stamp(Date.parse(draw.at))}）` : '';
   if (rep) {
     const bits2 = [];
@@ -1859,30 +1873,32 @@ function renderLive(l) {
 /** 市场的名字。界面上不摆 `sign_in_3` 这种内部 id —— 那是给排查看的。 */
 const MARKET_LABEL = { sign_in_3: '签到', newsign_139mail: '邮箱' };
 
-/** 一条 App 任务的**桶**：判据与写的那半（`judgeItem`）**必须是同一条** ——
- *  `FINISH` ⇒ done；`enable === 1` ⇒ todo；其余 ⇒ skip。
- *  ⚠ 它只管**排序与折叠**，不管徽章上那个词（词见 `appTaskView`）。 */
+/**
+ * 一条 App 任务的**桶**：判据与写的那半（`judgeItem`）**必须是同一条** ——
+ * `FINISH` ⇒ done；`enable === 1` ⇒ todo；其余 ⇒ skip。
+ * 注意：它只管**排序与折叠**，不管徽章上那个词（词见 `appTaskView`）。
+ */
 function appTaskBucket(it) {
   if (it.state === 'FINISH') return 'done';
   if (it.enable === 1) return 'todo';
   return 'skip';
 }
 
-/** 徽章上那句话 —— **照抄移动云盘给这一条、这一阶段写的那一句**（`buttonOutText` 那一族）。
- *
- *  ⚠ 不许一刀切印成「待做」：这是 mcloud 犯过又改掉的错（`694e35f`，用户原话
- *  「提示只有已完成和待做，这个**待做容易误导**，请与原接口文案一致」）。
- *  真机实拍（抓包仓 `app-task-run-account-samples.txt` §12.10 / §12.11）：
- *  同一趟里 `state=WAIT` 的两条，1029 是「**去完成**」、1021 是「**开启中**」；
- *  549 是「**下月再来**」（这个月压根做不了）、`FINISH` 的 607 是「**次月可领**」。
- *  ⇒ 一刀切那个词把"移动云盘已经给了具体处境"这件事盖掉了。
- *
- *  ⚠ 我们只走 **V3**，而 V3 把**当前阶段那一档**直接写进 `text` ✓ ——
- *  所以 `buttonOutText` 就是 App 上那个词。`textMiddle`/`textFinish` 与
- *  `actionMiddle` 那套三档判断是 V2 形状的兜底；而 `actionMiddle` 判阶段
- *  **被实拍证伪过一次**（549 它是空串 ⇒ 会显示「去开启」✗，App 是「下月再来」✓），
- *  所以这里只拿它决定"两份文案先看哪一个"，**不当**"能不能做"的判据。
- *  读不出移动云盘那边的文案就回落状态词（已完成 / 未完成），**不猜**。 */
+/**
+ * 徽章上那句话 —— **照抄移动云盘给这一条、这一阶段写的那一句**（`buttonOutText` 那一族）。
+ * 注意：不许一刀切印成「待做」：这是 mcloud 犯过又改掉的错（`694e35f`，
+ * 「提示只有已完成和待做，这个**待做容易误导**，请与原接口文案一致」）。
+ * 实际环境实拍（抓包仓 `app-task-run-account-samples.txt` §12.10 / §12.11）：
+ * 同一趟里 `state=WAIT` 的两条，1029 是「**去完成**」、1021 是「**开启中**」；
+ * 549 是「**下月再来**」（这个月压根做不了）、`FINISH` 的 607 是「**次月可领**」。
+ * ⇒ 一刀切那个词把"移动云盘已经给了具体处境"这件事盖掉了。
+ * 注意：插件只走 **V3**，而 V3 把**当前阶段那一档**直接写进 `text` ——
+ * 所以 `buttonOutText` 就是 App 上那个词。`textMiddle`/`textFinish` 与
+ * `actionMiddle` 那套三档判断是 V2 形状的兜底；而 `actionMiddle` 判阶段
+ * **被实拍证伪过一次**（549 它是空串 ⇒ 会显示「去开启」，App 是「下月再来」），
+ * 所以这里只拿它决定"两份文案先看哪一个"，**不当**"能不能做"的判据。
+ * 读不出移动云盘那边的文案就回落状态词（已完成 / 未完成），**不猜**。
+ */
 function appTaskView(it) {
   const pick = (...vs) => {
     for (const v of vs) {
@@ -1909,13 +1925,17 @@ function appTaskView(it) {
   return { label: pick(it.buttonOutText) || state || '未完成', badge: 'idle' };
 }
 
-/** 面板的徽章只有 idle / running / success / failed / warning 这几档 —— 写别的
- *  会落到"没有修饰"的基础款（就是一个小灰点），看起来像没做完的样式。 */
+/**
+ * 面板的徽章只有 idle / running / success / failed / warning 这几档 —— 写别的
+ * 会落到"没有修饰"的基础款（就是一个小灰点），看起来像没做完的样式。
+ */
 
-/** 任务名里会带**字面 HTML**（真机实拍：`分享文件领好礼<span id='share_title'>7/7</span>`）。
- *  那是移动云盘给 App 内嵌文本用的，直接画出来就是一堆尖括号。
- *  这里只做"剥标签 + 还原几个常见实体"，不做 DOM 解析：我们**不执行**它，
- *  也不把 HTML 拼进页面（一律走文本节点/`esc`），剥干净就够了。 */
+/**
+ * 任务名里会带**字面 HTML**（实际环境实拍：`分享文件领好礼<span id='share_title'>7/7</span>`）。
+ * 那是移动云盘给 App 内嵌文本用的，直接画出来就是一堆尖括号。
+ * 这里只做"剥标签 + 还原几个常见实体"，不做 DOM 解析：插件**不执行**它，
+ * 也不把 HTML 拼进页面（一律走文本节点/`esc`），剥干净就够了。
+ */
 function plainText(raw) {
   return String(raw ?? '')
     .replace(/<[^>]*>/g, ' ')
@@ -1927,12 +1947,13 @@ function plainText(raw) {
     .trim();
 }
 
-/** App 任务：**逐条列出来**，不是只给"已完成 12 · 可做 4"。
- *
- *  ⚠ 只给计数的话，"可做 4 条"到底是哪 4 条、叫什么、奖励是什么，用户一个都看不见 ——
- *  那一格就只能看个热闹（用户原话：「app任务看不了具体事项」）。
- *  所以按市场分两段，段里逐条：名字 + 奖励文案 + 状态。
- *  ⚠ 顺序是**没做完的在前**：这一页是读数页，用户来这儿是想知道"还有什么没做"。 */
+/**
+ * App 任务：**逐条列出来**，不是只给"已完成 12 · 可做 4"。
+ * 注意：只给计数的话，"可做 4 条"到底是哪 4 条、叫什么、奖励是什么，用户一个都看不见 ——
+ * 那一格就只能看个热闹（「app任务看不了具体事项」）。
+ * 所以按市场分两段，段里逐条：名字 + 奖励文案 + 状态。
+ * 注意：顺序是**没做完的在前**：这一页是读数页，用户来这儿是想知道"还有什么没做"。
+ */
 function paintAppTasks(groups, local) {
   const ul = $('matrix-list');
   if (!ul) return;
@@ -1956,8 +1977,8 @@ function paintAppTasks(groups, local) {
     // 已完成的那些**默认收起来**：这一页是给"还有什么没做"看的，
     // 十几条"已完成"铺在前面会把真正的重点挤到屏幕外。点一下还能看全。
     //
-    // ⚠ 折叠行摆在**没做完那几条之后**：它是"下面这一坨"的标题，
-    //   放在最前面的话，展开之后它就把最该先看的几条挤到下面去了。
+    // 注意：折叠行摆在**没做完那几条之后**：它是"下面这一坨"的标题，
+    // 放在最前面的话，展开之后它就把最该先看的几条挤到下面去了。
     const line = (it, foldedRow) => {
       const view = appTaskView(it);
       const name = plainText(it.name) || plainText(it.description) || `#${it.taskId ?? '?'}`;
@@ -1979,7 +2000,7 @@ function paintAppTasks(groups, local) {
           const guess = total === '' ? (/连续(\d+)天/.exec(name)?.[1] ?? '') : total;
           bits.push(guess === '' ? `完成进度 ${day}` : `完成进度 (${day}/${guess})`);
         }
-        // 本机动作证据：106 这种"传了、点了，但服务端还是 WAIT"（mcloud 有同一条真机记录）
+        // 本机动作证据：106 这种"传了、点了，但服务端还是 WAIT"（mcloud 有同一条实际环境记录）
         const upName = String((local && local.uploadName) || '');
         if (local && local.uploadDone && (upName === '' || upName.startsWith(name))) {
           bits.push('本机已上传');
@@ -1991,16 +2012,16 @@ function paintAppTasks(groups, local) {
         }
       }
       // **累计进度**（`process`）—— 只对"要攒够 N 个"的那几条有（实拍 522=67/100）。
-      // ⚠ 不放进上面那个"只对未完成"的分支：攒满之后它照样有意义（"这个月传了 100 个"）。
+      // 注意：不放进上面那个"只对未完成"的分支：攒满之后它照样有意义（"这个月传了 100 个"）。
       const proc = typeof it.process === 'number' && Number.isFinite(it.process) ? it.process : undefined;
-      // ⚠ `process` 每条都有（其它任务是 0）—— 只有"名字里带满 N 个"或"真的攒了"才画，
-      //   否则每行都会多出一句「已累计 0」。
+      // 注意：`process` 每条都有（其它任务是 0）—— 只有"名字里带满 N 个"或"真的攒了"才画，
+      // 否则每行都会多出一句「已累计 0」。
       const cap = /满(\d+)/.exec(name)?.[1] ?? '';
       if (proc !== undefined && (cap !== '' || proc > 0)) {
         bits.push(cap === '' ? `已累计 ${proc}` : `已累计 ${proc}/${cap}`);
       }
       const meta = [sub, bits.filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
-      // ⚠ 徽章上那个词是**上游给的**，照样要 `esc`（它进过我们的 DOM 字符串）
+      // 注意：徽章上那个词是**上游给的**，照样要 `esc`（它进过插件的 DOM 字符串）
       return (
         `<li class="item is-sub"${foldedRow ? ` hidden data-folded="1" data-g="${esc(g.group)}"` : ''}>` +
         `<div class="item-main"><span class="item-t">${esc(name)}</span>` +
@@ -2068,14 +2089,13 @@ const BACKUP_STEP_TEXT = {
   recheck: '正在复查',
   cleanup: '正在清理',
   done: '已完成',
-  // ⚠ 这两档**不是**完成：`done` 只在复查**读到**备份已开启时成立
-  //   （见 tasks/taskExpansion.ts 的 verdictOf）。写成"已完成"就是那句
-  //   「本月备份：未开启（任务拓展：已完成）」自相矛盾的来源。
+  // 注意：这两档**不是**完成：`done` 只在复查**读到**备份已开启时成立
+  // （见 tasks/taskExpansion.ts 的 verdictOf）。写成"已完成"就是那句
+  // 「本月备份：未开启（任务拓展：已完成）」自相矛盾的来源。
   blocked: '没成',
   unknown: '判不了',
 };
 
-/** 一句话截短（这一行是"看的是哪个号"的副标题，不是运行记录的详情）。 */
 function shortWhy(text, max) {
   const t = String(text || '').trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
@@ -2118,7 +2138,7 @@ function renderData(d, account) {
   fillMatrixAccounts(accounts, current);
   const selected = matrixAccountId || current;
   setText('data-hero', `读了 ${m.read || 0}/${m.total || 0} 个市场`);
-  // ⚠ 别再写"这一页没有任何动作"：豆那一格现在是**进来就取一次**的（见 autoFetchBeansOnce）
+  // 注意：别再写"这一页没有任何动作"：豆那一格现在是**进来就取一次**的（见 autoFetchBeansOnce）
   setText('data-sub', '读数都在这儿 —— 豆那一格进这一页就取一次，要新的点它右上角「刷新」。');
   if (selected !== '' && selected !== current) {
     // 用户之前切到了别的号：只在**本地**读那个号的缓存。
@@ -2155,7 +2175,7 @@ $('matrix-refresh').addEventListener('click', (ev) => {
     });
 });
 
-// ══════════════ 今日AI豆（**点了才取**，照参考实现 `upstream-page.tsx::CloudCell`）══════════════
+// 今日AI豆（**点了才取**，照参考实现 `upstream-page.tsx::CloudCell`）══════════════
 //
 // # 为什么不在 `/readings` 里
 //
@@ -2165,9 +2185,9 @@ $('matrix-refresh').addEventListener('click', (ev) => {
 //
 // # 数据流
 //
-//   ·「取一次」 → `GET /beans/today` → 每账号一行（净/收/支/笔 + 「查看明细」）
-//   · 行右侧「查看明细」 → 打开弹窗 + `GET /beans/records?id=&days=1`
-//   · 弹窗里换窗口（1/7/30/0）→ 重取（照参考：档位与拉取**一次点完**）
+// ·「取一次」 → `GET /beans/today` → 每账号一行（净/收/支/笔 + 「查看明细」）
+// · 行右侧「查看明细」 → 打开弹窗 + `GET /beans/records?id=&days=1`
+// · 弹窗里换窗口（1/7/30/0）→ 重取（照参考：档位与拉取**一次点完**）
 
 /** `beans/today` 那一趟的读数（null = 还没取）。 */
 let beansToday = null;
@@ -2243,17 +2263,18 @@ $('beans-refresh').addEventListener('click', (ev) =>
   act(ev.currentTarget, () => fetchBeans(true), () => ''),
 );
 
-/** 这一页**打开时自己取**，不用先点一下。
- *
- *  ⚠ 只在这一份页面**第一次**进「数据」时取：再点回来不重取（`cloudRecordV2`
- *  是按账号一枪的，来回切标签就重打一轮属于白花配额）。要新的就点「刷新」。
- *  ⚠ 失败了也不拦着用户 —— 把错误画在那一格下面，他点「刷新」能重试。 */
+/**
+ * 这一页**打开时自己取**，不用先点一下。
+ * 注意：只在这一份页面**第一次**进「数据」时取：再点回来不重取（`cloudRecordV2`
+ * 是按账号一枪的，来回切标签就重打一轮属于白花配额）。要新的就点「刷新」。
+ * 注意：失败了也不拦着用户 —— 把错误画在那一格下面，他点「刷新」能重试。
+ */
 let beansAutoFetched = false;
 function autoFetchBeansOnce() {
   if (beansAutoFetched) return;
   beansAutoFetched = true;
-  // ⚠ `act` 自己会 toast 失败原因（它不 rethrow），所以这里不用再接一层 catch；
-  //   它还会顺手 `load()` 一把，把这一页其余读数一起刷新 —— 正好。
+  // 注意：`act` 自己会 toast 失败原因（它不 rethrow），所以这里不用再接一层 catch；
+  // 它还会同时 `load()` 一把，把这一页其余读数一起刷新 —— 正好。
   void act($('beans-refresh'), () => fetchBeans(false), () => '').then(() => {
     // 取不到时说清"下一步点哪里"，别留一句"正在取…"在那儿装作还在跑
     if (beansToday === null) {
@@ -2263,10 +2284,11 @@ function autoFetchBeansOnce() {
   });
 }
 
-/** 打开/切换"明细"弹窗。**每次都真去移动云盘重取**（照参考实现那一格）。
- *
- *  ⚠ `days` 不在 `1/7/30/0` 里的值，后端会当"全部"（`beansRead::normalizeDays`）。
- *  ⚠ 窗口 + 拉取**一次点完** —— 换档位本来就要重取。 */
+/**
+ * 打开/切换"明细"弹窗。**每次都真去移动云盘重取**（照参考实现那一格）。
+ * 注意：`days` 不在 `1/7/30/0` 里的值，后端会当"全部"（`beansRead::normalizeDays`）。
+ * 注意：窗口 + 拉取**一次点完** —— 换档位本来就要重取。
+ */
 async function openBeansDetail(id, days) {
   beansDialogId = id;
   $('beans-dialog').hidden = false;
@@ -2332,23 +2354,23 @@ $('beans-windows').addEventListener('click', (ev) => {
 });
 
 // App 任务的「其余 N 条」那一行：点开/收起同一组里被折叠的行。
-// ⚠ 委派（这一格每次 load 都重画）。
+// 注意：委派（这一格每次 load 都重画）。
 $('matrix-list').addEventListener('click', (ev) => {
   const more = evEl(ev).closest('[data-more]');
   if (!more) return;
   const open = more.dataset.open === '1';
   more.dataset.open = open ? '0' : '1';
   const label = more.querySelector('.item-t');
-  // ⚠ 按**组**找，不是按父节点：两个市场共用一个 `<ul>`，
-  //   用 `parentElement` 一收就把另一组的行也收掉了（点「签到」的展开，「邮箱」跟着动）。
+  // 注意：按**组**找，不是按父节点：两个市场共用一个 `<ul>`，
+  // 用 `parentElement` 一收就把另一组的行也收掉了（点「签到」的展开，「邮箱」跟着动）。
   const g = more.dataset.g || '';
   for (const li of /** @type {NodeListOf<PanelEl>} */ ($('matrix-list').querySelectorAll('[data-folded]'))) {
     if ((li.dataset.g || '') !== g) continue;
     li.hidden = open;
   }
   if (label) {
-    // ⚠ 条数从 `data-n` 拿，**不要**从当前文字里 re 出来：展开之后那句话是
-    //   「收起这些 —— 点一下」，里面没有数字，re 出来就是「其余 几条」。
+    // 注意：条数从 `data-n` 拿，**不要**从当前文字里 re 出来：展开之后那句话是
+    // 「收起这些 —— 点一下」，里面没有数字，re 出来就是「其余 几条」。
     const n = more.dataset.n || '';
     label.textContent = open
       ? `其余 ${n} 条（已完成 / 不参与）—— 点一下展开`
@@ -2363,22 +2385,22 @@ $('beans-list').addEventListener('click', (ev) => {
   void openBeansDetail(det.dataset.beansDetail, 1);
 });
 
-// ══════════════ 领奖（待领取 → 领取 → 短信验证码） ══════════════
+// 领奖（待领取 → 领取 → 短信验证码）
 //
 // # 三步，一下一个动作
 //
-//   ① 选账号 → `GET /prizes`（进这一块**自己读一次**，跟「数据」那一格同一条理由：
-//      待领取是"每账号一本账、只读"，塞进 `/readings` 等于开页面就先打一圈）
-//   ② 点「领取」 → 打开弹窗 → **自动** `POST /prizes/claim`（发短信）
-//   ③ 填验证码 → `POST /prizes/confirm`
+// ① 选账号 → `GET /prizes`（进这一块**自己读一次**，跟「数据」那一格同一条理由：
+// 待领取是"每账号一本账、只读"，塞进 `/readings` 等于开页面就先打一圈）
+// ② 点「领取」 → 打开弹窗 → **自动** `POST /prizes/claim`（发短信）
+// ③ 填验证码 → `POST /prizes/confirm`
 //
-// ⚠ 界面上**没有**滑块图，也**没有**「输入偏移量 / 像素」这种格子 —— 那几条像素
-//   人眼分不出来，让用户填等于让他猜。滑块是后端自己解的，前端只等短信。
+// 注意：界面上**没有**滑块图，也**没有**「输入偏移量 / 像素」这种格子 —— 那几条像素
+// 人眼分不出来，让用户填等于让他猜。滑块是后端自己解的，前端只等短信。
 //
-// ⚠ 三个接口的失败形状不一样，别只看 HTTP 状态：
-//   · `GET /prizes` 读失败是 **200 + `failed`** ⇒ 照常渲染，写「读不到 —— 原因」；
-//   · `claim` / `confirm` 业务失败是 **200 + `{ok:false, note}`** ⇒ 不 throw；
-//   · 只有"账号不存在 / 没先发短信"才是 400 + `{error}` ⇒ `call()` 会 throw。
+// 注意：三个接口的失败形状不一样，别只看 HTTP 状态：
+// · `GET /prizes` 读失败是 **200 + `failed`** ⇒ 照常渲染，写「读不到 —— 原因」；
+// · `claim` / `confirm` 业务失败是 **200 + `{ok:false, note}`** ⇒ 不 throw；
+// · 只有"账号不存在 / 没先发短信"才是 400 + `{error}` ⇒ `call()` 会 throw。
 
 /** `GET /prizes` 那一趟的读数（null = 还没取）。 */
 let prizesNow = null;
@@ -2396,7 +2418,7 @@ let prizeResendTimer = null;
 
 /** 这个号叫啥（接口给的 `label` 已经脱敏，直接显示）。 */
 function prizeLabelOf(id) {
-  // ⚠ `<p-select>` 没有 `.options`：从读数里那份账号表查（它就是画下拉的来源）
+  // 注意：`<p-select>` 没有 `.options`：从读数里那份账号表查（它就是画下拉的来源）
   const list = (last && last.account && last.account.accounts) || [];
   const hit = list.find((a) => String(a.id) === String(id));
   if (hit) return String(hit.label || hit.id);
@@ -2418,11 +2440,12 @@ function prizeExpireText(iso) {
   return `过期 ${day} ${hm}`;
 }
 
-/** 账号下拉：列表与选中项都以接口回来的 `accounts` 为准（它是唯一来源）。
- *
- *  ⚠ 还没取到读数时（`prizesNow === null`）**不许**写「还没有账号」：那时
- *  "有没有账号"根本还不知道，写了会让刚切过来的用户以为自己的号没了。
- *  那时下拉禁用 + 写「正在读…」；「还没有账号」只在取到了读数、确实空着时才写。 */
+/**
+ * 账号下拉：列表与选中项都以接口回来的 `accounts` 为准（它是唯一来源）。
+ * 注意：还没取到读数时（`prizesNow === null`）**不许**写「还没有账号」：那时
+ * "有没有账号"根本还不知道，写了会让刚切过来的用户以为自己的号没了。
+ * 那时下拉禁用 + 写「正在读…」；「还没有账号」只在取到了读数、确实空着时才写。
+ */
 function fillPrizeAccounts(accounts, current) {
   const sel = $('prize-account');
   if (!sel) return;
@@ -2445,10 +2468,11 @@ function fillPrizeAccounts(accounts, current) {
   );
 }
 
-/** 第一行回答"有几件要领"。
- *
- *  ⚠ `failed` 可能**与 items 同时出现**（后面几页没读成、第一页已经有货）：
- *  这时按 items 本来有几件说，别把已有的货一起说成"没读到"。 */
+/**
+ * 第一行回答"有几件要领"。
+ * 注意：`failed` 可能**与 items 同时出现**（后面几页没读成、第一页已经有货）：
+ * 这时按 items 本来有几件说，别把已有的货一起说成"没读到"。
+ */
 function paintPrizeHero() {
   const r = prizesNow;
   if (r === null) {
@@ -2482,7 +2506,7 @@ function paintPrizeSub() {
     return;
   }
   const accounts = r.accounts || [];
-  // ⚠ 读挂了不等于"没有账号"：那时不写「还没有账号」（同 `fillPrizeAccounts` 那条理由）。
+  // 注意：读挂了不等于"没有账号"：那时不写「还没有账号」（同 `fillPrizeAccounts` 那条理由）。
   if (accounts.length === 0 && !r.failed) {
     setText('prize-sub', '还没有账号 —— 先去「账号」页加一个，回来这里就能领。');
     return;
@@ -2498,10 +2522,11 @@ function paintPrizeSub() {
   );
 }
 
-/** 卡片标题下面那一行：读到时间 / 缓存 / 共扫了多少条。
- *
- *  ⚠ `failed` 与 `items` 同时出现时（后面几页没读成）这句**照常写**，只在末尾补一句
- *  「后几页没读到」—— 把已有的读数整句换成"读不到"等于把读成功的半份也丢了。 */
+/**
+ * 卡片标题下面那一行：读到时间 / 缓存 / 共扫了多少条。
+ * 注意：`failed` 与 `items` 同时出现时（后面几页没读成）这句**照常写**，只在末尾补一句
+ * 「后几页没读到」—— 把已有的读数整句换成"读不到"等于把读成功的半份也丢了。
+ */
 function paintPrizeLine() {
   const r = prizesNow;
   if (r === null) {
@@ -2513,7 +2538,7 @@ function paintPrizeLine() {
     return;
   }
   // 这一次没读到、退回了上一次的清单：把「这是几点的」和「为什么没读到」都说清，
-  // 别让上面那行「读到 <刚才>」骗人（2026-11-17 现场：链路抖一下就整页读不到）。
+  // 别让上面那行「读到 <刚才>」骗人。
   if (r.stale === true) {
     const at =
       typeof r.cachedAtMs === 'number' ? when(new Date(r.cachedAtMs).toISOString()) : '上一次';
@@ -2548,8 +2573,8 @@ function paintPrizeList() {
     return;
   }
   const items = r.items || [];
-  // ⚠ `failed` 与 `items` 可能同时出现（后面几页没读成、第一页已经有货）：
-  //   有货就**照常列出来**，只在上面那行说明后几页没读到；一件都没有时才写"读不到"。
+  // 注意：`failed` 与 `items` 可能同时出现（后面几页没读成、第一页已经有货）：
+  // 有货就**照常列出来**，只在上面那行说明后几页没读到；一件都没有时才写"读不到"。
   if (items.length === 0) {
     if (r.failed) {
       ul.innerHTML = `<li class="empty">读不到 —— ${esc(r.failed)}（点「刷新」再试）</li>`;
@@ -2630,7 +2655,7 @@ async function loadPrizes(force = false, btn = null) {
     paintPrizeList();
   }
   const r = await fetchPrizes(force);
-  // 有更新的一趟在跑 ⇒ 这一趟的结果作废（别让慢的那一趟盖掉新的账号）。
+  // 有更新的读取在跑 ⇒ 本次读取的结果作废（别让慢的那一趟盖掉新的账号）。
   if (seq !== prizeFetchSeq) return r;
   prizesNow = r;
   if (r.account && r.account.id) prizesAccountId = r.account.id;
@@ -2650,13 +2675,14 @@ function paintPrizeSwitching() {
   if (ul) ul.innerHTML = '<li class="empty">正在读…</li>';
 }
 
-/** 这一块**第一次**进来时自己读一次（之后要新的点「刷新」；切账号才重取）。
- *
- *  ⚠ 不轮询：待领取不是"看着它变"的东西，而这一页在 iframe 里。
- *  ⚠ 上一次读完是"没有账号 / 没读成"时，再进这一块**再试一次** —— 用户很可能
- *    刚去「账号」页加了一个号；不重读的话下拉还停在"还没有账号"，看着像坏了。
- *    这仍然是一次进入一次请求，不是轮询。
- *  ⚠ 读失败不拦着用户 —— 那句话已经画在卡片里，他点「刷新」能重试。 */
+/**
+ * 这一块**第一次**进来时自己读一次（之后要新的点「刷新」；切账号才重取）。
+ * 注意：不轮询：待领取不是"看着它变"的东西，而这一页在 iframe 里。
+ * 注意：上一次读完是"没有账号 / 没读成"时，再进这一块**再试一次** —— 用户很可能
+ * 刚去「账号」页加了一个号；不重读的话下拉还停在"还没有账号"，看着像坏了。
+ * 这仍然是一次进入一次请求，不是轮询。
+ * 注意：读失败不拦着用户 —— 那句话已经画在卡片里，他点「刷新」能重试。
+ */
 let prizesAutoFetched = false;
 function autoFetchPrizesOnce() {
   const unusable =
@@ -2666,7 +2692,7 @@ function autoFetchPrizesOnce() {
   void loadPrizes(false);
 }
 
-// ── 领取弹窗 ──
+// 领取弹窗 ──
 
 /** 清掉倒计时，「重新发送」回到还没发过的样子（关弹窗 / 切账号都走这里）。 */
 function resetPrizeResend() {
@@ -2738,21 +2764,22 @@ function closePrizeDialog() {
   resetPrizeDialog();
 }
 
-/** 发一条验证码。打开弹窗时**自动**跑一次；「再试一次」/「重新发送」也走这里。
- *
- *  ⚠ 发不出去是 200 + `{ok:false, note}`（可能是滑块没解出来、这个号刚发过、
- *    被限流），所以**不能**只看 HTTP 状态；只有 400 才 throw。两种都说成人话。 */
+/**
+ * 发一条验证码。打开弹窗时**自动**跑一次；「再试一次」/「重新发送」也走这里。
+ * 注意：发不出去是 200 + `{ok:false, note}`（可能是滑块没解出来、这个号刚发过、
+ * 被限流），所以**不能**只看 HTTP 状态；只有 400 才 throw。两种都说成人话。
+ */
 async function sendPrizeCode() {
   const oid = prizeDialogOid;
   if (!oid) return;
-  // 记下这一轮的序号：用户在等短信时关了弹窗 / 换了号，这一趟回来就作废。
+  // 记下本次发码的序号：等待短信期间关闭弹窗或切换账号后，本次发码的结果作废。
   const session = prizeDialogSeq;
   const account = prizesAccountId || ($('prize-account') ? $('prize-account').value : '');
   const send = $('prize-send');
   const codeRow = $('prize-code-row');
   const confirm = $('prize-confirm');
   const code = $('prize-code');
-  // 新一轮发码：上一轮的输入框与倒计时都先收起来（用户手上还没有新码）。
+  // 新一轮发码：此前的输入框与倒计时都先收起来（用户手上还没有新码）。
   resetPrizeResend();
   if (codeRow) codeRow.hidden = true;
   if (confirm) confirm.disabled = true;
@@ -2810,10 +2837,11 @@ async function sendPrizeCode() {
   }
 }
 
-/** 确认领取。验证码错是最正常的失败 ⇒ **留在弹窗里**让他重输。
- *
- *  ⚠ 成功之后只重新 GET 一次列表（**不带** `refresh=1`）：后端已经把这件从缓存里
- *    摘掉了，再去打一次移动云盘是白花一次请求。 */
+/**
+ * 确认领取。验证码错是最正常的失败 ⇒ **留在弹窗里**让他重输。
+ * 注意：成功之后只重新 GET 一次列表（**不带** `refresh=1`）：后端已经把这件从缓存里
+ * 摘掉了，再去打一次移动云盘是白花一次请求。
+ */
 async function confirmPrize() {
   const oid = prizeDialogOid;
   if (!oid) return;
@@ -2944,7 +2972,6 @@ $('prize-code').addEventListener('keydown', (ev) => {
   if (confirm && !confirm.disabled) void confirmPrize();
 });
 
-// ── 运行记录（三块共用） ──
 //
 // # 为什么是「一次运行一行」而不是「一条日志一行」
 //
@@ -2955,15 +2982,16 @@ $('prize-code').addEventListener('keydown', (ev) => {
 // 列表只给**摘要**（成功几步 / 失败几步 / 没做事几步），步骤按需再取 ——
 // 20 次 × 40 步全塞进一次读数就是几百 KB 的 JSON，而这是 iframe 里的页面。
 
-/** 画一个任务的「最近几次」。`boxId` / `stepsId` 是那一块的容器。
- *
- *  ⚠ **最近一次默认展开**。全折起来虽然"干净"，但页面一打开什么都没有 ——
- *  用户得先点一下才知道跑成什么样，而"要点哪个"正是这一版要解决的问题。 */
+/**
+ * 画一个任务的「最近几次」。`boxId` / `stepsId` 是那一块的容器。
+ * 注意：**最近一次默认展开**。全折起来虽然"干净"，但页面一打开什么都没有 ——
+ */
 
-/** 取某一次运行的步骤并画出来。
- *
- *  ⚠ 取不到（记录已经被新记录挤掉）时说清是**过期**，不是"出错了" ——
- *  运行记录只留最近 N 次，用户手上那个 id 确实可能已经没了。 */
+/**
+ * 取某一次运行的步骤并画出来。
+ * 注意：取不到（记录已经被新记录挤掉）时说清是**过期**，不是"出错了" ——
+ * 运行记录只留最近 N 次，用户手上那个 id 确实可能已经没了。
+ */
 async function loadRunDetail(stepsId, id) {
   const ul = $(stepsId);
   if (!ul) return;
@@ -2994,11 +3022,11 @@ async function loadRunDetail(stepsId, id) {
   }
 }
 
-// ⚠ 这里**故意没有**"整份配置的缓存"：界面拿不到已存的值（只有掩码），
-//   所以保存走的是 `{set, remove}` 增量形状。曾经想缓存一份再整份发回去，
-//   但那要么要求界面持有秘密、要么在保存时把别的渠道**清空**。
+// 注意：这里**故意没有**"整份配置的缓存"：界面拿不到已存的值（只有掩码），
+// 所以保存走的是 `{set, remove}` 增量形状。曾经想缓存一份再整份发回去，
+// 但那要么要求界面持有秘密、要么在保存时把别的渠道**清空**。
 
-// ⚠ **「设置」那一页整个删掉了**（`renderSettings` 与那六个地址口子一起）。
+// 注意：**「设置」那一页整个删掉了**（`renderSettings` 与那六个地址口子一起）。
 //
 // 为什么删：那一页是**给搭测试环境的人看的**（云盘地址 / 口令主页 / 直播日程主机 /
 // 弹幕 WebSocket / 进房间主机 / 登录主机 / 自检），而它出现在**给用户看的界面**上。
@@ -3018,11 +3046,11 @@ function render(r) {
   renderData(r.data || {}, r.account || {});
 }
 
-// ──────────────────────────────────────────────────────────── 加载
+// 加载
 
 async function load() {
   try {
-    // 排期与读数**串行**拉（第 141 轮）：面板里一个插件只有**一个** JS 执行位，
+    // 排期与读数**串行**拉：面板里一个插件只有**一个** JS 执行位，
     // 同时发两个请求时第二个会立刻拿到 502「正忙」—— 这不是任务在跑，是自己撞自己。
     // 代价是这两个请求不再并行（各几十毫秒，界面感知不到）。
     const r = await api('/readings');
@@ -3036,26 +3064,27 @@ async function load() {
   }
 }
 
-// ──────────────────────────────────────────────────────────── 区块切换
+// 区块切换
 
-/** 切到某个区块（顶部菜单用；账号页那几个跳转按钮已按用户要求删掉）。
- *
- *  ⚠ 提取出来的理由：这套逻辑原来**内联在菜单的事件处理里**，别处要用就只能复制
- *  一份，而复制的那份迟早和菜单不一致。 */
+/**
+ * 切到某个区块（顶部菜单用；账号页跳转按钮已删除）。
+ * 注意：提取出来的理由：这套逻辑原来**内联在菜单的事件处理里**，别处要用就只能复制
+ * 一份，而复制的那份迟早和菜单不一致。
+ */
 
-// ══════════ 运行日志（终端样式，SSE） ══════════
+// 运行日志（终端样式，SSE）
 //
 // 数据源是**面板自己的日志流**：`GET /api/logs/stream`。新面板推的是**无名帧**
 // （走 `onmessage`），**不做任何服务端过滤** —— 所有插件的行都推，插件名/级别
 // 要自己按 `d.plugin` 与前缀认（见 `paintPanel`）；断线重连带 `?since=<lastId>`。
 // 插件里每一句 `log(...)` 都在那儿，带时间、级别、插件名。
 //
-// ⚠ 为什么不用插件自己那套"运行记录"画终端：那是**一次一条**的摘要
-//   （`mcloud.run.log`：时间 / 成败 / 每步结果），适合「最近几次」那种列表；
-//   而"看着它跑"需要的是**行**。
-// ⚠ 只在**这一块显示时**才连（`showBlock` 里开关）：三块各连一条流没必要，
-//   而且浏览器对同域 SSE 的并发连接有上限（HTTP/1.1 是 6 条）。
-// ⚠ 级别切换是**本地过滤**（重连已无用 —— 服务端不筛，反正全量都在推）。
+// 注意：为什么不用插件自己那套"运行记录"画终端：那是**一次一条**的摘要
+// （`mcloud.run.log`：时间 / 成败 / 每步结果），适合「最近几次」那种列表；
+// 而"看着它跑"需要的是**行**。
+// 注意：只在**这一块显示时**才连（`showBlock` 里开关）：三块各连一条流没必要，
+// 而且浏览器对同域 SSE 的并发连接有上限（HTTP/1.1 是 6 条）。
+// 注意：级别切换是**本地过滤**（重连已无用 —— 服务端不筛，反正全量都在推）。
 const TERMS = {
   daily: {
     plugin: 'mcloud-daily',
@@ -3100,13 +3129,13 @@ const TERMS = {
   },
 };
 
-/** 级别下拉**每次进页面都回「全部」**。
- *
- *  ⚠ 浏览器会"恢复"上次的 `<select>` 值（刷新/前进后退都算）—— 于是用户
- *  可能在某次刷新后停在「提醒以上」，而一次跑完界面上一行都没有：
- *  那是 F-091 那张截图（「没看到任何日志」）。
- *  `autocomplete="off"` 在 HTML 里不是好办法（MDN 明确不建议，项目里也有用例禁它），
- *  所以在这里**显式写回默认值**：加载时一次，`pageshow` 再一次（恢复发生在它之前）。
+/**
+ * 级别下拉**每次进页面都回「全部」**。
+ * 注意：浏览器会"恢复"上次的 `<select>` 值（刷新/前进后退都算）—— 于是用户
+ * 可能在某次刷新后停在「提醒以上」，而一次跑完界面上一行都没有：
+ * 那是 F-091 那张截图（「没看到任何日志」）。
+ * `autocomplete="off"` 在 HTML 里不是好办法（MDN 明确不建议，项目里也有用例禁它），
+ * 所以在这里**显式写回默认值**：加载时一次，`pageshow` 再一次（恢复发生在它之前）。
  */
 function resetTermLevels() {
   for (const k of Object.keys(TERMS)) {
@@ -3128,11 +3157,13 @@ function makeTerm(plugin, el) {
   /** 新面板的日志自增 id：重连时 `?since=` 把断线那段补回来（面板原生支持）。 */
   let lastId = 0;
   let retryMs = 1000;
-  /** **屏上摆着几行**（只数 `.term-line`，不含分界线与空态那句）。
-   *  页头那个数报的是它 —— 跟着级别筛选、也跟着 400 行上限。 */
+  /**
+ * **屏上摆着几行**（只数 `.term-line`，不含分界线与空态那句）。
+ * 页头那个数报的是它 —— 跟着级别筛选、也跟着 400 行上限。
+ */
   let shown = 0;
 
-  /** 把一行日志画上去。⚠ 一律走 `textContent`（日志里有用户可控的字符串）。 */
+  /** 把一行日志画上去。注意：一律走 `textContent`（日志里有用户可控的字符串）。 */
   function appendLine(lv, tsRaw, text) {
     if (!levelPasses(lv)) return;
     const empty = body.querySelector('.term-empty');
@@ -3141,12 +3172,12 @@ function makeTerm(plugin, el) {
     el.className = `term-line term-line-${lv}`;
     const ts = document.createElement('span');
     ts.className = 'term-ts';
-    // 面板给的是 `2026-10-17 10:50:42.498`；我们铺历史时给的是已经切好的 `10:50:42.498`。
+    // 面板给的是 `2026-10-17 10:50:42.498`；插件铺历史时给的是已经切好的 `10:50:42.498`。
     // 两种都要能吃（`slice(11)` 对后者会把时分秒切掉）。
     // 三种来路都要吃得下：
-    //   ① 旧面板 SSE：`2026-10-17 10:50:42.498`
-    //   ② 我们铺的历史（/log/tail）：已经切好的 `10:50:42.498`
-    //   ③ **新面板**：`ts` 是 **epoch 毫秒数**（如 1794578027097）—— 直接 slice 会显示成一串数字
+    // ① 旧面板 SSE：`2026-10-17 10:50:42.498`
+    // ② 插件铺的历史（/log/tail）：已经切好的 `10:50:42.498`
+    // ③ **新面板**：`ts` 是 **epoch 毫秒数**（如 1794578027097）—— 直接 slice 会显示成一串数字
     const stamp = logStamp(tsRaw);
     ts.textContent = stamp + ' ';
     const lvEl = document.createElement('span');
@@ -3170,8 +3201,10 @@ function makeTerm(plugin, el) {
     if (follow.checked) body.scrollTop = body.scrollHeight;
   }
 
-  /** 旧面板（rust-plugin-panel）的帧：具名事件 `log`，形状 `{type,level,ts,msg}`。
-   *  ⚠ 保留它是"便宜的历史兼容"——但**新面板才是正路**，见下面的 `paintPanel`。 */
+  /**
+ * 旧面板（rust-plugin-panel）的帧：具名事件 `log`，形状 `{type,level,ts,msg}`。
+ * 注意：保留它是"便宜的历史兼容"——但**新面板才是正路**，见下面的 `paintPanel`。
+ */
   function paint(ev) {
     let d;
     try {
@@ -3183,16 +3216,16 @@ function makeTerm(plugin, el) {
     appendLine(d.type || d.level || 'info', d.ts, d.msg || d.line || '');
   }
 
-  /** 新面板（panel-llrt）的帧：**没有事件名**，一律走默认 `message`，
-   *  形状 `{id, ts, plugin, run_id, level, message}`。
-   *
-   *  ⚠ 之前只挂了 `addEventListener('log', …)` ⇒ 新面板一帧都收不到，
-   *  界面上就是「跑着呢 12s / 显示 0 行 /（已清空）」（2026-11-13 现场）。
-   *  另外新面板**不按插件过滤**（`?plugin=` 它不认），所有插件的日志都会推过来，
-   *  所以这里必须自己按 `plugin` 筛。
-   *
-   *  面板只有 info/warn/error 三档：我们发出去的 debug/start/success/fail
-   *  在适配层被折成 `info` + 文本前缀（`[debug] ` 等）⇒ 从**前缀**还原级别与着色。 */
+  /**
+ * 新面板（panel-llrt）的帧：**没有事件名**，一律走默认 `message`，
+ * 形状 `{id, ts, plugin, run_id, level, message}`。
+ * 注意：之前只挂了 `addEventListener('log', …)` ⇒ 新面板一帧都收不到，
+ * 界面上就是「跑着呢 12s / 显示 0 行 /（已清空）」。
+ * 另外新面板**不按插件过滤**（`?plugin=` 它不认），所有插件的日志都会推过来，
+ * 所以这里必须自己按 `plugin` 筛。
+ * 面板只有 info/warn/error 三档：插件发出的 debug/start/success/fail
+ * 在适配层被折成 `info` + 文本前缀（`[debug] ` 等）⇒ 从**前缀**还原级别与着色。
+ */
   function paintPanel(ev) {
     let d;
     try {
@@ -3207,19 +3240,20 @@ function makeTerm(plugin, el) {
     let text = String(d.message ?? '');
     const m = /^\[(debug|start|ok|fail|fatal|success)\]\s*/.exec(text);
     if (m !== null) {
-      // `ok`/`fatal` 是旧契约的名字，映射到面板那三档 + 我们自己的着色档
+      // `ok`/`fatal` 是旧契约的名字，映射到面板那三档 + 插件自身的着色档
       lv = m[1] === 'ok' ? 'success' : m[1] === 'fatal' ? 'error' : m[1];
       text = text.slice(m[0].length);
     }
     appendLine(lv, d.ts, text);
   }
 
-  /** 页头那句：`插件名 · 显示 N 行 · （状态） · 只显示「筛选」`。
-   *
-   *  ⚠ 那个数原来是**服务端环**的行数（`notice` 里的 `p.lines`），叫「缓冲」。
-   *  筛在「提醒以上」时它照旧报全量 ⇒ 页头与屏幕对不上（用户圈的同一类毛病）。
-   *  现在报屏上的行数（跟着筛选走），环的口径只在**真丢了东西**时出场：
-   *  「环里淘汰了 N 行」—— 那才是"日志少了一段"需要的解释。 */
+  /**
+ * 页头那句：`插件名 · 显示 N 行 · （状态） · 只显示「筛选」`。
+ * 注意：那个数原来是**服务端环**的行数（`notice` 里的 `p.lines`），叫「缓冲」。
+ * 筛在「提醒以上」时它照旧报全量 ⇒ 页头与屏幕对不上（用户圈的同一类毛病）。
+ * 现在报屏上的行数（跟着筛选走），环的口径只在**真丢了东西**时出场：
+ * 「环里淘汰了 N 行」—— 那才是"日志少了一段"需要的解释。
+ */
   function setMeta(tail) {
     if (!meta) return;
     const only = levelNote();
@@ -3231,31 +3265,34 @@ function makeTerm(plugin, el) {
     if (meta.textContent !== text) meta.textContent = text;
   }
 
-  /** 这一行的级别过不过当前那道门槛。口径与下拉那三个值一致：
-   *  `info`=全部、`warn`=提醒以上、`error`=只看错误。
-   *  `start/success/debug` 是过程/着色，归最低档；`fail` 是根因失败，
-   *  要跟 `warn` 一起出现在「提醒以上」里（否则票过期时反而看不到红字）。
-   *  认不出的级别 ⇒ 当作最低档，**不猜它是高的**。 */
+  /**
+ * 这一行的级别过不过当前那道门槛。口径与下拉那三个值一致：
+ * `info`=全部、`warn`=提醒以上、`error`=只看错误。
+ * `start/success/debug` 是过程/着色，归最低档；`fail` 是根因失败，
+ * 要跟 `warn` 一起出现在「提醒以上」里（否则票过期时反而看不到红字）。
+ * 认不出的级别 ⇒ 当作最低档，**不猜它是高的**。
+ */
   const LEVEL_RANK = { debug: 0, info: 0, start: 0, success: 0, warn: 1, fail: 2, error: 2, fatal: 3 };
   function levelPasses(lv) {
     const want = LEVEL_RANK[level.value] ?? 0;
     return (LEVEL_RANK[lv] ?? 0) >= want;
   }
 
-  /** 先铺历史：插件自己留了一份（`/log/tail`），**面板重启之后也还在**。
-   *
-   *  ⚠ 历史要**在这里自己滤一遍**：`level` 那个下拉是发给服务端的参数，
-   *  而服务端只滤**实时流** —— 历史是本地从 `/log/tail` 铺的，不经那道闸。
-   *  不滤的话，选着「只看错误」下面照样一排 `info`，而同一行页头还写着
-   *  「只显示「只看错误」」（用户圈的正是这个自相矛盾）。 */
+  /**
+ * 先铺历史：插件自己留了一份（`/log/tail`），**面板重启之后也还在**。
+ * 注意：历史要**在这里自己滤一遍**：`level` 那个下拉是发给服务端的参数，
+ * 而服务端只滤**实时流** —— 历史是本地从 `/log/tail` 铺的，不经那道闸。
+ * 不滤的话，选着「只看错误」下面照样一排 `info`，而同一行页头还写着
+ * 「只显示「只看错误」」（用户圈的正是这个自相矛盾）。
+ */
   async function seed() {
     try {
       const r = await api('/log/tail?limit=' + TERM_MAX_LINES);
       const history = r.lines || [];
       if (history.length === 0) return;
-      // ⚠ 实时流已经画了行就别再清屏：`open()` 现在是**先连流、后补历史**，
-      //   这一枪可能因为任务占着插件运行时而被拖到任务结束才回来；此时屏上
-      //   已经是新的实时日志了，再清一次会把它整段抹掉。
+      // 注意：实时流已经画了行就别再清屏：`open()` 现在是**先连流、后补历史**，
+      // 这一枪可能因为任务占着插件运行时而被拖到任务结束才回来；此时屏上
+      // 已经是新的实时日志了，再清一次会把它整段抹掉。
       if (shown > 0) return;
       body.textContent = '';
       lines = 0;
@@ -3263,8 +3300,8 @@ function makeTerm(plugin, el) {
       let painted = 0;
       for (const one of history) {
         if (!levelPasses(one.l)) continue;
-        // ⚠ 环里存的是 ISO（UTC）；面板日志流给的是**本地**时间。
-        //   直接 slice 会让历史显示成凌晨 —— 两边必须同一种时间。
+        // 注意：环里存的是 ISO（UTC）；面板日志流给的是**本地**时间。
+        // 直接 slice 会让历史显示成凌晨 —— 两边必须同一种时间。
         const d = new Date(one.t);
         // 环里存的是 ISO（UTC）—— 交给 logStamp 转成本地 + 带日期（别再切掉日期）
         const ts = Number.isNaN(d.getTime()) ? '' : one.t;
@@ -3286,8 +3323,8 @@ function makeTerm(plugin, el) {
         setMeta('');
         return;
       }
-      // ⚠ 不能复用 `.term-empty`：`paint()` 每画一行都会把 `.term-empty` 删掉
-      //   （那是"还没有日志"的占位），分界线用同一个类就会被第一行新日志吃掉。
+      // 注意：不能复用 `.term-empty`：`paint()` 每画一行都会把 `.term-empty` 删掉
+      // （那是"还没有日志"的占位），分界线用同一个类就会被第一行新日志吃掉。
       const gap = document.createElement('span');
       gap.className = 'term-gap';
       gap.textContent = '—— 上面是上次留下的，下面是新的 ——';
@@ -3305,11 +3342,11 @@ function makeTerm(plugin, el) {
     // 归 info 档，若把下拉值直接发过去，选「提醒以上」会把红字滤掉。
     const q = new URLSearchParams({ channel: 'plugin', plugin, level: 'debug' });
     setMeta('连接中…');
-    // ⚠ **先连流，再补历史**。`/log/tail` 是插件自己的路由；任务正在跑时
-    //   它和任务抢同一个插件运行时，请求会被排到任务结束才返回。旧顺序是
-    //   `seed()`（等 `/log/tail`）完成后才 `connect()` —— 于是整场任务期间
-    //   SSE 根本没连上，日志只能等任务跑完一次性出现。
-    //   历史回来时如果实时流已经画了行，`seed()` 会自己放弃清屏（见上）。
+    // 注意：**先连流，再补历史**。`/log/tail` 是插件自己的路由；任务正在跑时
+    // 它和任务抢同一个插件运行时，请求会被排到任务结束才返回。旧顺序是
+    // `seed()`（等 `/log/tail`）完成后才 `connect()` —— 于是整场任务期间
+    // SSE 根本没连上，日志只能等任务跑完一次性出现。
+    // 历史回来时如果实时流已经画了行，`seed()` 会自己放弃清屏（见上）。
     connect(q);
     void seed();
   }
@@ -3319,7 +3356,7 @@ function makeTerm(plugin, el) {
     if (lastId > 0) q.set('since', String(lastId));
     es = new EventSource('/api/logs/stream?' + q.toString());
     es.addEventListener('notice', (ev) => {
-      // 面板会先发一条概况（环里多少行 / 淘汰了多少）。⚠ 这里**只取"淘汰"那一格**：
+      // 面板会先发一条概况（环里多少行 / 淘汰了多少）。注意：这里**只取"淘汰"那一格**：
       // 环的容量是全量口径，报在页头上就和筛选后的屏面对不上（F-109 末段）。
       try {
         const d = JSON.parse(ev.data);
@@ -3332,8 +3369,8 @@ function makeTerm(plugin, el) {
     es.addEventListener('log', paint);
     // 新面板（panel-llrt）：没有事件名，帧全在默认的 `message` 上
     es.onmessage = paintPanel;
-    // ⚠ 不能只写"浏览器会自己接"：EventSource 的自动重连**不带** `since`，
-    //   断线那段就永久丢了。这里自己关掉、带着游标重开（退避 1s → 15s）。
+    // 注意：不能只写"浏览器会自己接"：EventSource 的自动重连**不带** `since`，
+    // 断线那段就永久丢了。这里自己关掉、带着游标重开（退避 1s → 15s）。
     es.onerror = () => {
       setMeta('断了 —— 正在重连');
       if (es !== null) {
@@ -3366,11 +3403,12 @@ function makeTerm(plugin, el) {
     return v === 'warn' ? '提醒以上' : '只看错误';
   }
 
-  /** 清空（只清屏，不断流 —— 断了就看不到接下来那几行了）。
-   *
-   *  ⚠ 空态必须**把级别筛选说出来**：筛在「提醒以上」时，一次跑完
-   *  界面上一行都没有 —— 用户的原话就是「没看到任何日志」。
-   *  那不是没日志，是**被自己设的筛选挡掉了**，而屏幕上没有任何线索。 */
+  /**
+ * 清空（只清屏，不断流 —— 断了就看不到接下来那几行了）。
+ * 注意：空态必须**把级别筛选说出来**：筛在「提醒以上」时，一次跑完
+ * 界面上一行都没有 —— 验证：就是「没看到任何日志」。
+ * 那不是没日志，是**被自己设的筛选挡掉了**，而屏幕上没有任何线索。
+ */
   function clearNow() {
     body.textContent = '';
     lines = 0;
@@ -3412,7 +3450,7 @@ function makeTerm(plugin, el) {
 
 // 四个终端的「清空」「级别」—— 写成**字面量**（`$('…')`），
 // 因为界面测试会逐个核对"HTML 里的按钮都真的挂了处理器"。
-// ⚠ 第四个是「调试」页那块（跑的是 mcloud-daily 的同一条日志流）。
+// 注意：第四个是「调试」页那块（跑的是 mcloud-daily 的同一条日志流）。
 $('daily-term-clear').addEventListener('click', () => termHandle('daily').clearNow());
 SELECT_HANDLERS['daily-term-level'] = () => termHandle('daily').reload();
 $('exchange-term-clear').addEventListener('click', () => termHandle('exchange').clearNow());
@@ -3454,9 +3492,6 @@ function showBlock(name) {
   // 「数据」页的第一格是**主动请求**的：开这一页就去取，不用先点一下。
   if (name === 'data') {
     autoFetchBeansOnce();
-    // 趣玩AI 那一格只画**上次读到的**（不发请求）
-    renderPlayAi();
-  renderWish();
   }
   // 兑换页同理：今天还没读到清单就补一枪（清单是下拉的唯一来源）。
   if (name === 'exchange') autoFetchPicksOnce();
@@ -3472,24 +3507,25 @@ $('menu').addEventListener('click', (ev) => {
   showBlock(btn.dataset.block);
 });
 
-// ──────────────────────────────────────────────────────────── 按钮
+// 按钮
 
 $('refresh').addEventListener('click', (e) => act(e.currentTarget, load, '已刷新'));
 
 // 账号：三种登录
-//  ⚠ 推进的触发者是**用户点按钮**（状态机是用户本人：出码 → 用户扫 → 用户确认）。
-// ══════════ 添加账号弹窗（复刻 mcloud） ══════════
+// 注意：推进的触发者是**用户点按钮**（状态机是用户本人：出码 → 用户扫 → 用户确认）。
+// 添加账号弹窗（复刻 mcloud）
 //
 // 参考实现：五个页签 + **客户端形态在最上面**。
 // 这里那个"选中的形态"是**弹窗级**状态：扫码/短信/账密/凭据四种方式都按它来。
-// ⚠ **「手机短信」页签下那一块整块收起来** —— 那一路走 App 自己的身份，没有
-//   Windows / macOS 之分。用户的问法很直白：「手机端哪来的 macOS 和 Windows」。
-//   （页签现在叫「手机短信」，这里保留用户原话。）
+// 注意：**「手机短信」页签下那一块整块收起来** —— 那一路走 App 自己的身份，没有
+// Windows / macOS 之分。用户的问法很直白：「手机端哪来的 macOS 和 Windows」。
+// （页签现在叫「手机短信」，这里保留。）
 let addTabNow = 'qr';
-/** 弹窗里选的形态。⚠ 只对 PC 端有意义 —— 手机端（App）不存在 win/mac 之分。
- *
- *  它是**唯一**的形态入口（设置页那个下拉框已删）。值用参考实现的词表
- *  （`win` / `mac`），后端收口时归一成 `windows` / `macos`。 */
+/**
+ * 弹窗里选的形态。注意：只对 PC 端有意义 —— 手机端（App）不存在 win/mac 之分。
+ * 它是**唯一**的形态入口（设置页那个下拉框已删）。值用参考实现的词表
+ * （`win` / `mac`），后端整合时归一成 `windows` / `macos`。
+ */
 let addPc = 'win';
 
 function paintAddPc() {
@@ -3497,11 +3533,12 @@ function paintAddPc() {
   $('add-mac').classList.toggle('is-on', addPc === 'mac');
 }
 
-/** 把 `addPc` 摆到"跟正在进行的这一趟一致"的位置。
- *
- *  ⚠ 进行中的会话是**出码那一刻冻住**的（`QrSession.platform`）：用户开弹窗时
- *  看到的按钮必须与屏幕上那张码一致 —— 否则他会看到"选了 macOS、码却是
- *  Windows 的"界面，而两个都不算错，只是没人说清楚哪个算数。 */
+/**
+ * 把 `addPc` 摆到"跟正在进行的本次登录一致"的位置。
+ * 注意：进行中的会话是**出码那一刻冻住**的（`QrSession.platform`）：用户开弹窗时
+ * 看到的按钮必须与屏幕上那张码一致 —— 否则他会看到"选了 macOS、码却是
+ * Windows 的"界面，而两个都不算错，只是没人说清楚哪个算数。
+ */
 function syncAddPcFromReading() {
   const live = (last && last.login && (last.login.qr || last.login.sms)) || null;
   const from = live ? live.platform : last && last.settings ? last.settings.loginPlatform : '';
@@ -3509,10 +3546,12 @@ function syncAddPcFromReading() {
   else if (from === 'windows') addPc = 'win';
 }
 
-/** 换形态。**三件事一起做**，少一件就出现"界面说一套、请求发另一套"：
- *  ① 记住这次选择（下次开弹窗预填，`/config` 那格只是预填值，不是身份来源）；
- *  ② 进行中的会话**作废** —— 码里的版本号与轮询请求体必须出自同一套档案；
- *  ③ 重画按钮。 */
+/**
+ * 换形态。**三件事一起做**，少一件就出现"界面说一套、请求发另一套"：
+ * ① 记住这次选择（下次开弹窗预填，`/config` 那格只是预填值，不是身份来源）；
+ * ② 进行中的会话**作废** —— 码里的版本号与轮询请求体必须出自同一套档案；
+ * ③ 重画按钮。
+ */
 async function setAddPc(v) {
   if (addPc === v) return { ok: true, note: '没变' };
   addPc = v;
@@ -3544,20 +3583,20 @@ function showAddTab(name) {
     const paneEl = /** @type {PanelEl} */ (pane);
     paneEl.hidden = paneEl.dataset.pane !== name;
   }
-  // ⚠ 「手机短信」这一路走的是 App 自己的身份，**没有** Windows / macOS 之分 ——
-  //   所以形态那一块在这个页签下收起来，而不是摆着让人问"手机端哪来的这两个按钮"。
-  //   （用户就是这么问的。）其余四个页签照旧在顶部，它是弹窗级的。
+  // 注意：「手机短信」这一路走的是 App 自己的身份，**没有** Windows / macOS 之分 ——
+  // 所以形态那一块在这个页签下收起来，而不是摆着让人问"手机端哪来的这两个按钮"。
+  // （用户就是这么问的。）其余四个页签照旧在顶部，它是弹窗级的。
   $('add-form').hidden = name === 'app';
 }
 
-/** 登录成功之后**收尾**：把「添加账号」弹窗关掉（用户的原话：「登录成功弹窗不自动关闭」）。
- *
- *  ⚠ 四条进账号的路（扫码 / 电脑短信 / 手机短信 / 贴凭据）都必须走这一个。原来只有扫码
- *  与贴凭据顺手关了，电脑短信与手机短信登进去之后弹窗**还杵在那儿** —— 用户只能自己点「关闭」，
- *  而那一刻他已经在等别的东西了。
- *
- *  ⚠ 关之前把定时器与轮询停掉：弹窗看不见了，后台还在问接口是最难查的一类问题。
- *  ⚠ 两个验证码框清空：里面的码属于刚才那一趟会话，留着只会让人以为没登进去。 */
+/**
+ * 登录成功之后**收尾**：把「添加账号」弹窗关掉（验证：「登录成功弹窗不自动关闭」）。
+ * 注意：四条进账号的路（扫码 / 电脑短信 / 手机短信 / 贴凭据）都必须走这一个。原来只有扫码
+ * 与贴凭据同时关了，电脑短信与手机短信登进去之后弹窗**还杵在那儿** —— 用户只能自己点「关闭」，
+ * 而那一刻他已经在等别的东西了。
+ * 注意：关之前把定时器与轮询停掉：弹窗看不见了，后台还在问接口是最难查的一类问题。
+ * 注意：两个验证码框清空：里面的码属于刚才那一趟会话，留着只会让人以为没登进去。
+ */
 function closeAddDialog() {
   stopQrPoll();
   // 重发倒计时在 <p-sms-code> 控件里，关弹窗必须停掉（否则它会在后台一直跑）
@@ -3571,7 +3610,6 @@ function closeAddDialog() {
 }
 
 $('acct-add').addEventListener('click', () => {
-  // 开弹窗先跟读数对齐：进行中的会话优先，其次才是"上次用的那种"
   syncAddPcFromReading();
   $('add-dialog').hidden = false;
   showAddTab(addTabNow);
@@ -3581,8 +3619,8 @@ $('acct-add').addEventListener('click', () => {
 });
 $('add-close').addEventListener('click', () => closeAddDialog());
 // 点遮罩关闭（点盒子里面不关）
-// ⚠ 走**同一个**收尾：只 `hidden = true` 的话，重发倒计时会在后台继续跑
-//   （closeAddDialog 的注释说的那条纪律），验证码框也留着旧会话的码（F-145）。
+// 注意：走**同一个**收尾：只 `hidden = true` 的话，重发倒计时会在后台继续跑
+// （closeAddDialog 的注释说的那条纪律），验证码框也留着旧会话的码（F-145）。
 $('add-dialog').addEventListener('click', (ev) => {
   if (ev.target === $('add-dialog')) closeAddDialog();
 });
@@ -3602,30 +3640,30 @@ $('add-mac').addEventListener('click', (e) =>
 );
 
 // 工具栏这个是真动作（刷全部账号的凭据）。
-// ⚠ 「账号配置」「上游状态」两个跳转按钮都删了 —— 见 index.html 那段说明。
+// 注意：「账号配置」「上游状态」两个跳转按钮都删了 —— 见 index.html 那段说明。
 $('acct-refresh-all').addEventListener('click', (e) =>
   act(e.currentTarget, () => api('/auth/refresh', { method: 'POST', write: true }), (r) => r.note || '已刷新'),
 );
 
-// ══════════ 账号选择器（多选 + 全部） ══════════
+// 账号选择器（多选 + 全部）
 //
 // 参考实现为这个控件单独写了一个组件，理由有两条：
-//  · 原生 `<select multiple>` 要靠"按住 + 点选"，**移动端几乎不可用**；
-//  · 展开面板**不能进文档流**（那会把卡片撑高、把下面的内容顶下去）。
+// · 原生 `<select multiple>` 要靠"按住 + 点选"，**移动端几乎不可用**；
+// · 展开面板**不能进文档流**（那会把卡片撑高、把下面的内容顶下去）。
 // 所以这里是**浮层**，而且点外部要能关。
 //
-// ⚠ 三条任务共用**同一个控制器**（下面那张表驱动）—— 参考实现的原话：
-//   「任务页与直播页各有一张'选账号再运行'的表单，两处必须是**同一套控件、
-//    同一套口径**，否则迟早一处改了、另一处没改」。
+// 注意：三条任务共用**同一个控制器**（下面那张表驱动）—— 参考实现的原始文本：
+// 「任务页与直播页各有一张'选账号再运行'的表单，两处必须是**同一套控件、
+// 同一套口径**，否则迟早一处改了、另一处没改」。
 const PICKERS = [
   // 每个任务两份：auto 给定时，manual 只给手动。不要合成一份（见 taskAccounts.ts）。
   //
-  // ⚠ `label` 必须**逐个写死**，不要用 `${key}-acct-label` 拼：
-  //   auto 那两个是 `daily-acct-label` / `live-acct-label`，而 manual 那两个
-  //   在 HTML 里叫 `daily-manual-label` / `live-manual-label`（没有 `-acct-`）。
-  //   拼出来的 id 找不到元素，`setText` 静默不写 ⇒ 按钮永远印着 HTML 里的默认
-  //   「跟随自动」，而展开面板里勾的其实是「测试」—— 用户看不出这一趟要跑谁
-  //   （现场 2026-11-01 截图：本次运行「跟随自动」但只有「测试」打勾）。
+  // 注意：`label` 必须**逐个写死**，不要用 `${key}-acct-label` 拼：
+  // auto 那两个是 `daily-acct-label` / `live-acct-label`，而 manual 那两个
+  // 在 HTML 里叫 `daily-manual-label` / `live-manual-label`（没有 `-acct-`）。
+  // 拼出来的 id 找不到元素，`setText` 静默不写 ⇒ 按钮永远印着 HTML 里的默认
+  // 「跟随自动」，而展开面板里勾的其实是「测试」—— 界面无法说明本次任务要跑谁
+  // （故障现场 截图：本次运行「跟随自动」但只有「测试」打勾）。
   { task: '日常', mode: 'auto', key: 'daily', label: 'daily-acct-label', legacy: 'daily-acct-legacy', btn: 'daily-acct-btn', panel: 'daily-acct-panel', all: 'daily-acct-all', list: 'daily-acct-list' },
   { task: '日常', mode: 'manual', key: 'daily-manual', label: 'daily-manual-label', btn: 'daily-manual-btn', panel: 'daily-manual-panel', all: 'daily-manual-all', list: 'daily-manual-list', follow: 'daily-manual-follow' },
   { task: '直播', mode: 'auto', key: 'live', label: 'live-acct-label', legacy: 'live-acct-legacy', btn: 'live-acct-btn', panel: 'live-acct-panel', all: 'live-acct-all', list: 'live-acct-list' },
@@ -3646,10 +3684,10 @@ function pickerLabel(v, follow) {
   return `${n} 个账号`;
 }
 
-/** 触发按钮上的「选中了什么」——用**标签**说（TDesign 多选的样式），不用一句话。
- *
- *  ⚠ 原来按钮上只印一行字（「全部账号」/「2 个账号」）：用户点开面板才知道具体是谁，
- *  收起来又忘了。标签能一眼看出「这趟跑哪几个号」，多了折成 +N。
+/**
+ * 触发按钮上的「选中了什么」——用**标签**说（TDesign 多选的样式），不用一句话。
+ * 注意：原来按钮上只印一行字（「全部账号」/「2 个账号」）：用户点开面板才知道具体是谁，
+ * 收起来又忘了。标签能一眼看出「这趟跑哪几个号」，多了折成 +N。
  */
 function pickerTags(v, follow, accounts) {
   const tag = (text, cls) =>
@@ -3675,28 +3713,28 @@ function renderPicker(cfg) {
     : ((all && all.auto) || { all: true, ids: [] });
   const accounts = (all && all.accounts) || [];
   const follow = cfg.mode === 'manual' && v.follow === true;
-  // ⚠ 按钮上只说**跑哪些号**，别印内部状态。
-  //   这里以前印的是「全部账号（旧版设置）」——「旧版」是仓库里的说法
-  //   （`legacyAuto` = 这一版还没单独设过、读的是旧键），用户看到它只会猜
-  //   "这设置过期了？"或"还有一份新版设置我没找到"。所以按钮保持干净，
-  //   "这份是从你以前的设置沿用的"挪进展开面板，那儿有地方说清楚。
+  // 注意：按钮上只说**跑哪些号**，别印内部状态。
+  // 这里以前印的是「全部账号（旧版设置）」——「旧版」是仓库里的说法
+  // （`legacyAuto` = 这一版还没单独设过、读的是旧键），用户看到它只会猜
+  // "这设置过期了？"或"还有一份新版设置未找到"。所以按钮保持干净，
+  // "这份是从调用方以前的设置沿用的"挪进展开面板，那儿有地方说清楚。
   // 触发按钮：标签（TDesign 多选的样子）；收起来也能看出跑哪几个号
   const labelEl = $(cfg.label);
   if (labelEl) {
     labelEl.innerHTML = pickerTags({ ...v, accounts }, follow, accounts);
     labelEl.title = pickerLabel({ ...v, accounts }, follow);
   }
-  // ⚠ 同理：`${cfg.key}-acct-legacy` 拼出来的是 `daily-manual-acct-legacy`，
-  //   HTML 里根本没有这个 id（只有 `daily-acct-legacy`）⇒ 拼出来的写法在 manual
-  //   那两条上永远写不到（评审 2026-11-01）。改成表里写死。
+  // 注意：同理：`${cfg.key}-acct-legacy` 拼出来的是 `daily-manual-acct-legacy`，
+  // HTML 里根本没有这个 id（只有 `daily-acct-legacy`）⇒ 拼出来的写法在 manual
+  // 那两条上永远写不到（评审）。改成表里写死。
   const note = cfg.legacy ? $(cfg.legacy) : null;
   if (note) note.hidden = !(cfg.mode === 'auto' && all && all.legacyAuto === true);
   if (cfg.follow) $(cfg.follow).checked = follow;
   $(cfg.all).checked = follow ? false : v.all === true;
   $(cfg.all).disabled = follow;
 
-  // 名单。⚠ 「全部」勾着时下面那些**不禁用** —— 用户可以先挑几个，
-  //   取消「全部」时就带着这份名单继续，不用从头勾一遍。
+  // 名单。注意：「全部」勾着时下面那些**不禁用** —— 用户可以先挑几个，
+  // 取消「全部」时就带着这份名单继续，不用从头勾一遍。
   const list = $(cfg.list);
   list.innerHTML = accounts
     .map((a) => {
@@ -3756,13 +3794,15 @@ function pickerPick(cfg, ev) {
   void savePicker(cfg, false, ids, false).catch((e) => toast(e.message || '没存上', true));
 }
 
-/** 「清空」：一个号都不勾（= 这趟不跑），并把「全部 / 跟随」一起取消。
- *  这是 TDesign 多选浮层页脚那个「清空」的等价物 —— 手点三个框才回到空，太啰嗦。 */
+/**
+ * 「清空」：一个号都不勾（= 这趟不跑），并把「全部 / 跟随」一起取消。
+ * 这是 TDesign 多选浮层页脚那个「清空」的等价物 —— 手点三个框才回到空，太啰嗦。
+ */
 function pickerClear(cfg) {
   void savePicker(cfg, false, [], false).catch((e) => toast(e.message || '没存上', true));
 }
 
-// ── 绑定：每个任务两份，字面 id（静态检查能看出有没有绑）──
+// 绑定：每个任务两份，字面 id（静态检查能看出有没有绑）──
 $('daily-acct-btn').addEventListener('click', (ev) => pickerToggle(PICKERS[0], ev));
 $('daily-acct-all').addEventListener('change', (ev) => pickerToggleAll(PICKERS[0], evCur(ev).checked));
 $('daily-acct-list').addEventListener('change', (ev) => pickerPick(PICKERS[0], ev));
@@ -3791,17 +3831,17 @@ document.addEventListener('click', (ev) => {
   for (const o of PICKERS) $(o.panel).hidden = true;
 });
 
-// ══════════ 每账号设置（复刻 mcloud 的「设置」） ══════════
+// 每账号设置（复刻 mcloud 的「设置」）
 //
-// ⚠ 这两个字段（听窗口长度 / 只听这间房）**是按账号的键**，而它们原来挂在
-//   **全局**的设置区块里 —— 也就是说"改了哪个账号"取决于当前选中，而界面
-//   一个字都不说。用户看到的现象会是"我明明改了，怎么另一个号也跟着变了"。
-//   搬到这里之后，"改的是哪一条"由**打开弹窗时点的那条**决定，不再靠猜。
+// 注意：这两个字段（听窗口长度 / 只听这间房）**是按账号的键**，而它们原来挂在
+// **全局**的设置区块里 —— 也就是说"改了哪个账号"取决于当前选中，而界面
+// 搬到这里之后，"改的是哪一条"由**打开弹窗时点的那条**决定，不再靠猜。
 let acctSettingsId = '';
 
-/** 打开弹窗那一刻每格的值。保存时**只发改过的** ——
- *  否则"没动过的那几格"会被写成显式的账号层值，用户就再也回不到"跟随公共"了
- *  （现场：点一次存下，每一格都变成"本号单独设过"）。 */
+/**
+ * 打开弹窗那一刻每格的值。保存时**只发改过的** ——
+ * 否则"没动过的那几格"会被写成显式的账号层值，用户就再也回不到"跟随公共"了
+ */
 let acctTaskOrig = {};
 
 function openAcctSettings(id) {
@@ -3820,13 +3860,13 @@ function openAcctSettings(id) {
   $('acct-cfg-dialog').hidden = false;
 }
 
-/** 弹窗里那几格族开关（六族；数量由接口给，别在文案里钉死）。
- *
- *  ⚠ `on` 是**合并后**的值（账号 > 公共 > 缺省），`source` 说明它来自哪一层 ——
- *  只有 `source==='account'` 时才给「跟随公共」按钮：没单独设过的号本来就在跟随，
- *  再摆一个按钮会让人以为"现在不是跟随"。
- *
- *  ⚠ 用面板的 `<p-switch>`（`web/ui.js`），不自己画 —— 主题、键盘、读屏都跟着面板走。 */
+/**
+ * 弹窗里那几格族开关（六族；数量由接口给，别在文案里钉死）。
+ * 注意：`on` 是**合并后**的值（账号 > 公共 > 缺省），`source` 说明它来自哪一层 ——
+ * 只有 `source==='account'` 时才给「跟随公共」按钮：没单独设过的号本来就在跟随，
+ * 再摆一个按钮会让人以为"现在不是跟随"。
+ * 注意：用面板的 `<p-switch>`（`web/ui.js`），不自己画 —— 主题、键盘、读屏都跟着面板走。
+ */
 function renderAcctTasks(a) {
   const box = $('acct-cfg-tasks');
   const list = Array.isArray(a.tasks) ? a.tasks : [];
@@ -3872,8 +3912,7 @@ $('acct-cfg-tasks').addEventListener('click', (e) => {
         write: true,
         body: { op: 'set-settings', id: acctSettingsId, taskReset: [id] },
       });
-      // ⚠ 必须**重新拉读数**再重画：拿旧 payload 重画的话，按钮还在、值还是旧的
-      //   （现场：点了没反应）。
+      // 注意：必须**重新拉读数**再重画：拿旧 payload 重画的话，按钮还在、值还是旧的
       await load();
       const list = (last && last.account && last.account.accounts) || [];
       const one = list.find((x) => x.id === acctSettingsId);
@@ -3916,109 +3955,17 @@ $('acct-cfg-save').addEventListener('click', (e) =>
   ),
 );
 
-/** 许愿码那一格：**只画上次跑到的**，不发请求（与趣玩AI 同一口径）。
- *
- *  ⚠ 「豆换码」开关要单独画：读数可能还没跑过，而开关随时可看可改。 */
-function renderWish() {
-  const box = $('wish-line');
-  if (!box) return;
-  const w = last && last.wish;
-  const sw = $('wish-exchange');
-  if (sw) {
-    const el = /** @type {any} */ (sw);
-    if (w && w.exchangeEnabled === true) el.setAttribute('checked', '');
-    else el.removeAttribute('checked');
-  }
-  if (!w || w.at === '') {
-    box.textContent = '还没领过 —— 跑一趟「日常」就会领一次。';
-    setText('wish-meta', '');
-    return;
-  }
-  box.textContent = w.line || (w.ok ? '领到了' : '上次没领成');
-  const bits = [`跑到于 ${when(w.at)}`];
-  setText('wish-meta', bits.join(' · '));
-}
-
-/** 趣玩AI 那一格：**只画上次读到的**，不发请求。
- *
- *  ⚠ 别在这里"进页面就读一次"：那一族一次要发两发（页面模块 + 主题模块），
- *    而这一页只是"看一眼读数"。要新的去「日常」跑一趟。
- */
-function renderPlayAi() {
-  const box = $('playai-line');
-  const meta = $('playai-meta');
-  if (!box) return;
-  const p = last && last.playai;
-  // ⚠ 「从没读过」要跟「上次没读成」分开：`at === ''` 时服务端给的是一份空壳，
-  //   照 `p.ok ? '读到了' : '上次没读成'` 画会显示「上次没读成」—— 可它一次都没跑过。
-  //   （2026-11-26 重截 docs 截图时看见的。）
-  if (!p || p.at === '') {
-    box.textContent = '还没读过 —— 跑一趟「日常」就会读一次。';
-    setText('playai-meta', '');
-    $('playai-tasks').innerHTML = '';
-    return;
-  }
-  box.textContent = p.line || (p.ok ? '读到了' : '上次没读成');
-  const bits = [p.at === '' ? '还没读过' : `读到于 ${when(p.at)}`];
-  // 这一趟没读成时，读数保留上一份，理由挂在后面（不把清单擦掉）
-  if (p.ok === false && p.error) bits.push(`这次没读成：${p.error}`);
-  if (p.reading) {
-    const r = p.reading;
-    if (r.canDraw > 0) bits.push(`现在能抽 ${r.canDraw} 次`);
-    // 活动到哪天：页面模块的 `endTime` 是墙钟串，只取日期部分
-    const end = (r.modules || []).map((m) => String(m.endTime || '')).find((x) => x.length >= 10);
-    if (end) bits.push(`活动到 ${end.slice(0, 10)}`);
-    const names = (r.modules || []).map((m) => m.subtitle).filter(Boolean).slice(0, 4);
-    if (names.length > 0) bits.push(names.join(' / '));
-  }
-  setText('playai-meta', bits.join(' · '));
-
-  // 可做的那几件（短名 + 所属主题）。⚠ 只列 `taskSign===0` 且未完成的 ——
-  // 邀请 / 录音转写那两件走不了这条路，列出来只会让人以为能自动做。
-  const box2 = $('playai-tasks');
-  const runs = [];
-  // 「插件会做」的 id 清单由后端给（`/readings` 的 `autoTaskIds`），界面不硬编
-  const auto = new Set((p.autoTaskIds || []).map(String));
-  for (const m of (p.reading && p.reading.modules) || []) {
-    for (const t of m.tasks || []) {
-      if (t.isComplete || t.taskSign !== 0) continue;
-      runs.push({ name: shortName(t.name), where: m.subtitle || '', auto: auto.has(String(t.id)) });
-    }
-  }
-  box2.innerHTML = runs
-    .slice(0, 8)
-    .map(
-      (x) =>
-        `<li class="item"><div class="item-main"><span class="item-t">${esc(x.name)}` +
-        `${x.auto ? ' <span class="badge success">插件会做</span>' : ''}</span>` +
-        `<span class="item-s">${esc(x.where)}</span></div></li>`,
-    )
-    .join('');
-  if (runs.length > 8) {
-    box2.insertAdjacentHTML(
-      'beforeend',
-      `<li class="hint">还有 ${runs.length - 8} 件没列出来</li>`,
-    );
-  }
-}
-
-/** 任务短名：接口给的是整句营销词（「智能抠图，一键抠图超轻松」），只取逗号前那一段。 */
-function shortName(name) {
-  const head = String(name || '').split(/[，,]/)[0];
-  return (head || String(name || '')).trim();
-}
-
-// ══════════ 调试页：只跑某一族 · 单个账号 ══════════
+// 调试页：只跑某一族 · 单个账号
 //
-// ⚠ 这一页**故意不看**两样东西：账号设置里的子任务开关、以及账号是不是停用
-//   （用户原话：「总开关都关了我还调个屁」）。跑完**不改**开关、不改停用。
-// ⚠ 只放宽这两层门 —— 凭据、幂等、串行、间隔、预算一律照旧（判据在 `dailyRun`）。
+// 注意：这一页**故意不看**两样东西：账号设置里的子任务开关、以及账号是不是停用
+// （总开关关闭时不应调整无关开关）。跑完**不改**开关、不改停用。
+// 注意：只放宽这两层门 —— 凭据、幂等、串行、间隔、预算一律照旧（判据在 `dailyRun`）。
 //
 // 一次**只跑一个号**：`<p-select>` 本来就是单选，正好；要跑多个号回「日常」页。
 let debugAccountId = '';
 
 function renderDebug() {
-  // 标题与说明（⚠ 原来这两格在 HTML 里是占位 `…`，从来没人填 —— 打开就是一串省略号）
+  // 标题与说明（注意：原来这两格在 HTML 里是占位 `…`，从来没人填 —— 打开就是一串省略号）
   setText('debug-hero', '调试');
   setText(
     'debug-sub',
@@ -4028,11 +3975,11 @@ function renderDebug() {
   const list = Array.isArray(acc.accounts) ? acc.accounts : [];
   // ① 族开关：**一律从"全关"开始**，勾哪个跑哪个。
   //
-  //  ⚠ 这里**故意不读 `t.on`**（2026-11-27 改）。原来是"按现在开着什么预勾"，
-  //    于是「日常」里开着五族 ⇒ 进调试页就是五个都亮着，用户要测一族得先关掉四个。
-  //    用户原话：「调试应该默认全关，要测试哪个开哪个，而不是按照其他地方给我一堆开
-  //    我还得手动关」。调试是"挑一个来试"，不是"照日常跑一遍"—— 默认全关才对。
-  //    （勾选状态只活在这一页的 DOM 里，不落库、不跟别处联动。）
+  // 注意：这里**故意不读 `t.on`**。原来是"按现在开着什么预勾"，
+  // 于是「日常」里开着五族 ⇒ 进调试页就是五个都亮着，用户要测一族得先关掉四个。
+  // 「调试应该默认全关，要测试哪个开哪个，而不是其他页面默认启用多项
+  // 仍需手动关闭」。调试是"挑一个来试"，不是"照日常跑一遍"—— 默认全关才对。
+  // （勾选状态只活在这一页的 DOM 里，不落库、不跟别处联动。）
   const box = $('debug-tasks');
   if (box.childElementCount === 0) {
     for (const t of (acc.taskCommon || [])) {
@@ -4087,11 +4034,11 @@ function syncDebugRunBtn() {
 $('debug-tasks').addEventListener('change', syncDebugRunBtn);
 // 切账号：弹窗里那一条属于旧号，先关掉（顺带清掉倒计时），再用 `?account=` 取这个号。
 //
-// ⚠⚠ 必须走 `SELECT_HANDLERS`（委派），**不能** `$('prize-account').addEventListener`：
-//    `p-select` 每次重画都会换一个新节点（`pSelect()` 内部 `replaceWith`），
-//    挂旧节点上的监听随之失效。
-//    2026-11-27 现场：领奖页选 `15****42`，列表里 17 件全是 `19****16` 的 ——
-//    就是因为这条监听早就失效，`prizesAccountId` 从来没变过，一直读的默认号。
+// 注意： 必须走 `SELECT_HANDLERS`（委派），**不能** `$('prize-account').addEventListener`：
+// `p-select` 每次重画都会换一个新节点（`pSelect()` 内部 `replaceWith`），
+// 挂旧节点上的监听随之失效。
+// 故障现场：领奖页选「账号一」，列表里 17 件全是「账号二」的 ——
+// 就是因为这条监听早就失效，`prizesAccountId` 从来没变过，一直读的默认号。
 SELECT_HANDLERS['prize-account'] = () => {
   closePrizeDialog();
   prizesAccountId = $('prize-account').value;
@@ -4118,22 +4065,71 @@ $('debug-run').addEventListener('click', (e) => {
 });
 $('debug-stop').addEventListener('click', (e) => stopRunning('daily', e.currentTarget));
 
-// 2026-11-27 删掉「每族上次的结果」整块（用户口径：「调试要这个没用，要的是日志」）。
+// 调试页：换一枚**趣玩AI落地页**口令（ssoToken），把入口 URL 里的 `#ssoToken#` 替换好。
+//
+// 为什么不复用「跑族」那条链：`/h5/step` 换到的 jwttoken 是**插件自己**用的；
+// 这里的 ssoToken 是交给**浏览器**的 —— 落地页自己拿它换 jwttoken 建会话，两条链互不干扰。
+// 口令是一次性的（几分钟就废）且**不落盘**（后端只回给界面）—— 所以每次点都现换一枚。
+//
+// 展示三样：ssoToken 本串、`#ssoToken#` 还在的 URL 模板（对照"替换的是哪一格"）、
+// 替换后的完整 URL。打开走**真锚点**（`target=_blank` + `rel=noopener`）：
+// 程序化的 `window.open` 在 await 之后已不属于用户手势，会被弹窗拦截器静默吃掉；
+// 锚点是浏览器保证放行的那一条路。另试一发 `window.open`，弹出来了省一次点击。
+function paintPlayaiOpen(r) {
+  const out = $('playai-open-out');
+  out.textContent = '';
+  out.hidden = false;
+  const row = (labelText, node) => {
+    const lab = document.createElement('p');
+    lab.className = 'field-label';
+    lab.textContent = labelText;
+    out.append(lab, node);
+  };
+  const sso = document.createElement('code');
+  sso.textContent = r.ssoToken;
+  row('ssoToken（几分钟内有效，可复制）', sso);
+  const tpl = document.createElement('code');
+  tpl.textContent = r.urlTemplate;
+  row('入口 URL 模板（#ssoToken# 待替换）', tpl);
+  const link = document.createElement('a');
+  link.href = r.url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = r.url;
+  row('替换好的 URL（点它 = 新标签打开）', link);
+}
+
+$('playai-open').addEventListener('click', async (e) => {
+  const btn = /** @type {any} */ (e.currentTarget);
+  const acct = $('debug-account') ? $('debug-account').value : '';
+  if (acct === '') {
+    toast('还没有账号', true);
+    return;
+  }
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = '换口令中…';
+  try {
+    const r = await post('h5/playai-page', { id: acct });
+    paintPlayaiOpen(r);
+    // 弹窗拦截器把 await 后的 open 当非手势：null（被拦/不可引用）就靠上面那条锚点。
+    window.open(r.url, '_blank', 'noopener,noreferrer');
+    setText('playai-open-note', r.note || '');
+  } catch (err) {
+    setText('playai-open-note', '');
+    toast(String(err && err.message ? err.message : err), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+});
+
+// 删掉「每族上次的结果」整块（「调试要这个没用，要的是日志」）。
 // 它读 /debug/last 的历史摘要（「这次没跑」「没事可做」），对排查没帮助；
 // 真正要看的是运行日志（#debug-term，含每一步原文）。后端 /debug/last 路由保留不动，
 // 万一别处还要用；只是这一页不再展示它。
 
-// 许愿码「豆换码」开关（花 AI豆 ⇒ 缺省关；开/关都要立刻存）
-document.addEventListener('change', (ev) => {
-  const t = /** @type {{ id?: string, value?: boolean }} */ (ev.target);
-  if (t.id !== 'wish-exchange') return;
-  const on = t.value === true;
-  void api('/wish/exchange', { method: 'POST', write: true, body: { on } })
-    .then((r) => toast((r && r.note) || (on ? '豆换码已开' : '豆换码已关')))
-    .catch((e) => toast(String(e && e.message ? e.message : e), true));
-});
-
-// ══════════ 公共默认（所有账号共用的缺省） ══════════
+// 公共默认（所有账号共用的缺省）
 //
 // 与账号卡「设置」里那几格是**同一件事的两层**：这里写公共层，那里写账号层。
 // 两个入口都在账号页 —— 别把公共那半放回面板的插件配置表单（那样用户得跑两个界面）。
@@ -4191,10 +4187,10 @@ $('common-save').addEventListener('click', (e) =>
   ),
 );
 
-// ══════════ 导入旧配置（asign.json） ══════════
+// 导入旧配置（asign.json）
 //
 // 只做两件事：dry-run 看清单、真导入。**不读服务器上的路径**（用户贴什么就是什么）。
-// ⚠ 成功后要 `load()` 一次：账号表、开关、未就绪状态都变了，界面得跟着重画。
+// 注意：成功后要 `load()` 一次：账号表、开关、未就绪状态都变了，界面得跟着重画。
 $('acct-import').addEventListener('click', () => {
   setText('import-note', '');
   $('import-dialog').hidden = false;
@@ -4242,20 +4238,20 @@ $('import-go').addEventListener('click', (e) =>
   ),
 );
 
-// ══════════ 扫码：自动轮询（**没有**"我扫完了"按钮） ══════════
+// 扫码：自动轮询（**没有**"扫码完成"按钮）
 //
 // 参考实现：出码 → `setInterval(pollOnce, 服务端给的 poll_interval_ms)` →
 // `scanned` 时显示「已扫码，请在手机上确认」（确认动作在**手机上**）→
 // `logged_in` 时收尾。所以推进的触发者是**轮询**，不是用户点按钮。
 //
-// ⚠⚠ F-067：这一段从写下来那天起**就没人调用过** —— `startQrPoll` 定义了、
+// 注意： F-067：这一段从写下来那天起**就没人调用过** —— `startQrPoll` 定义了、
 // 注释也写了"出码后 setInterval"，但没有任何一处真的调它。后果是：
 // 出码之后面板**从来不问上游**，手机扫了、在手机上点了确认，而这边永远不知道 ——
 // 用户看到的就是「这二维码扫不了」。所以下面两个调用点是这一段的**关键部分**，
 // 不是可选装饰：① 出码之后；② 读数里还有一张活的码时（刷新页面 / 重开弹窗）。
 let qrTimer = null;
 
-/** 当前这一轮用的间隔（毫秒）。0 = 还没起过。 */
+/** 当前该次用的间隔（毫秒）。0 = 还没起过。 */
 let qrPollMs = 0;
 
 /** 间隔的上限：失败退避最多退到这儿。 */
@@ -4274,14 +4270,14 @@ function startQrPoll(ms) {
   qrTimer = setInterval(() => void qrPollOnce(), ms);
 }
 
-/** 轮询**没问成**之后：先**立刻重问一次**，连着两次没问成才退一步。
- *
- *  ⚠ 为什么第一次不退避（F-071）：扫码成功那一枪**只出现一次**（拿到就没了）。
- *  真机上就撞见过——`200059548 已扫码` 之后紧接着一次空响应，然后就是
- *  `200059541 未找到设备`：那次空响应很可能正是要交付的成功响应。此时等 4 秒
- *  再问，等于把机会让掉。退避只用来对付"真的连不上"（连着两次没问成）。
- *
- *  ⚠ 间隔上限 6 秒：退到用户以为卡死之前就该停住。 */
+/**
+ * 轮询**没问成**之后：先**立刻重问一次**，连着两次没问成才退一步。
+ * 注意：为什么第一次不退避（F-071）：扫码成功那一枪**只出现一次**（拿到就没了）。
+ * 实际环境上就撞见过——`200059548 已扫码` 之后紧接着一次空响应，然后就是
+ * `200059541 未找到设备`：那次空响应很可能正是要交付的成功响应。此时等 4 秒
+ * 再问，等于把机会让掉。退避只用来对付"真的连不上"（连着两次没问成）。
+ * 注意：间隔上限 6 秒：退到用户以为卡死之前就该停住。
+ */
 function backoffQrPoll(base) {
   startQrPoll(Math.min((qrPollMs || base || 2000) * 2, QR_POLL_MAX_MS));
 }
@@ -4300,13 +4296,13 @@ function retryQrNow() {
   setTimeout(() => void qrPollOnce(), 0);
 }
 
-/** 让轮询跟着"现在屏幕上有没有一张**活的**码"走。
- *
- *  - 没有码 / 码过期 / 弹窗关着 ⇒ 停（不留一个偷偷打接口的定时器）；
- *  - 有活的码而定时器没跑 ⇒ 起（页面刷新、面板重启之后接着轮：
- *    会话是**落盘**的，手机扫的时候我们得在问服务端）。
- *
- *  ⚠ 间隔用读数给的那个（`qr.pollMs`）—— 界面不许自己写死一个数。 */
+/**
+ * 让轮询跟着"现在屏幕上有没有一张**活的**码"走。
+ * - 没有码 / 码过期 / 弹窗关着 ⇒ 停（不留一个偷偷打接口的定时器）；
+ * - 有活的码而定时器没跑 ⇒ 起（页面刷新、面板重启之后接着轮：
+ * 会话是**落盘**的，手机扫的时候插件需要轮询服务端）。
+ * 注意：间隔用读数给的那个（`qr.pollMs`）—— 界面不许自己写死一个数。
+ */
 function syncQrPoll(qr) {
   const live = !!qr && !qr.expired && !$('add-dialog').hidden;
   if (!live) {
@@ -4316,11 +4312,12 @@ function syncQrPoll(qr) {
   if (qrTimer === null) startQrPoll(qr.pollMs);
 }
 
-/** 轮询回来那一行字：**带倒计时**（剩余毫秒是服务端给的）。
- *
- *  ⚠ 没有倒计时的话，第一次轮询之后那句「· 剩 N 秒」就消失了 —— 而那一行是
- *  用户判断"这张码还活着吗"的唯一依据（画码时是 `renderLogin` 拼的同一句话，
- *  两处必须长得一样）。 */
+/**
+ * 轮询回来那一行字：**带倒计时**（剩余毫秒是服务端给的）。
+ * 注意：没有倒计时的话，第一次轮询之后那句「· 剩 N 秒」就消失了 —— 而那一行是
+ * 用户判断"这张码还活着吗"的唯一依据（画码时是 `renderLogin` 拼的同一句话，
+ * 两处必须长得一样）。
+ */
 function qrNoteText(r) {
   const note = r.note || '等手机扫码';
   if (typeof r.expiresInMs !== 'number') return note;
@@ -4336,7 +4333,7 @@ async function qrPollOnce() {
   try {
     const r = await api('/login/qr/poll', { method: 'POST', write: true });
     if (r.note || typeof r.expiresInMs === 'number') setText('qr-note', qrNoteText(r));
-    // ⚠ 只有 `stop` 才停。「还没扫到」是轮询期间**绝大多数**的响应，不是错误。
+    // 注意：只有 `stop` 才停。「还没扫到」是轮询期间**绝大多数**的响应，不是错误。
     if (r.stop) {
       stopQrPoll();
       if (r.ok && !r.account && r.note === undefined) return;
@@ -4360,10 +4357,10 @@ async function qrPollOnce() {
       resetQrPoll(r.pollMs);
     }
   } catch (err) {
-    // ⚠ 抛错（网络抖 / 面板忙 502「排队没轮到」）≠ 码死了：走 `r.retry` **同一条**
-    //   恢复路 —— 第一次立刻重问，连着失败才退避。直接 stop 的话，一次 502 就把
-    //   轮询杀掉：码还挂在屏上、倒计时还走着，手机扫了也没人去问服务端（F-145）。
-    //   真正该停的只有"弹窗关了"，上面那个守卫管着它。
+    // 注意：抛错（网络抖 / 面板忙 502「排队没轮到」）≠ 码死了：走 `r.retry` **同一条**
+    // 恢复路 —— 第一次立刻重问，连着失败才退避。直接 stop 的话，一次 502 就把
+    // 轮询杀掉：码还挂在屏上、倒计时还走着，手机扫了也没人去问服务端（F-145）。
+    // 真正该停的只有"弹窗关了"，上面那个守卫管着它。
     qrFailStreak += 1;
     if (qrFailStreak === 1) retryQrNow();
     else backoffQrPoll();
@@ -4377,23 +4374,23 @@ $('login-qr').addEventListener('click', (e) =>
     async () => {
       // 换方式要把另一种的会话清掉（否则两边同时"进行中"，界面不知道该显示哪个）
       await api('/login/cancel', { method: 'POST', write: true });
-      // ⚠ 形态**必须跟着这一次出码走**：它进码里的 `ver`，也决定后面轮询的请求头。
-      //   后端把它冻进会话，所以之后改界面上的选择动不到这张码（要换就重新出码）。
+      // 注意：形态**必须跟着这一次出码走**：它进码里的 `ver`，也决定后面轮询的请求头。
+      // 后端把它冻进会话，所以之后改界面上的选择动不到这张码（要换就重新出码）。
       const r = await api('/login/qr/start', {
         method: 'POST',
         write: true,
         body: { pcPlatform: addPc },
       });
       // 出码是纯本地拼接（不发上游），所以立刻把码画出来
-      // ⚠ 弹窗里页签的显隐统一由 `showAddTab` 管（原来这里是直接改
-      //   `pane-qr/pane-sms/pane-pwd` 的 `hidden` —— 那三个 id 现在不存在了）。
+      // 注意：弹窗里页签的显隐统一由 `showAddTab` 管（原来这里是直接改
+      // `pane-qr/pane-sms/pane-pwd` 的 `hidden` —— 那三个 id 现在不存在了）。
       showAddTab('qr');
       $('qr-box').innerHTML = r.svg || '';
       $('qr-box').hidden = false;
       setText('qr-note', r.note);
-      // ⚠ 出码之后**必须开始轮询**：手机扫码 → 在手机上确认 → 上游才把凭据给出来，
-      //   而"上游给出来了没有"只能靠我们自己去问。少了这一行，扫了也白扫（F-067）。
-      //   间隔用这一侧给的那个（`pollMs`），界面不写死。
+      // 注意：出码之后**必须开始轮询**：手机扫码 → 在手机上确认 → 上游才把凭据给出来，
+      // 而"上游给出来了没有"只能靠插件自身去问。少了这一行，扫了也白扫（F-067）。
+      // 间隔用这一侧给的那个（`pollMs`），界面不写死。
       startQrPoll(r.pollMs);
       return r;
     },
@@ -4401,10 +4398,10 @@ $('login-qr').addEventListener('click', (e) =>
   ),
 );
 
-// ⚠ 「获取验证码」这一个动作干两件事：**开会话**（`/login/sms/start`，纯本地）
-//   然后**发码**。用户看到的是一屏一个动作 —— 见 `requestCode` 的说明。
-// ⚠ 这一格是 <p-sms-code>（第 182 轮）：控件只管界面，点行内按钮派 `send`，
-//   发码请求在这里接（`sendCode`），倒计时也是控件自己的（startResend）。
+// 注意：「获取验证码」这一个动作干两件事：**开会话**（`/login/sms/start`，纯本地）
+// 然后**发码**。用户看到的是一屏一个动作 —— 见 `requestCode` 的说明。
+// 注意：这一格是 <p-sms-code>：控件只管界面，点行内按钮派 `send`，
+// 发码请求在这里接（`sendCode`），倒计时也是控件自己的（startResend）。
 $('sms-send').addEventListener('send', () => sendCode('sms'));
 
 $('sms-submit').addEventListener('click', (e) =>
@@ -4417,7 +4414,7 @@ $('sms-submit').addEventListener('click', (e) =>
         body: { code: $('sms-code').value.trim() },
       });
       if (r.account) {
-        // ⚠ 先关弹窗再提示：弹窗还开着的话，用户会以为"这一步还要我做什么"
+        // 注意：先关弹窗再提示：弹窗还开着的话，用户会以为"这一步还要插件执行什么"
         closeAddDialog();
         toast(`登录成功：${r.account.label}`);
         return r;
@@ -4436,16 +4433,16 @@ $('paste-submit').addEventListener('click', (e) =>
       if (!raw) throw new Error('先把凭据贴进来');
       const body = { op: 'add', auth: raw };
       // PC 端才带上形态（手机端带了后端也会丢掉）
-      // ⚠ 平台是**弹窗级**的（参考实现把它放在最上面，对全部页签生效）——
-      //   所以这里不再看"凭据那一栏有没有露出形态选择"，直接带上。
-      //   ⚠ 手机端（App）不存在 win/mac 之分，后端会按凭据里的前缀丢掉它。
+      // 注意：平台是**弹窗级**的（参考实现把它放在最上面，对全部页签生效）——
+      // 所以这里不再看"凭据那一栏有没有露出形态选择"，直接带上。
+      // 注意：手机端（App）不存在 win/mac 之分，后端会按凭据里的前缀丢掉它。
       body.pcPlatform = addPc;
       let r;
       try {
         r = await api('/accounts', { method: 'POST', write: true, body });
       } catch (err) {
-        // ⚠ 形态选择现在是**弹窗级**的（最上面那一排），所以这里的
-        //   `needPcPlatform` 不再是"把选择露出来"，而是**提示用户去上面选**。
+        // 注意：形态选择现在是**弹窗级**的（最上面那一排），所以这里的
+        // `needPcPlatform` 不再是"把选择露出来"，而是**提示用户去上面选**。
         if (err && err.data && err.data.needPcPlatform) {
           $('paste-note').textContent =
             '这条是 PC 端 —— 去上面「客户端形态」选一种（Windows / macOS），再点一次「存下」';
@@ -4462,14 +4459,14 @@ $('paste-submit').addEventListener('click', (e) =>
   ),
 );
 
-// ────────── 手机端（App 链路）──────────
+// 手机端（App 链路）──────────
 //
-// ⚠ 这一路的滑块与 PC **不是同一件事**（参考实现的注释）：
-//   两端 `NeedSlider` 名字一样，但 PC 是"取图 → 本地识别 → 重发"，
-//   而 App 真机是"开 WebView，短信由那个 H5 发"。
-//   我们这边两端都走"取图自己解"（参考实现的 App 那条也是），但**成功载荷的
-//   形状不同**：App 的 `data` 是密文字符串、要用**另一把钥匙**解。
-//   所以这里是三条独立的路由，不是把 PC 那套换个头。
+// 注意：这一路的滑块与 PC **不是同一件事**（参考实现的注释）：
+// 两端 `NeedSlider` 名字一样，但 PC 是"取图 → 本地识别 → 重发"，
+// 而 App 实际环境是"开 WebView，短信由那个 H5 发"。
+// 插件侧两端都走"取图自己解"（参考实现的 App 那条也是），但**成功载荷的
+// 形状不同**：App 的 `data` 是密文字符串、要用**另一把钥匙**解。
+// 所以这里是三条独立的路由，不是把 PC 那套换个头。
 
 $('app-send').addEventListener('send', () => sendCode('app'));
 
@@ -4493,19 +4490,19 @@ $('app-submit').addEventListener('click', (e) =>
   ),
 );
 
-// ⚠ 两个页签的验证码输入框要接上"实时反应"（只留数字 / 按 6 位开关「登录」 / 回车提交）。
-//   放在处理器都挂完之后：`wireCodeForm` 里会 `$()` 那几个按钮。
-//   （手机号那一格不需要接线：数字门禁、行内按钮、回车都在 <p-sms-code> 控件里。）
+// 注意：两个页签的验证码输入框要接上"实时反应"（只留数字 / 按 6 位开关「登录」 / 回车提交）。
+// 放在处理器都挂完之后：`wireCodeForm` 里会 `$()` 那几个按钮。
+// （手机号那一格不需要接线：数字门禁、行内按钮、回车都在 <p-sms-code> 控件里。）
 wireCodeForm('sms', $('sms-code'));
 wireCodeForm('app', $('app-code'));
 
-// ────────── 补回被误删的四个处理器（切片时把它们一起切掉了）──────────
+// 补回被误删的四个处理器（切片时把它们一起切掉了）──────────
 
 $('qr-cancel').addEventListener('click', (e) =>
   act(
     e.currentTarget,
     async () => {
-      // ⚠ 轮询必须**先停** —— 否则取消之后还在轮，界面会一边"已取消"一边被旧会话改掉。
+      // 注意：轮询必须**先停** —— 否则取消之后还在轮，界面会一边"已取消"一边被旧会话改掉。
       stopQrPoll();
       const r = await api('/login/cancel', { method: 'POST', write: true });
       $('qr-box').innerHTML = '';
@@ -4535,10 +4532,8 @@ $('pwd-submit').addEventListener('click', (e) =>
 
 // 「换一台设备」—— 本机设备指纹那一块**唯一**的动作（参考实现也只有一个）。
 //
-// ⚠ 这里原来还绑了第二个按钮「我的码一直扫不出来」（同一个动作、按症状命名）。
-//   理由是"用户的念头是症状、而动作叫「换一台设备」，名字对不上会来回翻"。
-//   用户圈出来之后删了：**复刻就是复刻** —— 多一个按钮就多一处"点哪个"的犹豫，
-//   而那正是这一版要消灭的东西。
+// 注意：这里原来还绑了第二个按钮「码一直扫不出来」（同一个动作、按症状命名）。
+// 该按钮已删除：**复刻就是复刻** —— 多一个按钮就多一处"点哪个"的犹豫，
 const resetDevice = (e) =>
   act(
     e.currentTarget,
@@ -4559,8 +4554,8 @@ $('acct-list').addEventListener('click', async (ev) => {
   const post = (body) => api('/accounts', { method: 'POST', write: true, body });
   try {
     if (ref) {
-      // ⚠ 这一条**不改当前选中的账号**：后端用 `scoped(store, id)` 作用在
-      //   指定账号上。老做法只能"先切过去再刷"，那会让用户莫名其妙的换号。
+      // 注意：这一条**不改当前选中的账号**：后端用 `scoped(store, id)` 作用在
+      // 指定账号上。老做法只能"先切过去再刷"，那会让用户莫名其妙的换号。
       const r = await post({ op: 'refresh', id: ref.dataset.accRefresh });
       toast(r.note || '凭据已刷新');
     } else if (ren) {
@@ -4581,7 +4576,7 @@ $('acct-list').addEventListener('click', async (ev) => {
       openAcctSettings(cfg.dataset.accSettings);
       return; // 弹窗自己会 load()，不走下面那一趟
     } else if (dis) {
-      const on = dis.dataset.on !== '1'; // 当前是启用 ⇒ 这次要停用
+      const on = dis.dataset.on !== '1';
       const r = await post({ op: 'disable', id: dis.dataset.accDisable, disabled: on });
       toast(r.note || (on ? '已停用' : '已启用'));
     } else {
@@ -4602,7 +4597,7 @@ $('acct-list').addEventListener('click', async (ev) => {
 });
 
 // 日常
-// ⚠ 不走 `act`：它会在触发后**立刻**说"跑完了"（面板那个接口是异步的）
+// 注意：不走 `act`：它会在触发后**立刻**说"跑完了"（面板那个接口是异步的）
 $('daily-run').addEventListener('click', (e) => runTaskAndWait('daily', e.currentTarget));
 $('daily-stop').addEventListener('click', (e) => stopRunning('daily', e.currentTarget));
 
@@ -4717,9 +4712,9 @@ $('live-claim').addEventListener('click', (e) =>
       if (!raw) throw new Error('先把口令贴进来');
       await api('/live/codes', { method: 'POST', write: true, body: { codes: raw } });
       const t0 = Date.now();
-      // ⚠ 拿住 `run_id`：兜底那条路是拿**浏览器的钟**去比面板记的毫秒时刻，
-      //   两边钟差 > 2 秒就永远匹配不上（F-144 同族）。`runTask` 回的
-      //   `{ok, run_id}` 直接按 id 取那一条，不存在"挑错/挑不到"。
+      // 注意：拿住 `run_id`：兜底那条路是拿**浏览器的钟**去比面板记的毫秒时刻，
+      // 两边钟差 > 2 秒就永远匹配不上（F-144 同族）。`runTask` 回的
+      // `{ok, run_id}` 直接按 id 取那一条，不存在"挑错/挑不到"。
       const queued = await runTask('live');
       toast('口令收下了 —— 它正在领');
       const one = await waitRun('mcloud-live', '直播', t0, null, queued && queued.run_id);
@@ -4728,7 +4723,6 @@ $('live-claim').addEventListener('click', (e) =>
         // 这里不清也不报"领完了" —— 报了就是假话。
         throw new Error('还在跑 —— 日志里能看到它走到哪了；口令会由这一趟自己收走');
       }
-      // 跑完再清**保存的**口令；输入框留着，用户能看到自己贴了什么。
       // 保存的旧口令不清会让下一次自动运行误判成“手动领取”。
       await api('/live/codes', { method: 'POST', write: true, body: { clear: true } });
       return null;
@@ -4773,11 +4767,11 @@ $('live-listen-save').addEventListener('click', (e) =>
   ),
 );
 
-// ⚠ 「设置」那一页的保存按钮（`cfg-save`）与「跑自检」（`selftest-run`）跟着那一页
-//   一起删了。自检那条**路由**还在（`/selftest`，e2e 与 `scripts/split_check.py`
-//   都在用它），只是不再有界面入口 —— 那是装机器的人该看的，不是用户。
+// 注意：「设置」那一页的保存按钮（`cfg-save`）与「跑自检」（`selftest-run`）跟着那一页
+// 一起删了。自检那条**路由**还在（`/selftest`，e2e 与 `scripts/split_check.py`
+// 都在用它），只是不再有界面入口 —— 那是装机器的人该看的，不是用户。
 
-// ── 兑换的两个时间参数 ──
+// 兑换的两个时间参数 ──
 /** 数字框左右加减：空值不猜（点减号保持空），点加号才从默认值开始。 */
 function stepNumber(btn) {
   const input = $(btn.dataset.stepFor);
@@ -4851,7 +4845,7 @@ $('ex-sched-list').addEventListener('click', async (ev) => {
 
 // 定时抢兑弹窗：入口是清单/关注行的「定时」。
 SELECT_HANDLERS['ex-plan-target'] = () => {
-  // ⚠ 名字 → prizeId 要自己查（`<p-select>` 只有 value/label，没有 `dataset`）
+  // 注意：名字 → prizeId 要自己查（`<p-select>` 只有 value/label，没有 `dataset`）
   const name = $('ex-plan-target').value;
   planDialogQuery = name;
   const hit = (exPicks || []).find((x) => x.name === name);
@@ -4875,10 +4869,10 @@ for (const id of ['ex-plan-cron', 'ex-plan-lead', 'ex-plan-lead-sec', 'ex-plan-m
   $(id).addEventListener('input', updatePlanPreview);
 }
 
-// ──────────────────────────────────────────────────────────── 起手
+// 起手
 
-// 打开页面先画一次。⚠ **不自动轮询** —— 读数只在动作之后刷新。
-// 自动轮询会让「我点了一下」和「它自己变了」分不清，而且这个页面在 iframe 里，
+// 打开页面先画一次。注意：**不自动轮询** —— 读数只在动作之后刷新。
+// 自动轮询会让「插件点了一下」和「它自己变了」分不清，而且这个页面在 iframe 里，
 // 没人看的时候不该一直打接口。
 //
 // 「今日AI豆」那一格**不塞进 `load()`** —— 它每次点都要打移动云盘，见上面 `renderData`

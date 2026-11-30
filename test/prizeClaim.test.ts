@@ -1,12 +1,12 @@
 // 领奖链（`National_Getprize`）—— 对着 2026-10-31 的实拍核。
 //
 // 守的是那些"照直觉会写错"的地方：
-//   · 列表用**旧口**（`prizeApi/checkPrize/getUserPrizeLogPageV2`），`oId` 是大写 I；
-//   · 只有 `flag === 1` 才进列表；`flag=2/10` 不进（含义未解的那档不猜）；
-//   · 同一件奖品中两次 = 两条记录（**按 oId 去重，不能按 prizeId**）；
-//   · 滑块算不出来**不发** `sendPrizeSms`（发出去只会白耗一次题面）；
-//   · 验证码除 `1028/1029` 外一律 `MD5`；`deviceId` 必填、`isdeviceid: true` 只在这一枪；
-//   · 领成功要把缓存里那一件摘掉（界面不重打上游就能看到少一件）。
+// · 列表用**旧口**（`prizeApi/checkPrize/getUserPrizeLogPageV2`），`oId` 是大写 I；
+// · 只有 `flag === 1` 才进列表；`flag=2/10` 不进（含义未解的那档不猜）；
+// · 同一件奖品中两次 = 两条记录（**按 oId 去重，不能按 prizeId**）；
+// · 滑块算不出来**不发** `sendPrizeSms`（发出去只会白耗一次题面）；
+// · 验证码除 `1028/1029` 外一律 `MD5`；`deviceId` 必填、`isdeviceid: true` 只在这一枪；
+// · 领成功要把缓存里那一件摘掉（界面不重打上游就能看到少一件）。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -56,7 +56,7 @@ const PICTURE_B64 = readFileSync(
   'utf8',
 ).trim();
 
-function setup(label = '138***8000'): { store: Store; one: Store; acctId: string } {
+function setup(label = '138****3800'): { store: Store; one: Store; acctId: string } {
   const store = memStore();
   store.ensureSchema();
   const { account } = upsertAccount(
@@ -67,7 +67,7 @@ function setup(label = '138***8000'): { store: Store; one: Store; acctId: string
   );
   const one = scoped(rawStoreOf(store), account.id);
   saveSession(one, { cookie: 'c=1', jwt: JWT, deviceId: DEVICE, savedAt: NOW }, NOW);
-  // 票设成"刚换的"：别让 `withTokenGate` 真去走四步换票（这里测的不是那条链）
+  // 票设成"刚换的"：别让 `withTokenGate` 真去走四步换票（这里测的不是该链路）
   one.setState(
     jwtKey(one),
     JSON.stringify({ at: new Date().toISOString(), jwt: JWT, referer: '', fingerprint: 'f' }),
@@ -82,7 +82,7 @@ interface Resp {
   raw?: string;
 }
 
-/** 按路径分派的 transport；`seen` 里留着我们发出去的请求，给断言用。 */
+/** 按路径分派的 transport；`seen` 里留着插件发出的请求，给断言用。 */
 function makeTransport(
   route: (req: BuiltRequest, path: string) => Resp | undefined,
   seen: BuiltRequest[] = [],
@@ -109,7 +109,7 @@ const rec = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   marketname: '全网算力大作战',
   marketid: 'National_TokenPK',
   expireTime: '2026-10-31T23:59:59.000+08:00',
-  servNumber: '138***8000',
+  servNumber: '138****3800',
   ...over,
 });
 
@@ -144,13 +144,13 @@ function itemOf(over: Partial<PrizeItem> = {}): PrizeItem {
     marketId: 'National_TokenPK',
     expireAt: '2026-10-31T23:59:59.000+08:00',
     insertedAt: '2026.10.24',
-    phone: '138***8000',
+    phone: '138****3800',
     claimable: true,
     ...over,
   };
 }
 
-// ══════════════════════════ 列表 ══════════════════════════
+// 列表
 
 test('列表：只收 flag=1，oId 大写/oid 小写都认，按到期时间排', async () => {
   const { one } = setup();
@@ -179,7 +179,7 @@ test('列表：只收 flag=1，oId 大写/oid 小写都认，按到期时间排'
   assert.equal(seen.length, 1);
   assert.match(seen[0]!.url, /currPage=1&pageSize=100$/);
   assert.equal(seen[0]!.headers['jwttoken'], JWT);
-  // ⚠ `isdeviceid` 只有 accept 那一枪带（实拍逐接口如此）—— 列表也不许带
+  // 注意：`isdeviceid` 只有 accept 那一枪带（实拍逐接口如此）—— 列表也不许带
   assert.equal(seen[0]!.headers['isdeviceid'], undefined);
   assert.equal(seen[0]!.headers['activityid'], 'National_Getprize');
   assert.match(String(seen[0]!.headers['Referer']), /path=getPrize/);
@@ -238,9 +238,9 @@ test('列表：翻到上限还没到底 ⇒ hasMore（不静默截断）', async
   assert.equal(r.totalCount, 500);
 });
 
-// ══════════════════════════ 第一段：详情 → 滑块 → 发码 ══════════════════════════
+// 第一段：详情 → 滑块 → 发码
 
-/** 一条能跑通"发码"的 transport。`smsCode` 可覆盖成 514 之类。 */
+/** 一条能成功执行"发码"的 transport。`smsCode` 可覆盖成 514 之类。 */
 function okClaimTransport(opts: {
   detail?: Record<string, unknown>;
   smsCode?: number;
@@ -288,12 +288,12 @@ test('发码：详情/滑块/发短信三枪的形状与顺序；offset 是本�
   const r = await startPrizeClaim(
     depsOf(one, okClaimTransport({ seen }), clock),
     itemOf(),
-    '138***8000',
+    '138****3800',
   );
   assert.equal(r.ok, true, r.note);
   assert.equal(r.offset, 282);
   assert.equal(r.prizetype, '1035');
-  assert.match(r.note, /验证码已发到 138\*{3}8000/);
+  assert.match(r.note, /验证码已发到 138\*{4}3800/);
 
   assert.equal(seen.length, 3);
   assert.match(
@@ -307,7 +307,7 @@ test('发码：详情/滑块/发短信三枪的形状与顺序；offset 是本�
     app: 0,
   });
   assert.equal(seen[2]!.headers['content-type'], 'application/json');
-  // ⚠ `isdeviceid` 只有 accept 那一枪带（实拍逐接口如此）—— 这三枪都不许带
+  // 注意：`isdeviceid` 只有 accept 那一枪带（实拍逐接口如此）—— 这三枪都不许带
   for (const r of seen) assert.equal(r.headers['isdeviceid'], undefined, `不该带 isdeviceid：${r.url}`);
 
   const st = loadClaimState(one);
@@ -383,7 +383,7 @@ test('发码：会话缺 deviceId 时也能发码（确认那一步才需要它�
   assert.match(r.note, /deviceId|设备指纹/);
 });
 
-// ══════════════════════════ 第二段：确认领取 ══════════════════════════
+// 第二段：确认领取
 
 function withPendingClaim(one: Store, over: Record<string, unknown> = {}): void {
   one.setState(
@@ -393,7 +393,7 @@ function withPendingClaim(one: Store, over: Record<string, unknown> = {}): void 
       prizeId: 260907019,
       marketId: 'National_TokenPK',
       name: '0.41元支付宝话费红包',
-      phone: '138***8000',
+      phone: '138****3800',
       prizetype: '1035',
       sentAtMs: Date.parse(NOW),
       ...over,
@@ -584,10 +584,10 @@ test('详情阶段撞到过期/抢光 ⇒ 从列表缓存里摘掉（别每次�
 });
 
 test('手机号自己再脱敏：上游哪天改成明文也不会把完整号显示出来', async () => {
-  assert.equal(maskPhoneLike('15912345678'), '1****5678');
-  assert.equal(maskPhoneLike('159-1234-5678'), '1****5678');
-  assert.equal(maskPhoneLike('+86 15912345678'), '1****5678');
-  assert.equal(maskPhoneLike('138***8000'), '138***8000');
+  assert.equal(maskPhoneLike('13800013800'), '1****3800');
+  assert.equal(maskPhoneLike('199-0000-0000'), '1****0000');
+  assert.equal(maskPhoneLike('+86 13800013800'), '1****3800');
+  assert.equal(maskPhoneLike('138****3800'), '138****3800');
   assert.equal(maskPhoneLike(''), undefined);
   assert.equal(maskPhoneLike(undefined), undefined);
 });
@@ -599,7 +599,7 @@ test('码表：未实拍的那些只做查表，不要静默当成功', async ()
   assert.match(prizeCodeText(123456, '自定义'), /123456/);
 });
 
-// ══════════════════════════ 路由：整条链 ══════════════════════════
+// 路由：整条链
 
 test('路由：列表 → 发码 → 确认 → 列表（缓存已摘掉那一件）', async () => {
   const { store, one, acctId } = setup();
@@ -656,7 +656,7 @@ test('路由：列表 → 发码 → 确认 → 列表（缓存已摘掉那一�
   assert.equal(first.pending, 2);
   assert.equal(first.cached, false);
   assert.equal(first.account?.id, acctId);
-  assert.equal(first.items[0]!.phone, '138***8000');
+  assert.equal(first.items[0]!.phone, '138****3800');
   // 凭据不回显
   const text = JSON.stringify(first);
   assert.equal(text.includes(JWT), false, '列表不许回显 jwttoken');
@@ -755,7 +755,7 @@ test('路由：claim/confirm 缺参数 → 400；缓存里没有这一件 → 40
 
 
 test('路由：账号标签是完整手机号时，领奖响应与日志都脱敏', async () => {
-  const { store, acctId } = setup('15900000000');
+  const { store, acctId } = setup('19900000000');
   const logs: string[] = [];
   const transport = makeTransport((_req, path) => {
     if (path.endsWith('/getUserPrizeLogPageV2')) return { body: listBody([rec()]) };
@@ -790,14 +790,14 @@ test('路由：账号标签是完整手机号时，领奖响应与日志都脱�
     (await claim.handler({ body: JSON.stringify({ account: acctId, oid: '1280973030' }) })).body,
   ) as { ok: boolean };
   assert.equal(r.ok, true, 'claim 应当成功');
-  assert.ok(!logs.join('\n').includes('15900000000'), `日志里不许出现完整手机号：${logs.join(' | ')}`);
+  assert.ok(!logs.join('\n').includes('19900000000'), `日志里不许出现完整手机号：${logs.join(' | ')}`);
 });
 
 
 test('ensurePrizeToken：没有可换票的原生凭据时不拦（手工贴的会话只有 jwttoken）', async () => {
   const store = memStore();
   store.ensureSchema();
-  // ⚠ 故意不建账号：`loadAuthRaw` 为空 —— 但会话里有一张 jwttoken，可能还能用
+  // 注意：故意不建账号：`loadAuthRaw` 为空 —— 但会话里有一张 jwttoken，可能还能用
   saveSession(store, { cookie: 'c=1', jwt: JWT, deviceId: DEVICE, savedAt: NOW }, NOW);
   const r = await ensurePrizeToken({
     store,
@@ -809,10 +809,10 @@ test('ensurePrizeToken：没有可换票的原生凭据时不拦（手工贴的�
   assert.equal(r.ok, true, '没有换票凭据时不该在本地点拦下');
 });
 
-// ══════════════════════════ 不串号（R8）══════════════════════════
+// 不串号（R8）══════════════════════════
 
 test('⚠ 奖品请求的账号绑定由 `transportForStore` 负责（`sendOnce` 不再自己塞票）', async () => {
-  // 2026-11-27 改成结构性方案：`sendOnce` 只管"发"，账号头由绑死账号的 transport 处理。
+  // 改成结构性方案：`sendOnce` 只管"发"，账号头由绑死账号的 transport 处理。
   // 串号的判据集中在 `noCrossAccount.test.ts`（清票 + 闸门 + 两个 transport 工厂）。
   const src = readFileSync('src/mcloud/tasks/prizeClaim.ts', 'utf8');
   assert.equal(

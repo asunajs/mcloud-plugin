@@ -1,9 +1,9 @@
 // AES-128-CBC/PKCS7 —— 对着 **Node 的 openssl 实现** + **FIPS-197 官方向量**双重对拍。
 //
 // 为什么要双重：
-//   · FIPS-197 那条是**单块**的已知答案（`69c4e0d8…`），它验的是"轮函数对不对"；
-//   · Node 那条验的是**模式与填充对不对**（CBC 链接、PKCS7 补块）。
-//   两个都过才算对 —— 只对得上其中一个，通常说明另一个地方错了。
+// · FIPS-197 那条是**单块**的已知答案（`69c4e0d8…`），它验的是"轮函数对不对"；
+// · Node 那条验的是**模式与填充对不对**（CBC 链接、PKCS7 补块）。
+// 两个都过才算对 —— 只对得上其中一个，通常说明另一个地方错了。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -81,8 +81,8 @@ test('`aesEncryptCompatHex`：输出是 hex、长度 = 补齐后字节数 × 2',
   const out = aesEncryptCompatHex('0123456789abcdef', 'x');
   assert.match(out, /^[0-9a-f]{32}$/, '1 字节明文 ⇒ 补成 16 字节 ⇒ 32 个 hex 字符');
   // 64 字节正好是块长整数倍 ⇒ **仍要补一整块** ⇒ 80 字节 ⇒ 160 个 hex 字符。
-  // （我第一版把这里写成 96 —— 错在"整数倍就不用补"的直觉上，而那条直觉
-  //   正是上面 PKCS7 那条测试专门钉住的东西。）
+  // （早期实现把这里写成 96 —— 错在"整数倍就不用补"的直觉上，而那条直觉
+  // 正是上面 PKCS7 那条测试专门钉住的东西。）
   assert.equal(aesEncryptCompatHex('0123456789abcdef', 'x'.repeat(64)).length, 160);
 });
 
@@ -104,11 +104,11 @@ test('`bytes(n, start)` 那个小工具本身别写错（它被上面几条当�
   assert.equal(toHex(bytes(4, 0xfe)), 'feff0001');
 });
 
-// ══════════════════════════════ 解密那半 ══════════════════════════════
+// 解密那半
 //
 // 加密那半生产链路才用（smid 上报是单向的）。解密这半是**登录链路**要的：
-//   · 滑块缺口坐标（`data.puzzleLeft` = `base64(IV ‖ AES-128-CBC/PKCS7)`）
-//   · 登录成功响应里 `data` 的 `userInfo`（AES-128-**ECB**/PKCS7，hex 密文）
+// · 滑块缺口坐标（`data.puzzleLeft` = `base64(IV ‖ AES-128-CBC/PKCS7)`）
+// · 登录成功响应里 `data` 的 `userInfo`（AES-128-**ECB**/PKCS7，hex 密文）
 //
 // 两条独立的用途，所以各自都要对拍 —— 只测一条会漏掉另一条的**模式**错误
 // （ECB 写成 CBC 时，单块输入的结果**完全一样**，只有多块才暴露）。
@@ -126,10 +126,11 @@ import {
   pkcs7Unpad,
 } from '../src/crypto/aes.ts';
 
-/** 逆 S 盒必须是正向那张的**逆排列**。
- *
- *  这是"不抄第二张表"换来的断言：抄表时这条是自证的（你抄的就是它），
- *  求逆时它是**真的在验**（算错一个元素这条就红）。 */
+/**
+ * 逆 S 盒必须是正向那张的**逆排列**。
+ * 这是"不抄第二张表"换来的断言：抄表时这条是自证的（调用方抄的就是它），
+ * 求逆时它是**真的在验**（算错一个元素这条就红）。
+ */
 test('逆 S 盒是正向 S 盒的逆排列（不抄第二张表的理由）', async () => {
   for (let a = 0; a < 256; a += 1) {
     assert.equal(INV_SBOX[SBOX_FOR_TEST[a]!], a, `INV_SBOX 与 SBOX 在 ${a} 处对不上`);
@@ -198,7 +199,7 @@ test('**主线**：CBC 解密与 Node 的 aes-128-cbc 逐字节一致', async ()
   const msg = utf8('滑块缺口坐标 461 —— 混点非 ASCII，验字节而不是字符');
   const padded = pkcs7Pad(msg, 16);
 
-  // Node 那边加密，我们这边解
+  // Node 那边加密，插件侧解
   const c = createCipheriv('aes-128-cbc', key, iv);
   c.setAutoPadding(false);
   const ct = new Uint8Array(Buffer.concat([c.update(Buffer.from(padded)), c.final()]));
@@ -208,19 +209,19 @@ test('**主线**：CBC 解密与 Node 的 aes-128-cbc 逐字节一致', async ()
     'CBC 解密与 openssl 对不上',
   );
 
-  // 我们这边加密，Node 那边解（双向，防止"两边错得一样"）
+  // 插件侧加密，Node 那边解（双向，防止"两边错得一样"）
   const ours = aes128CbcEncrypt(key, iv, padded);
   const d = createDecipheriv('aes-128-cbc', key, iv);
   d.setAutoPadding(false);
   const back = Buffer.concat([d.update(Buffer.from(ours)), d.final()]);
-  assert.equal(toHex(new Uint8Array(back)), toHex(padded), '我们的密文 openssl 解不开');
+  assert.equal(toHex(new Uint8Array(back)), toHex(padded), '该密文 openssl 解不开');
 });
 
 test('**ECB 与 CBC 在多块时结果不同**（模式用错必被发现）', async () => {
   const key = bytes(16, 5);
   const iv = bytes(16, 6);
-  // ⚠ 两个**相同**的明文块：ECB 下密文两块相同，CBC 下不同。
-  //   这正是"ECB 写成 CBC"唯一会暴露的场合 —— 单块输入两者结果一样。
+  // 注意：两个**相同**的明文块：ECB 下密文两块相同，CBC 下不同。
+  // 这正是"ECB 写成 CBC"唯一会暴露的场合 —— 单块输入两者结果一样。
   const padded = new Uint8Array(32);
   padded.set(bytes(16, 42), 0);
   padded.set(bytes(16, 42), 16);
@@ -240,7 +241,7 @@ test('**ECB 与 CBC 在多块时结果不同**（模式用错必被发现）', a
 
 test('`aesEcbPkcs7DecryptHex`：hex 进、明文出（登录 userInfo 那条路）', async () => {
   const key = 'qPqDw263XgFgL3u8'; // 生产密钥（客户端 decryptByAes）
-  const msg = utf8('{"userInfo":{"msisdn":"13800000000"}}');
+  const msg = utf8('{"userInfo":{"msisdn":"13800013800"}}');
   // 用 Node 的 ECB 造密文
   const c = createCipheriv('aes-128-ecb', fitKey16(key), null);
   const ct = Buffer.concat([c.update(Buffer.from(msg)), c.final()]);

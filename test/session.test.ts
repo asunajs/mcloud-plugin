@@ -1,8 +1,8 @@
 // 会话层测试：解析、归一化、脱敏、体检、以及路由接口。
 //
 // 两条是**安全断言**，不是功能断言：
-//   ① `sessionStatus()` 的返回值里不能出现凭据原文（它会被接口回显）
-//   ② `redact()` 对短凭据也不能吐出内容（短到一定程度，前 4 位就是全部）
+// ① `sessionStatus()` 的返回值里不能出现凭据原文（它会被接口回显）
+// ② `redact()` 对短凭据也不能吐出内容（短到一定程度，前 4 位就是全部）
 // 这两条如果松了，表现是「凭据悄悄出现在界面/日志里」，而且没人会立刻发现。
 
 import { test } from 'node:test';
@@ -148,15 +148,15 @@ test('体检：发出去的请求形状正确，成功与失败都记录在案',
 
   const req = sent as unknown as { url: string; method: string; headers: Record<string, string>; body?: string };
   assert.ok(req, '应当发过一次请求');
-  // 精确到 query：`infoV3` 是 **GET + ?client=app**（我把 POST 写错过，真面板回了 405）——
-  // 所以这里连 query 一起钉住，免得哪天被"顺手"改回 POST
+  // 精确到 query：`infoV3` 是 **GET + ?client=app**（POST 写错过，真面板回了 405）——
+  // 所以这里连 query 一起钉住，免得哪天被"同时"改回 POST
   assert.equal(req.url, 'https://m.mcloud.139.com/ycloud/signin/page/infoV3?client=app');
   assert.equal(req.method, 'GET');
   assert.equal(req.body, undefined, 'GET 不该有 body');
   assert.equal(req.headers.jwttoken, 'J', '体检也要带凭据');
   assert.equal(req.headers.cookie, COOKIE);
   assert.equal(req.headers.deviceid, 'D');
-  // 原实现这一口也是 `showloading: "true"` —— 我第一版按「体检应该安静点」写成 '0'，
+  // 原实现这一口也是 `showloading: "true"` —— 早期实现按「体检应该安静点」写成 '0'，
   // 那是脑补，不是事实（同族错误见 h5.ts 的 EP_METHOD 表那段注释）
   assert.equal(req.headers.showloading, SHOW_LOADING);
   // 签名自洽：用发出去的值重算
@@ -169,7 +169,7 @@ test('体检：发出去的请求形状正确，成功与失败都记录在案',
   assert.equal(check.ok, true);
   assert.equal(check.at, NOW);
 
-  // 上游说凭据过期 → 记为失效，并把上游原话留在 note 里
+  // 上游说凭据过期 → 记为失效，并把上游原始文本留在 note 里
   const bad = await verifySession({
     store,
     transport: async () => ({ status: 200, headers: {}, body: '{"code":4001,"msg":"登录已过期"}' }),
@@ -258,15 +258,15 @@ test('路由：状态不回显凭据、导入后立刻真验、坏输入 400、�
   assert.equal(t.lastTaskList.value.total, 3);
   assert.deepEqual(t.lastErrorByTask, {}, '没有失败时是空对象');
 
-  // ⚠️ 这条是**真断言**：先写一条失败原因，接口必须把它读出来 ——
-  // 如果接口不返回这个字段（我第一版就是这样），上面那句 deepEqual({}) 会**永远通过**，
+  // 注意：这条是**真断言**：先写一条失败原因，接口必须把它读出来 ——
+  // 如果接口不返回这个字段（早期实现曾因此出错），上面那句 deepEqual({}) 会**永远通过**，
   // 等于没测。负向验证：往 state 里塞一条，必须出现在结果里。
   store.setState('mcloud.last_error.prizes', 'code=90001 未登录 @ ' + NOW, NOW);
   const t2 = JSON.parse((await call('GET', '/plugins/mcloud/api/tasks')).body);
   assert.match(t2.lastErrorByTask.prizes ?? '', /90001/);
 });
 
-// ══════════════════ 会话按账号分（F-049）══════════════════
+// 会话按账号分（F-049）══════════════════
 
 test('⚠ 多账号：会话不能串（A 的任务不能读到 B 的票）', async () => {
   // # 这是 F-048 的**上一层**
@@ -275,13 +275,13 @@ test('⚠ 多账号：会话不能串（A 的任务不能读到 B 的票）', as
   // 是 `loadSession`，而它原来读的是 `SESSION_KEY = 'mcloud.session'` ——
   // **一个全局槽位**。所以：
   //
-  //     账号 A 换票  →  saveSession({jwt: A 的票})
-  //     账号 B 换票  →  saveSession({jwt: B 的票})   ← **A 那张被覆盖**
-  //     账号 A 的任务 →  读会话 ⇒ 带的是 **B 的票**
+  // 账号 A 换票 → saveSession({jwt: A 的票})
+  // 账号 B 换票 → saveSession({jwt: B 的票}) ← **A 那张被覆盖**
+  // 账号 A 的任务 → 读会话 ⇒ 带的是 **B 的票**
   //
-  // ⚠ 这一层的症状比 F-048 **更难查**：F-048 是"B 根本不换票"（看得出来）；
-  //   这一层是"两个账号都换了、票都对、但请求以对方的身份发出去"，
-  //   而且**只在"一趟跑两个账号"时才出现** —— 单账号测不出来。
+  // 注意：这一层的症状比 F-048 **更难查**：F-048 是"B 根本不换票"（看得出来）；
+  // 这一层是"两个账号都换了、票都对、但请求以对方的身份发出去"，
+  // 而且**只在"一趟跑两个账号"时才出现** —— 单账号测不出来。
   const store = memStore();
   store.ensureSchema();
   const A = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2VuQQ==';
@@ -296,7 +296,7 @@ test('⚠ 多账号：会话不能串（A 的任务不能读到 B 的票）', as
 
   assert.equal(loadSession(store)?.jwt, 'JWT-B', 'B 读到自己那张');
 
-  // ⚠ 切回 A —— A 那张**必须还在**
+  // 注意：切回 A —— A 那张**必须还在**
   selectAccount(store, idOf(A), NOW);
   assert.equal(
     loadSession(store)?.jwt,
@@ -304,11 +304,11 @@ test('⚠ 多账号：会话不能串（A 的任务不能读到 B 的票）', as
     '⚠ A 的会话被 B 覆盖了 ⇒ A 会以 B 的身份发请求',
   );
 
-  // ⚠ 两边的**键名是同一个**（都是 `SESSION_KEY`）—— 分账号靠的是
-  //   `scoped()` 把袋名加进去，而不是靠调用方拼不同的键。
-  //   所以这里断言的是**效果**不同，而不是键名不同。
-  //   （曾经这里有 `sessionKey(store)`，它按账号拼键 —— 那要求每个调用点都记得用，
-  //    而"记得"是纪律不是结构；现在删掉了。）
+  // 注意：两边的**键名是同一个**（都是 `SESSION_KEY`）—— 分账号靠的是
+  // `scoped()` 把袋名加进去，而不是靠调用方拼不同的键。
+  // 所以这里断言的是**效果**不同，而不是键名不同。
+  // （曾经这里有 `sessionKey(store)`，它按账号拼键 —— 那要求每个调用点都记得用，
+  // 而"记得"是纪律不是结构；现在删掉了。）
   selectAccount(store, idOf(A), NOW);
   const va = loadSession(store)?.jwt;
   selectAccount(store, idOf(B), NOW);
@@ -330,7 +330,6 @@ test('单账号那套（没有账号列表）仍然用**裸键**，老数据照�
 test('⚠ 切账号**不会**把会话漏到新账号名下', async () => {
   // 反方向的错：如果实现成"读不到就回落到裸键"，那么切到一个新账号时
   // 会读到**上一个账号**的会话 —— 同样是串身份，而且更隐蔽
-  // （因为"有会话"看起来是正常的）。
   const store = memStore();
   store.ensureSchema();
   const A = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2VuQQ==';
@@ -347,13 +346,13 @@ test('⚠ 切账号**不会**把会话漏到新账号名下', async () => {
   assert.equal(loadSession(store)?.jwt, 'LEGACY', '清掉当前账号 ⇒ 才回落');
 });
 
-// ══════════════ 其它按账号的状态键（F-050）══════════════
+// 其它按账号的状态键（F-050）══════════════
 
 test('⚠ 多账号：「今天跑完了」的标记不能是全局的（否则第二个账号被整个跳过）', async () => {
   // 这是 F-049 的**同一个类**，但后果更直接：
   //
-  //     账号 A 跑完日常 → 落 `done_date = 今天`
-  //     账号 B 的日常   → 看到"今天跑过了" ⇒ **整个被跳过**
+  // 账号 A 跑完日常 → 落 `done_date = 今天`
+  // 账号 B 的日常 → 看到"今天跑过了" ⇒ **整个被跳过**
   //
   // 也就是**第二个账号的日常一次都不跑**，而界面显示"今天已完成"（看着是对的）。
   const store = memStore();

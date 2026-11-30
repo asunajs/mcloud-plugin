@@ -2,13 +2,13 @@
 // 注册任务 → 写完自己那张卡片。
 //
 // 为什么值得收成一个函数：这五步在三个入口里各写了一遍，而**顺序是有讲究的** ——
-//   · 预算要在 `syncConfigToState` **之后**算（面板上改的值就在那里并进 state，
-//     先算就永远是上一次的旧值，「改了预算要重载才生效」那种怪毛病）
-//   · 卡片摘要/未就绪要在 `defineTask` **之后**写（面板的 `register_cron` 只收
-//     params/lead_ms，opts 里的 summary/blockers 它不认）
+// · 预算要在 `syncConfigToState` **之后**算（面板上改的值就在那里并进 state，
+// 先算就永远是上一次的旧值，「改了预算要重载才生效」那种怪毛病）
+// · 卡片摘要/未就绪要在 `defineTask` **之后**写（面板的 `register_cron` 只收
+// params/lead_ms，opts 里的 summary/blockers 它不认）
 // 顺序写错不会报错，只会静默地不生效。收成一处之后，"三条任务的开场"只有一种写法。
 //
-// ⚠ 这一层是**入口层**：可以 import host/panel（宿主存在），所以不进 src/app/（R3 拦）。
+// 注意：这一层是**入口层**：可以 import host/panel（宿主存在），所以不进 src/app/（R3 拦）。
 
 import { defineTask } from '../host/panel/index.ts';
 import type { Store } from '../store/types.ts';
@@ -62,7 +62,7 @@ function resolve<T>(v: T | ((store: Store) => T), store: Store): T {
 export async function registerTask(spec: TaskRegistration): Promise<TaskRunCtx> {
   const store = await makeStore(spec.plugin);
   const transport = makeTransport(LONG_REQUEST_TIMEOUT_MS);
-  // ⚠ 必须在算预算**之前**：面板「插件配置」里那几格就是在这一步并进 state 的。
+  // 注意：必须在算预算**之前**：面板「插件配置」里那几格就是在这一步并进 state 的。
   // 用户配置在 `makeStore` 里已经统一好了（`ensureUnifiedConfig`），这里不用再做一次。
   spec.prepare?.(store);
   const budgetMs = resolve(spec.budgetMs, store);

@@ -11,7 +11,6 @@
 // # 10 个渠道
 //
 // | id | 名字 | 要什么 |
-// |---|---|---|
 // | `pushplus` | pushplus | token |
 // | `serverChan` | Server酱 | token |
 // | `workWeixin` | 企业微信推送 | corpid + corpsecret + agentid（**两步**：先换 token） |
@@ -27,28 +26,28 @@
 //
 // 1. **钉钉正文前面有个前导空格**（`" {title}\n\n{text}"`）—— TS 原文。
 // 2. **Server酱的 `desp` 里每个换行翻倍**（`\n` → `\n\n`）—— TS 的
-//    `text.replace(/\n/g, "\n\n")`。
+// `text.replace(/\n/g, "\n\n")`。
 // 3. **Telegram 的 `chat_id` / `disable_web_page_preview` 是 snake_case**，
-//    而同一个配置里 `apiHost` 是 camelCase —— 混用的。跟着"统一成一种"改，
-//    表现是这两个字段**永远读不到**（被收进 extra），于是"缺 chat_id"的跳过
-//    分支被误触发。
+// 而同一个配置里 `apiHost` 是 camelCase —— 混用的。跟着"统一成一种"改，
+// 表现是这两个字段**永远读不到**（被收进 extra），于是"缺 chat_id"的跳过
+// 分支被误触发。
 
 import { hmacSha256 } from '../crypto/hmac.ts';
 import { toBase64, utf8 } from '../crypto/bytes.ts';
 import type { BuiltRequest } from './h5.ts';
 
-/** 每个渠道请求的超时（毫秒）。**与参考实现同值**。
- *
- *  ⚠ 这个值**只能当文档看**：面板的 `BuiltRequest` 没有逐请求超时这个字段
- *  （超时在 **transport** 那一层定，见 `entries/shared.ts` 的 `makeTransport`）。
- *  所以推送走的是**长超时那条 transport**（20 秒）——
- *  用默认那条（1.5 秒）的话，稍慢的渠道会被判成失败，而"失败"看起来像渠道配错了。
- *
- *  这也意味着**推送请求的超时比执行预算可能还长**：别把推送放进需要毫秒精度的
- *  任务里（兑换那条链）。它挂在「一次运行结束」上，跑得慢没关系。 */
+/**
+ * 每个渠道请求的超时（毫秒）。**与参考实现同值**。
+ * 注意：这个值**只能当文档看**：面板的 `BuiltRequest` 没有逐请求超时这个字段
+ * （超时在 **transport** 那一层定，见 `entries/shared.ts` 的 `makeTransport`）。
+ * 所以推送走的是**长超时那条 transport**（20 秒）——
+ * 用默认那条（1.5 秒）的话，稍慢的渠道会被判成失败，而"失败"看起来像渠道配错了。
+ * 这也意味着**推送请求的超时比执行预算可能还长**：别把推送放进需要毫秒精度的
+ * 任务里（兑换该链路）。它挂在「一次运行结束」上，跑得慢没关系。
+ */
 export const PUSH_TIMEOUT_MS = 10_000;
 
-// ══════════════════════════════ 渠道 ══════════════════════════════
+// 渠道
 
 export type PushChannel =
   | 'pushplus'
@@ -90,7 +89,7 @@ export const CHANNEL_LABELS: Record<PushChannel, string> = {
   customPost: '自定义消息',
 };
 
-// ══════════════════════════════ 配置 ══════════════════════════════
+// 配置
 
 /** 只有一个 token 的渠道（pushplus / Server酱）。 */
 export interface TokenConfig {
@@ -117,9 +116,9 @@ export interface WorkWeixinBotConfig {
 export interface TgBotConfig {
   apiHost?: string;
   token: string;
-  /** ⚠ snake_case（见文件头第 3 条）。 */
+  /** 注意：snake_case（见文件头第 3 条）。 */
   chat_id?: unknown;
-  /** ⚠ snake_case。 */
+  /** 注意：snake_case。 */
   disable_web_page_preview?: boolean;
   proxy?: string;
   extra?: Record<string, unknown>;
@@ -184,12 +183,13 @@ export interface PushConfig {
 /** 默认标题（参考实现里 `default_title`）。 */
 export const DEFAULT_TITLE = '云盘任务';
 
-// ══════════════════════════════ 编码小工具 ══════════════════════════════
+// 编码小工具
 
-/** `encodeURIComponent` 的等价物。
- *
- *  ⚠ **不能**用 `URLSearchParams`：它把空格编成 `+`，而 `encodeURIComponent`
- *  编成 `%20`。钉钉的签名进查询串时这个差别会让签名对不上（服务端算的是 `%20`）。 */
+/**
+ * `encodeURIComponent` 的等价物。
+ * 注意：**不能**用 `URLSearchParams`：它把空格编成 `+`，而 `encodeURIComponent`
+ * 编成 `%20`。钉钉的签名进查询串时这个差别会让签名对不上（服务端算的是 `%20`）。
+ */
 export function encodeUriComponent(s: string): string {
   return encodeURIComponent(s);
 }
@@ -199,10 +199,11 @@ export function formUrlencode(pairs: [string, string][]): string {
   return pairs.map(([k, v]) => `${encodeUriComponent(k)}=${encodeUriComponent(v)}`).join('&');
 }
 
-/** JS 的"真值"口径：空串 / `0` / `null` / `undefined` / `false` / `NaN` 都算假。
- *
- *  ⚠ Telegram 的 `chat_id` 是**数字或字符串都合法**（群 ID 是负数），
- *  所以判"缺没缺"必须按 JS 真值，不能按"是不是空串"。 */
+/**
+ * JS 的"真值"口径：空串 / `0` / `null` / `undefined` / `false` / `NaN` 都算假。
+ * 注意：Telegram 的 `chat_id` 是**数字或字符串都合法**（群 ID 是负数），
+ * 所以判"缺没缺"必须按 JS 真值，不能按"是不是空串"。
+ */
 export function jsTruthy(v: unknown): boolean {
   if (v === null || v === undefined || v === false) return false;
   if (typeof v === 'string') return v !== '';
@@ -215,7 +216,7 @@ export function hmacSha256Base64(key: string, message: string): string {
   return toBase64(hmacSha256(utf8(key), utf8(message)));
 }
 
-// ══════════════════════════════ 各渠道的请求构造（纯函数） ══════════════════════════════
+// 各渠道的请求构造（纯函数）
 
 function postJson(url: string, body: Record<string, unknown>): BuiltRequest {
   return {
@@ -241,7 +242,7 @@ export function buildPushplus(c: TokenConfig, title: string, text: string): Buil
   };
 }
 
-/** Server酱。⚠ `desp` 里每个换行**翻倍**（TS 原文）。 */
+/** Server酱。注意：`desp` 里每个换行**翻倍**（TS 原文）。 */
 export function buildServerChan(c: TokenConfig, title: string, text: string): Built {
   return {
     ok: true,
@@ -302,7 +303,7 @@ export function buildTgBot(c: TgBotConfig, title: string, text: string): Built {
   if (c.chat_id !== undefined) body['chat_id'] = c.chat_id;
   if (c.proxy !== undefined) body['proxy'] = c.proxy;
   Object.assign(body, c.extra ?? {});
-  // ⚠ `text` 排在展开**之后** ⇒ 永远由它收尾（TS 的字段顺序就是这样）
+  // 注意：`text` 排在展开**之后** ⇒ 永远由它收尾（TS 的字段顺序就是这样）
   body['text'] = `${title}\n\n${text}`;
   return { ok: true, request: postJson(`https://${host}/bot${c.token}/sendMessage`, body) };
 }
@@ -345,13 +346,13 @@ export function buildTwoIm(c: TwoImConfig, title: string, text: string): Built {
   };
 }
 
-/** 钉钉机器人：有 `secret` 就加签。
- *
- *  签名逐字照 TS：以 secret 为密钥、以「毫秒时间戳 + 换行 + secret」为消息做
- *  HmacSHA256，结果 base64 后按 `encodeURIComponent` 转义进查询串。
- *
- *  ⚠ `timestampMs` 由调用方传入（不从 `Date.now()` 取）—— 这样这个构造函数
- *  是**纯的**，测试可以用固定向量钉住签名。 */
+/**
+ * 钉钉机器人：有 `secret` 就加签。
+ * 签名逐字照 TS：以 secret 为密钥、以「毫秒时间戳 + 换行 + secret」为消息做
+ * HmacSHA256，结果 base64 后按 `encodeURIComponent` 转义进查询串。
+ * 注意：`timestampMs` 由调用方传入（不从 `Date.now()` 取）—— 这样这个构造函数
+ * 是**纯的**，测试可以用固定向量钉住签名。
+ */
 export function buildDingTalk(
   c: DingTalkConfig,
   title: string,
@@ -369,7 +370,7 @@ export function buildDingTalk(
       `https://oapi.dingtalk.com/robot/send?access_token=${c.token}${query}`,
       {
         msgtype: 'text',
-        // ⚠ 正文前面那个**前导空格**是 TS 原文，别顺手删掉
+        // 注意：正文前面那个**前导空格**是 TS 原文，别同时删掉
         text: { content: ` ${title}\n\n${text}` },
         ...(c.extra ?? {}),
       },
@@ -377,14 +378,14 @@ export function buildDingTalk(
   };
 }
 
-/** 自定义模板。`url` 为空 ⇒ 跳过（TS 的 `if (!apiTemplate?.url) return;`）。
- *
- *  # 替换规则**两处不一样**（逐字照 TS）
- *
- *  - **URL**：`{title}` / `{text}` 各自只替换**第一次**，值按 `encodeURIComponent` 转义；
- *  - **请求体**：`{title}` / `{text}` 全局替换且**不转义**，替换完再把真实的
- *    换行/回车转成字面量再 `JSON.parse` 回去 —— 所以正文里的换行能活，
- *    而标题里带引号会让这一步解析失败（TS 落进 catch），这里相应地报错。 */
+/**
+ * 自定义模板。`url` 为空 ⇒ 跳过（TS 的 `if (!apiTemplate?.url) return;`）。
+ * # 替换规则**两处不一样**（逐字照 TS）
+ * - **URL**：`{title}` / `{text}` 各自只替换**第一次**，值按 `encodeURIComponent` 转义；
+ * - **请求体**：`{title}` / `{text}` 全局替换且**不转义**，替换完再把真实的
+ * 换行/回车转成字面量再 `JSON.parse` 回去 —— 所以正文里的换行能活，
+ * 而标题里带引号会让这一步解析失败（TS 落进 catch），这里相应地报错。
+ */
 export function buildCustomPost(
   item: CustomPostItem,
   title: string,
@@ -426,7 +427,7 @@ export function buildCustomPost(
   };
 }
 
-// ══════════════════════════════ 计划与投递 ══════════════════════════════
+// 计划与投递
 
 /** 投递时要用到的宿主能力。**注入**（这个文件不引 host-api）。 */
 export interface PushDeps {
@@ -492,8 +493,8 @@ export async function sendPush(
       add(channel, 'failed', res.error ?? `HTTP ${res.status}`);
       return;
     }
-    // ⚠ 200 之外都算失败。**不看响应体里的 `errcode`** —— 参考实现里只有
-    //   自定义模板那条路不看（它连状态码都不判）；其余渠道统一按 HTTP 状态。
+    // 注意：200 之外都算失败。**不看响应体里的 `errcode`** —— 参考实现里只有
+    // 自定义模板那条路不看（它连状态码都不判）；其余渠道统一按 HTTP 状态。
     if (res.status < 200 || res.status >= 300) {
       add(channel, 'failed', `HTTP ${res.status}`);
       return;
@@ -520,8 +521,8 @@ export async function sendPush(
       }
     }
     if (accessToken === undefined) {
-      // ⚠ 拿不到 token 就**跳过并说清楚**，不拿一个假 token 再打一枪 ——
-      //   那只会往上游留一条失败记录，而真正的原因（corpid 不对）看不出来。
+      // 注意：拿不到 token 就**跳过并说清楚**，不拿一个假 token 再打一枪 ——
+      // 那只会往上游留一条失败记录，而真正的原因（corpid 不对）看不出来。
       add('workWeixin', 'failed', tok.ok ? '换 access_token 失败（响应里没有）' : `换 access_token 失败：${tok.error ?? `HTTP ${tok.status}`}`);
     } else {
       await deliver('workWeixin', {
@@ -563,7 +564,7 @@ export async function sendPush(
         if (r.ok) add('email', 'sent', r.response.slice(0, 80));
         else add('email', 'failed', r.response.slice(0, 120));
       } catch (err) {
-        // `smtp_send` 失败是**抛错**，错误文本是服务器那句原话（`535 bad credentials`）
+        // `smtp_send` 失败是**抛错**，错误文本是服务器那句原始文本（`535 bad credentials`）
         add('email', 'failed', err instanceof Error ? err.message : String(err));
       }
     }

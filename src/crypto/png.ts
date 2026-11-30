@@ -1,10 +1,10 @@
 // PNG → RGBA 像素。滑块题面是 PNG（base64），而匹配算法要的是像素。
 //
-// # 为什么不直接用 `fast-png`（我第一版就是那么写的）
+// # 为什么不直接用 `fast-png`（早期实现曾这样实现）
 //
 // 它能用，而且 `mcloud-sign` 用的就是它 —— 但它的依赖 `iobuffer` 会碰 **`Buffer`**，
-// 而**插件沙箱里没有 `Buffer`**。这不是"可能有问题"：本仓的 `check-build` 是扫产物的，
-// 它当场就报 `❌ 产物里出现了沙箱没有的东西：Buffer.`
+// 而**插件沙箱里没有 `Buffer`**。这不是"可能有问题"：仓库的 `check-build` 是扫产物的，
+// 它当场就报 ` 产物里出现了沙箱没有的东西：Buffer.`
 //
 // 于是改成：**inflate 用 `fflate`**（纯 JS、不碰 `Buffer`），外面那层 PNG 壳自己解。
 // 壳的部分不大（chunk 解析 + 反滤波 + 色彩类型），而且这几步都是**可以从字节验证**的
@@ -48,11 +48,12 @@ function channelsOf(colorType: number): number {
   }
 }
 
-/** PNG 的**反滤波**（in-place，逐扫描行，`bpp` = 每像素字节数）。
- *
- *  五种滤波是 PNG 规范里最容易写错的一段 —— 而且错了**不会抛**，
- *  只会给出一张"看着有内容但像素偏了几格"的图，然后滑块算出一个错的 offset。
- *  所以这一层单独有测试（`test/png.test.ts` 里逐滤波对拍）。 */
+/**
+ * PNG 的**反滤波**（in-place，逐扫描行，`bpp` = 每像素字节数）。
+ * 五种滤波是 PNG 规范里最容易写错的一段 —— 而且错了**不会抛**，
+ * 只会给出一张"看着有内容但像素偏了几格"的图，然后滑块算出一个错的 offset。
+ * 所以这一层单独有测试（`test/png.test.ts` 里逐滤波对拍）。
+ */
 function unfilter(raw: Uint8Array, w: number, h: number, bpp: number): Uint8Array {
   const stride = w * bpp;
   const out = new Uint8Array(stride * h);

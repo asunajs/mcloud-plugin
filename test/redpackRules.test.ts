@@ -1,8 +1,8 @@
 // 红包派对的**判定层**：纯函数，一个请求都不发。
 //
-// 这一族我们**零抓包**（`cpactiv.buy.139.com` 在 `har/` 全量里搜不到样本），
+// 该协议族插件**零抓包**（`cpactiv.buy.139.com` 在 `har/` 全量里搜不到样本），
 // 所以能把判据钉死的只有这一层：状态码 → 该不该做事、题面 → 答案、分 → 用户看到的那句话。
-// 真账号第一次跑要验的是"上游给的形状我认不认识"，不是"分支逻辑对不对" ——
+// 真账号第一次跑要验的是"上游给的形状插件识别不认识"，不是"分支逻辑对不对" ——
 // 后者在这里就已经锁住了。
 
 import { test } from 'node:test';
@@ -42,10 +42,12 @@ import {
   yuanRaw,
 } from '../src/mcloud/redpackRules.ts';
 
-/** 这些 reader 吃的是信封里 **`data` 那一格**（外层由 `callRedpack` 剥掉），
- *  所以测试里给的就是那一格。`dataOf(…)` 只是把这层意思**写出来**，本身是恒等函数 ——
- *  真包一层 `{header,data}` 会让每个形状都读成空，而"读成空"在测试里
- *  长得跟"上游真没给"一模一样。 */
+/**
+ * 这些 reader 吃的是信封里 **`data` 那一格**（外层由 `callRedpack` 剥掉），
+ * 所以测试里给的就是那一格。`dataOf(…)` 只是把这层意思**写出来**，本身是恒等函数 ——
+ * 真包一层 `{header,data}` 会让每个形状都读成空，而"读成空"在测试里
+ * 长得跟"上游真没给"一模一样。
+ */
 const dataOf = (v: unknown): unknown => v;
 
 test('四档归类：缺格算未完成，陌生码算"不认识"（⇒ 不发写）', async () => {
@@ -54,7 +56,7 @@ test('四档归类：缺格算未完成，陌生码算"不认识"（⇒ 不发�
   assert.equal(classify(1), 'done');
   assert.equal(classify(3), 'blocked', '奖品已兑完');
   assert.equal(classify(4), 'blocked', '明天再来');
-  // ⚠ 这一条是**刻意**与参照实现不同的地方：陌生码它当"未完成"照打写请求，我们不打
+  // 注意：这一条是**刻意**与参照实现不同的地方：陌生码它当"未完成"照打写请求，插件不打
   for (const odd of [2, 5, 99, -1]) assert.equal(classify(odd), 'unknown', `状态 ${odd}`);
 });
 
@@ -69,7 +71,7 @@ test('状态码的人话：不认识的**如实说不认识**，不折进"未完
 });
 
 test('钱的两种读法**都留着**：余额不补零，任务与奖励补两位', async () => {
-  // 真机读数：`余额: 可用3元，累计4.6元` / `去完成: 每日签到 (0.10元)`
+  // 实际环境读数：`余额: 可用3元，累计4.6元` / `去完成: 每日签到 (0.10元)`
   assert.equal(yuanRaw(300), '3');
   assert.equal(yuanRaw(460), '4.6');
   assert.equal(yuanRaw(undefined), '0');
@@ -174,7 +176,7 @@ test('云机：两档合成一条列表，锁屏那台不能用', async () => {
   assert.equal(phoneUsable(pickPhone(nested)), false, '锁屏 ⇒ 装机不做');
   // 全锁屏时回退第一台（照参照实现的 `?? phones[0]`），然后由锁屏那一判说清楚
   assert.equal(pickPhone(nested)?.instanceId, 'I1');
-  // 形状不对 ⇒ 空列表（"读不到云机"与"没有云机"在这条链上走同一个出口，但日志不说谎）
+  // 形状不对 ⇒ 空列表（"读不到云机"与"没有云机"在该链路上走同一个出口，但日志不说谎）
   assert.deepEqual(parsePhones(dataOf({})), []);
 });
 

@@ -38,7 +38,7 @@ import {
   type BeanRecords,
 } from './beans.ts';
 
-/** 今日汇总 / 当前余额的缓存时长。用户口径：2 小时。 */
+/** 今日汇总 / 当前余额的缓存时长。2 小时。 */
 export const BEANS_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 
 /** 缓存落在**账号自己的袋**里（余额和流水都是这个账号的）。 */
@@ -70,8 +70,10 @@ export function saveBeansCache(
 
 /** 这一层要用的东西：一个已经作用到某账号的 store，加传输与基址。 */
 export interface BeanAccountDeps {
-  /** ⚠ **必须是 `scoped(rawStoreOf(base), acctId)` 出来的那一份** ——
-   *  `loadSession` 读的是"这一袋里的会话"，用错了袋就串号。 */
+  /**
+   * 注意：**必须是 `scoped(rawStoreOf(base), acctId)` 出来的那一份** ——
+   * `loadSession` 读的是"这一袋里的会话"，用错了袋就串号。
+  */
   store: Store;
   transport: Transport;
   /** 覆盖上游基址（指到 mock 用）；空 = 用真地址。 */
@@ -80,32 +82,27 @@ export interface BeanAccountDeps {
   nowIso?: string | undefined;
 }
 
-/** 给这个账号造一个 `FetchPage`：`page → CloudRecord[]`。
- *
- *  # 会话**每一枪重读**（无感刷新的前提）
- *
- *  ⚠ 不能在闭包里 `loadSession` 一次、之后每一页复用那一份。换票换到的新票是
- *  写进会话那一格的（`runExchangeStep` 末尾 `saveSession`），而 `withTokenGate`
- *  撞 `90001` 后要拿**新票**重读 —— 外层缓存的旧票重试永远撞 `90001`。
- *  所以 `loadSession` 必须落在返回的那个函数**里面**，每页现读。
- *
- *  # `90001` / 无会话 ⇒ 抛 `LoginExpiredError`（可自愈那一类）
- *
- *  这两个是"票的问题"，不是"账号被踢"，也不是网络坏了 —— 交给 `withTokenGate`
- *  换票重试。其余失败（网络 / HTTP 非 2xx / 别的码 / 解不出 `records`）照**普通失败**抛，
- *  由调用方（路由）按账号挪进 `failed`，**不进重试循环**（重试一个断掉的网没有意义）。
- *
- *  # cookie 续期（照 `tasks/base.ts::runTask` 那一段）
- *
- *  上游顺手回的 `set-cookie` 要并回会话那一格。翻页时每一枪都可能带回新的
- *  cookie —— 不并回去，下一枪就用旧 cookie 撞上游，看着像"上游坏了"其实是我们自己没续。 */
+/**
+ * 给这个账号造一个 `FetchPage`：`page → CloudRecord[]`。
+ * 注意：不能在闭包里 `loadSession` 一次、之后每一页复用那一份。换票换到的新票是
+ * 写进会话那一格的（`runExchangeStep` 末尾 `saveSession`），而 `withTokenGate`
+ * 撞 `90001` 后要拿**新票**重读 —— 外层缓存的旧票重试永远撞 `90001`。
+ * 所以 `loadSession` 必须落在返回的那个函数**里面**，每页现读。
+ * # `90001` / 无会话 ⇒ 抛 `LoginExpiredError`（可自愈那一类）
+ * 这两个是"票的问题"，不是"账号被踢"，也不是网络坏了 —— 交给 `withTokenGate`
+ * 换票重试。其余失败（网络 / HTTP 非 2xx / 别的码 / 解不出 `records`）照**普通失败**抛，
+ * 由调用方（路由）按账号挪进 `failed`，**不进重试循环**（重试一个断掉的网没有意义）。
+ * # cookie 续期（照 `tasks/base.ts::runTask` 那一段）
+ * 上游同时回的 `set-cookie` 要并回会话那一格。翻页时每一枪都可能带回新的
+ * cookie —— 不并回去，下一枪就用旧 cookie 撞上游，看着像"上游坏了"其实是插件自身没续。
+ */
 async function makeFetchPage(
   deps: BeanAccountDeps,
 ): Promise<(pageNumber: number) => Promise<ReturnType<typeof parseCloudRecords>>> {
   const nowIso = deps.nowIso ?? new Date().toISOString();
   const base = hostBase({ baseUrl: deps.baseUrl }, '');
   return async (pageNumber: number): Promise<ReturnType<typeof parseCloudRecords>> => {
-    // ⚠ 每一枪现读会话（见上面"会话每一枪重读"）
+    // 注意：每一枪现读会话（见上面"会话每一枪重读"）
     const session = loadSession(deps.store);
     if (session === null) throw new LoginExpiredError('这个账号还没有网页会话');
     const url = resolveUrl('cloudRecordV2', base === '' ? undefined : base) + `?${beanQuery(pageNumber)}`;
@@ -130,7 +127,7 @@ async function makeFetchPage(
     // 但那是"账号被踢 / 网络坏"那一类的 catch-all —— 这一类要分出来给无感刷新）。
     if (res.env?.code === 90001) throw new LoginExpiredError();
     if (!res.ok) {
-      // 其余失败：上游原话照抄（`res.error` 已经是「code=… msg=…」那种），不猜、不美化。
+      // 其余失败：上游原始文本照抄（`res.error` 已经是「code=… msg=…」那种），不猜、不美化。
       throw new Error(res.error ?? 'cloudRecordV2 请求失败');
     }
     const env = res.env ?? parseSignInEnvelope(res.body);
@@ -148,30 +145,33 @@ function gateDeps(deps: BeanAccountDeps): Parameters<typeof withTokenGate>[0] {
   };
 }
 
-/** 只读：一个账号**今天**的 AI豆读数。
- *
- *  外面套 `withTokenGate`：票到期/被拒就当场换票重试（用户要的"无感刷新"）。
- *  抛错的语义都归"这个账号读不到"（无会话且换不出票 / 网络 / 上游码 / 翻不到底 /
- *  解不出 `insertTime`）—— 调用方按账号挪进 `failed[]`，**不影响别的账号**。 */
+/**
+ * 只读：一个账号**今天**的 AI豆读数。
+ * 外面套 `withTokenGate`：票到期/被拒就当场换票重试，调用方无需处理登录态。
+ * 抛错的语义都归"这个账号读不到"（无会话且换不出票 / 网络 / 上游码 / 翻不到底 /
+ * 解不出 `insertTime`）—— 调用方按账号挪进 `failed[]`，**不影响别的账号**。
+ */
 export async function readDayForAccount(deps: BeanAccountDeps, nowMs: number): Promise<BeanDay> {
   const page = await makeFetchPage(deps);
   return await withTokenGate(gateDeps(deps), () => beansReadDay(page, nowMs));
 }
 
-/** 明细窗口 → `days` 数字（`1/7/30/0`，`0` = 全部）。**不在名单里的值一律当"全部"。**
- *
- *  为什么不 400：界面上那一档只有这四个值。传进来别的（手敲 URL / 老版界面）
- *  最合理的解读是"那就都给我看"，而不是让一次读数请求 400 掉。
- *  路由里会把这一条**如实回**在响应里（`days` 字段），不让人以为"窗口真的没生效"。 */
+/**
+ * 明细窗口 → `days` 数字（`1/7/30/0`，`0` = 全部）。**不在名单里的值一律当"全部"。**
+ * 为什么不 400：界面上那一档只有这四个值。传进来别的（手敲 URL / 老版界面）
+ * 最合理的解读是"那就都给插件看"，而不是让一次读数请求 400 掉。
+ * 路由里会把这一条**如实回**在响应里（`days` 字段），不让人以为"窗口真的没生效"。
+ */
 export function normalizeDays(raw: unknown): number {
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
   return n === 1 || n === 7 || n === 30 ? n : 0;
 }
 
-/** 只读：一个账号的流水明细（按窗口过滤、倒序、截 `MAX_DETAIL_RECORDS`）。
- *
- *  与 [`readDayForAccount`] 同一层无感刷新（`withTokenGate`）：两条路由共用一条
- *  `cloudRecordV2`，票坏了都得当场换，不能只修其中一条。 */
+/**
+ * 只读：一个账号的流水明细（按窗口过滤、倒序、截 `MAX_DETAIL_RECORDS`）。
+ * 与 [`readDayForAccount`] 同一层无感刷新（`withTokenGate`）：两条路由共用一条
+ * `cloudRecordV2`，票坏了都得当场换，不能只修其中一条。
+ */
 export async function readRecordsForAccount(
   deps: BeanAccountDeps,
   nowMs: number,

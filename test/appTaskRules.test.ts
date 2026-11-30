@@ -1,7 +1,7 @@
 // `app-task` 的判据层 —— **纯函数，零 IO**，所以这一层能完全钉住。
 //
 // 为什么值得单独测：mcloud 把「这一条要不要传、传几个」做成纯函数，理由就是
-// "能在没有网络的情况下被钉住"。判据一旦混进 IO，就只能靠真机试 —— 而真机上
+// "能在没有网络的情况下被钉住"。判据一旦混进 IO，就只能靠实际环境试 —— 而实际环境上
 // `task/click` **不可回滚**，试错的代价是用户的任务状态。
 
 import { test } from 'node:test';
@@ -68,7 +68,7 @@ test('三档形状的**具体值**（这几个数错了就是白传或传少）'
     fileExt: '.jpg',
     channel: 'android',
   });
-  // ⚠ 113 与 106 形状**同档**，差别只在渠道
+  // 注意：113 与 106 形状**同档**，差别只在渠道
   assert.deepEqual(UPLOAD_ONE_PC, { ...UPLOAD_ONE, channel: 'pc' });
   assert.equal(UPLOAD_ONE_PC.channel, 'pc');
   assert.equal(UPLOAD_ONE.channel, 'android');
@@ -173,9 +173,9 @@ test('月度闸门的 marketName / groupId 是钉死的', async () => {
   assert.equal(monthGateSkips({ groupId: 'day', marketName: 'sign_in_3' }, false, 14), false);
 });
 
-// ── 逐条台账（docs/app-task-ids.md）：按 taskId 钉住"做 / 不做 / 没搬" ──
+// 逐条台账（docs/app-task-ids.md）：按 taskId 钉住"做 / 不做 / 没搬" ──
 //
-// 现场 2026-11-01：三账号矩阵里就这 30 来个 id。用户口径「每个任务 id 逐个」——
+// 故障现场：三账号矩阵里就这 30 来个 id。「每个任务 id 逐个」——
 // 所以要钉的是**分类**：哪条真发请求、哪条刻意不发、哪条还没搬。分类错了，
 // 要么白点一枪（点了不改状态 = 伪装成做了），要么永远不动。
 

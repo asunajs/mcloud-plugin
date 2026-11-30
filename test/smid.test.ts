@@ -1,7 +1,7 @@
 // smid 链的组装层 —— 最强的一条断言是**整条流水线用 Node 侧解回来**：
 //
-//   特征体 → DES 逐字段加密改名 → gzip(OS=19) → AES-CBC → hex
-//   反过来：Node 的 aes-128-cbc 解密 → base64 解 → gunzip → JSON → 逐字段看
+// 特征体 → DES 逐字段加密改名 → gzip(OS=19) → AES-CBC → hex
+// 反过来：Node 的 aes-128-cbc 解密 → base64 解 → gunzip → JSON → 逐字段看
 //
 // 这条断言把"四个原语串起来之后还是不是一份能解开的、字段名对得上的东西"一次验掉。
 // 每个原语单看都对、但串错顺序（比如先 AES 后 gzip）在这里会当场暴露。
@@ -35,7 +35,7 @@ import { fromBase64, fromHex, fromUtf8, toHex } from '../src/crypto/bytes.ts';
 import { md5Hex } from '../src/crypto/index.ts';
 import { memStore } from '../src/store/memory.ts';
 
-// ⚠ 用**本地时间**构造（`new Date(y, m, d, h, ...)`），不要写带时区偏移的 ISO 串：
+// 注意：用**本地时间**构造（`new Date(y, m, d, h, ...)`），不要写带时区偏移的 ISO 串：
 // `buildSmid` 取的是本地年月日时分秒（原实现如此），而带上 `+08:00` 之后
 // "本地时间"取决于运行机器 —— CI 跑在 UTC，于是同一条断言在那儿会
 // 得到 01:00 而不是 09:00。**这条错误是 CI 抓出来的**，本地永远绿。
@@ -94,7 +94,7 @@ test('**整条流水线**：Node 侧 aes-128-cbc 解密 → gunzip → JSON 能�
   const dec = createDecipheriv('aes-128-cbc', fitKey16(priId), AES_FIXED_IV);
   const gzB64 = new Uint8Array(Buffer.concat([dec.update(Buffer.from(fromHex(hex))), dec.final()]));
   // 链子要走完：AES 明文 = **base64 文本** → 解出 gzip 字节 → gunzip → JSON 文本
-  // ⚠ 少任何一步都是这里踩过的坑（`fromBase64` 给的是**字节**，不是字符串）
+  // 注意：少任何一步都是这里已知问题（`fromBase64` 给的是**字节**，不是字符串）
   const gz = fromBase64(fromUtf8(gzB64));
   const json = JSON.parse(fromUtf8(new Uint8Array(gunzipSync(Buffer.from(gz))))) as Record<
     string,
@@ -112,8 +112,8 @@ test('**整条流水线**：Node 侧 aes-128-cbc 解密 → gunzip → JSON 能�
   }
   assert.notEqual(json.pu, SMID_UA, 'ua 被加密了（不该原样出现）');
   assert.equal(json.ua, undefined, '原字段名不该还在');
-  // ⚠ `rtype`/`os` **也在加密那 22 条里** —— 它们连名字都改了（fm / lz）。
-  // 第一版我在这里断言 `json.rtype === 'all'`，那是错的：只有**没有规则**的字段才原样。
+  // 注意：`rtype`/`os` **也在加密那 22 条里** —— 它们连名字都改了（fm / lz）。
+  // 早期实现在这里断言 `json.rtype === 'all'`，那是错的：只有**没有规则**的字段才原样。
   assert.ok(json.fm, 'rtype → fm（加密）');
   assert.ok(json.lz, 'os → lz（加密）');
   assert.equal(json.rtype, undefined);
@@ -139,7 +139,7 @@ test('**顺带验 gzip 那一层**：解开来的字节里能看见 JSON 的痕�
   assert.equal(gz[1], 0x8b);
   assert.equal(gz[9], 19, 'OS 字节 19 要一路留到最后');
   const plain = fromUtf8(new Uint8Array(gunzipSync(Buffer.from(gz))));
-  assert.match(plain, /"um":"/, 'stored 块不压缩 ⇒ 明文痕迹还在（也说明我们没压坏）');
+  assert.match(plain, /"um":"/, 'stored 块不压缩 ⇒ 明文痕迹还在（也说明压缩结果未损坏）');
 });
 
 test('parseDeviceId：1100 ⇒ "B" + 值；别的码与缺字段都如实报错', async () => {

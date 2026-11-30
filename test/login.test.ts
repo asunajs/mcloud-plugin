@@ -2,15 +2,15 @@
 //
 // # 这一层守的是什么
 //
-// 登录的每个字面量都有实测出处，而**错了不会报错** —— 上游的回应是一个
+// 登录的每个字面量都有验证出处，而**错了不会报错** —— 上游的回应是一个
 // 含义模糊的业务码。三个真实的坑（都在文件头写着，这里逐条钉住）：
 //
-//   1. **设备头缺一个** ⇒ `9999 登录失败！`（看起来像"账号被拒"）
-//   2. **设备指纹没持久化** ⇒ 轮询永远停在 `200059541`（看起来像"码过期了"）
-//   3. **`x-huawei-channelSrc` 跟着平台变** ⇒ mac 上又是一个 `9999`
-//      （它其实是常量；**只有 `x-yun-app-channel` 随平台变**）
+// 1. **设备头缺一个** ⇒ `9999 登录失败！`（看起来像"账号被拒"）
+// 2. **设备指纹没持久化** ⇒ 轮询永远停在 `200059541`（看起来像"码过期了"）
+// 3. **`x-huawei-channelSrc` 跟着平台变** ⇒ mac 上又是一个 `9999`
+// （它其实是常量；**只有 `x-yun-app-channel` 随平台变**）
 //
-// 所以这里大量用**逐字段**断言，而不是"能跑通就行"。
+// 所以这里大量用**逐字段**断言，而不是"能成功执行就行"。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -79,7 +79,7 @@ import {
 const WIN = pcClient('windows', 'AABBCCDDEEFF00112233445566778899-ENDIN');
 const MAC = pcClient('macos', 'AABBCCDDEEFF00112233445566778899-ENDIN');
 
-// ══════════════════════════════ 平台档案 ══════════════════════════════
+// 平台档案
 
 test('平台参数：windows / macos 的 clientType、cpid、version 各是一套', async () => {
   assert.equal(clientType(WIN), '656');
@@ -151,7 +151,7 @@ test('UA 反映平台（客户端自己就靠 UA 里的 mac 判断平台）', as
   assert.ok(!userAgent(WIN).includes('Macintosh'));
 });
 
-// ══════════════════════════════ 随机量 ══════════════════════════════
+// 随机量
 
 test('设备指纹：32 位大写 hex + `-ENDIN`', async () => {
   const d = newPcDeviceId();
@@ -176,7 +176,7 @@ test('两次生成不一样（不是常量）', async () => {
   assert.notEqual(newSmsRandom(), newSmsRandom());
 });
 
-// ══════════════════════════════ 二维码 ══════════════════════════════
+// 二维码
 
 test('二维码载荷：四段 query 拼在 `#/qrcLogin` 之后，**不发任何请求**', async () => {
   const sid = 'FFEEDDCCBBAA99887766554433221100';
@@ -188,14 +188,14 @@ test('二维码载荷：四段 query 拼在 `#/qrcLogin` 之后，**不发任何
   assert.ok(url.includes(`ver=${appVersion(WIN)}`), 'ver 跟平台版本走');
 });
 
-// ══════════════════════════════ 登录方式 ══════════════════════════════
+// 登录方式
 
 test('pintype：扫码 21 / 短信 5 / 账密 9；ifOpenAccount 只有短信是 1', async () => {
   assert.equal(pintype('qr'), '21');
   assert.equal(pintype('sms'), '5');
   assert.equal(pintype('password'), '9');
   assert.equal(qrThirdloginBody(WIN, 'S')['extInfo']!['ifOpenAccount' as never], 0);
-  assert.equal(smsThirdloginBody(WIN, '13800000000', '123456')['extInfo']!['ifOpenAccount' as never], 1);
+  assert.equal(smsThirdloginBody(WIN, '13800013800', '123456')['extInfo']!['ifOpenAccount' as never], 1);
 });
 
 test('⚠ `thirdlogin` 请求体按 JSON key **字典序**，且三种方式共用同一个形状', async () => {
@@ -222,18 +222,18 @@ test('三种方式的**值**差异：dycpwd 与 msisdn 各是什么', async () =
   assert.equal(qr['dycpwd'], 'SID-1');
   assert.equal(qr['msisdn'], '');
   // 短信：dycpwd = **6 位明文验证码**（不是哈希），msisdn = 手机号
-  const sms = smsThirdloginBody(WIN, '13800000000', '123456');
+  const sms = smsThirdloginBody(WIN, '13800013800', '123456');
   assert.equal(sms['dycpwd'], '123456');
-  assert.equal(sms['msisdn'], '13800000000');
+  assert.equal(sms['msisdn'], '13800013800');
   // 账密：dycpwd = **哈希**，msisdn = 用户名
-  const pwd = passwordThirdloginBody(WIN, '13800000000', '123456');
+  const pwd = passwordThirdloginBody(WIN, '13800013800', '123456');
   assert.equal(pwd['dycpwd'], passwordHash('123456'));
-  assert.equal(pwd['msisdn'], '13800000000');
+  assert.equal(pwd['msisdn'], '13800013800');
   assert.equal(pwd['verType'], '2');
   assert.equal(pwd['loginMode'], '0');
 });
 
-// ══════════════════════════════ 口令哈希 ══════════════════════════════
+// 口令哈希
 
 test('⚠ 口令哈希 = `SHA1("fetion.com.cn:" + 口令)` 的**大写** hex', async () => {
   assert.equal(PASSWORD_HASH_PREFIX, 'fetion.com.cn:');
@@ -247,7 +247,7 @@ test('⚠ 口令哈希 = `SHA1("fetion.com.cn:" + 口令)` 的**大写** hex', a
   assert.notEqual(passwordHash('123456'), '7C4A8D09CA3762AF61E59520943DC26494F8941B');
 });
 
-// ══════════════════════════════ 滑块 ══════════════════════════════
+// 滑块
 
 test('⚠ 滑块答案加密：AES-128-CBC/PKCS7，输出 `base64(IV ‖ 密文)`', async () => {
   assert.equal(PUZZLE_AES_KEY, 'CREATPUZZLE03F9A');
@@ -258,20 +258,20 @@ test('⚠ 滑块答案加密：AES-128-CBC/PKCS7，输出 `base64(IV ‖ 密文)
 
 test('⚠ 带滑块的发码体：字段名是 `puzzleVerfycode`（`verfy` 不是 `verify`）', async () => {
   // 客户端源码在这里专门写了句「大坑！！！」—— 拼错的表现是服务端解不开。
-  const body = sendSmsCodeBodyWithSlider(WIN, '13800000000', 'a'.repeat(24), '461');
+  const body = sendSmsCodeBodyWithSlider(WIN, '13800013800', 'a'.repeat(24), '461');
   assert.ok('puzzleVerfycode' in body, `字段名不对：${Object.keys(body).join(',')}`);
   assert.ok(!('puzzleVerifycode' in body), '拼成 verifycode 是那个"大坑"');
   // 基础字段一个不少
-  assert.equal(body['phoneNumber'], '13800000000');
+  assert.equal(body['phoneNumber'], '13800013800');
   assert.equal(body['mode'], 0);
   assert.equal(body['reqType'], 3);
   assert.equal(body['clientType'], clientType(WIN));
 });
 
 test('基础发码体：`mode` / `reqType` 是固定值，不暴露成参数', async () => {
-  const body = sendSmsCodeBody(WIN, '13800000000', 'b'.repeat(24));
+  const body = sendSmsCodeBody(WIN, '13800013800', 'b'.repeat(24));
   assert.deepEqual(body, {
-    phoneNumber: '13800000000',
+    phoneNumber: '13800013800',
     random: 'b'.repeat(24),
     mode: 0,
     reqType: 3,
@@ -280,7 +280,7 @@ test('基础发码体：`mode` / `reqType` 是固定值，不暴露成参数', a
 });
 
 test('取滑块体：`{account, type:2}`；路径是 `verfycode`（没有 i）', async () => {
-  assert.deepEqual(sliderPuzzleBody('13800000000'), { account: '13800000000', type: 2 });
+  assert.deepEqual(sliderPuzzleBody('13800013800'), { account: '13800013800', type: 2 });
   assert.equal(SLIDER_PUZZLE_PATH, '/user/verfycode');
   assert.ok(!SLIDER_PUZZLE_PATH.includes('verifycode'), '拼成 verifycode 就错了');
 });
@@ -293,7 +293,7 @@ test('`parseSliderPuzzle` → `sliderAnswer` 闭环：解出来就是答案（**
       data: {
         picture: 'JPEG-BASE64',
         puzzle: 'PUZZLE-BASE64',
-        picWidth: '640', // ⚠ 上游给的是**字符串**
+        picWidth: '640', // 注意：上游给的是**字符串**
         puzzleWidth: 44, // 也容忍数字
         puzzleLeft: puzzleVerfycodeEncrypt(answer),
       },
@@ -336,7 +336,7 @@ test('`parseSliderPuzzle` 缺字段要**报错并说出字段名**（别返回�
   assert.throws(() => parseSliderPuzzle(withData(null)), /没有 data/);
 });
 
-// ══════════════════════════════ 信封与归类 ══════════════════════════════
+// 信封与归类
 
 test('⚠ `code` 可能是数字也可能是字符串，两种都要归一', async () => {
   assert.equal(parseLoginEnvelope('{"code":"0000"}').code, 0);
@@ -353,7 +353,7 @@ test('⚠ `code` 可能是数字也可能是字符串，两种都要归一', asy
 
 test('⚠ 空响应要单独说 —— 它不是"JSON 解析失败"', async () => {
   // 上游不肯给东西时就是**一个字都不回**。报成 `Unexpected end of JSON input` 的话，
-  // 界面与日志里留的是内部术语，排障会往"我们解析错了"上找（真发生的事是上游没回应）。
+  // 界面与日志里留的是内部术语，排障会往"插件解析错了"上找（真发生的事是上游没回应）。
   for (const body of ['', '   ', '\n']) {
     assert.throws(() => parseLoginEnvelope(body), /空响应/, JSON.stringify(body));
   }
@@ -393,7 +393,7 @@ test('⚠ `classifyPoll` 六个分支逐条', async () => {
   assert.equal(ok.kind, 'success');
   assert.equal(ok.kind === 'success' ? ok.encrypted : '', 'DEADBEEF');
 
-  // ⚠ 成功码但 data 不是字符串 ⇒ 如实报"形状不对"，**不伪造空凭据**
+  // 注意：成功码但 data 不是字符串 ⇒ 如实报"形状不对"，**不伪造空凭据**
   const weird = c(0, { token: 'x' });
   assert.equal(weird.kind, 'other');
   assert.ok(weird.kind === 'other' && weird.message.includes('密文字符串'));
@@ -416,7 +416,7 @@ test('⚠ `classifySendSms`：已发出 / 要滑块 / 滑块作废 三分支', a
   assert.equal(need.kind, 'need-slider');
   assert.equal(need.kind === 'need-slider' ? need.captchaType : null, 2);
 
-  // ⚠ 滑块挑战作废 ⇒ **必须重新取图**，不能复用旧挑战
+  // 注意：滑块挑战作废 ⇒ **必须重新取图**，不能复用旧挑战
   const dead = c(CODES.SLIDER_EXHAUSTED, { captchaType: 2 });
   assert.equal(dead.kind, 'slider-exhausted');
   // 与 need-slider 是**不同**的分支（混成一个的表现是复用一张已作废的图，
@@ -426,7 +426,6 @@ test('⚠ `classifySendSms`：已发出 / 要滑块 / 滑块作废 三分支', a
   assert.equal(c(9441, undefined).kind, 'other');
 });
 
-// ══════════════════════════════ 会话推进 ══════════════════════════════
 
 test('⚠ 未扫码**不是错误**（当成错误会拿异常做流程控制，日志也会被刷满）', async () => {
   const s = newQrSession(WIN.deviceId, 1000);
@@ -446,9 +445,9 @@ test('已扫码 ⇒ 提示用户去手机上确认（唯一值得对外提示进
 });
 
 test('⚠ 上游从"已扫码"**回退**成"没扫到"：不许把话改回"等手机扫码"', async () => {
-  // 真机实测（2026-10-17）：手机扫到之后不到一分钟，上游又回了 200059541。
+  // 验证：手机扫到之后不到一分钟，上游又回了 200059541。
   // 这一支原来的写法把 note 改回"等手机扫码"，而界面上那一行显示的就是 note ——
-  // 用户看到的变成「我明明扫了，它还在让我扫」，整件事的表现就是"没用"。
+  // 用户看到的变成「用户已经扫了，它还在让插件扫」，整件事的表现就是"没用"。
   const scanned = applyPoll(newQrSession(WIN.deviceId, 1000), { kind: 'scanned' }, 2000);
   const back = applyPoll(scanned.session, { kind: 'not-scanned' }, 4000);
   assert.equal(back.ok, true, '回退不是登录失败');
@@ -505,14 +504,14 @@ test('⚠ 会话的 `deviceId` 与 `sessionId` 都要在里面（丢了任何一
 });
 
 test('短信会话：手机号 + 24 位小写 hex 的 random', async () => {
-  const s = newSmsSession('13800000000', 1000);
-  assert.equal(s.phone, '13800000000');
+  const s = newSmsSession('13800013800', 1000);
+  assert.equal(s.phone, '13800013800');
   assert.match(s.random, /^[0-9a-f]{24}$/);
   assert.equal(s.sent, false);
   assert.equal(s.slider, null);
 });
 
-// ══════════════════════════════ 请求构造 ══════════════════════════════
+// 请求构造
 
 test('请求构造：路径、方法、头（设备头 + tid + content-type）', async () => {
   const req = thirdloginRequest(WIN, 'tid-1', qrThirdloginBody(WIN, 'S'));
@@ -551,40 +550,40 @@ test('登录主机与云盘业务主机不是同一台（所以它要自己的�
   assert.ok(!LOGIN_HOST.includes('m.mcloud.139.com'), '别把它写成业务主机');
 });
 
-// ══════════════════════════════ 成功响应解密 ══════════════════════════════
+// 成功响应解密
 
 test('⚠ 登录数据的解密是 **ECB**（不是 CBC）—— 模式用错会"解出来是乱码"', async () => {
-  const info = { userInfo: { msisdn: '13800000000', nickname: '甲' } };
+  const info = { userInfo: { msisdn: '13800013800', nickname: '甲' } };
   const c = createCipheriv('aes-128-ecb', Buffer.from(LOGIN_AES_KEY, 'utf8'), null);
   const ct = Buffer.concat([c.update(JSON.stringify(info), 'utf8'), c.final()]);
   assert.deepEqual(decryptUserInfo(ct.toString('hex')), info);
 
   // 用错密钥必须**报错**，而不是返回一段乱码。
-  // ⚠ 具体报哪一条取决于填充碰巧合不合法：多数落在 PKCS7 填充校验，
-  //   偶尔填充合法但 JSON 解不开。两条都算「报错了」，所以两个都收。
+  // 注意：具体报哪一条取决于填充碰巧合不合法：多数落在 PKCS7 填充校验，
+  // 偶尔填充合法但 JSON 解不开。两条都算「报错了」，所以两个都收。
   assert.throws(() => decryptUserInfo(ct.toString('hex'), '2ErfJus1Ofr@2o24'), /填充|乱码|JSON/);
 });
 
 
 
-// ══════════════════════════════ 凭据 ══════════════════════════════
+// 凭据
 
 test('⚠ 凭据是 `Basic base64("pc:<手机号>:<authToken>")` —— 前缀只有一个来源', async () => {
   assert.equal(PC_AUTH_PREFIX, 'pc');
   assert.equal(APP_AUTH_PREFIX, 'mobile');
-  const a = formatAuth('pc', '13800000000', 'TOK');
-  assert.equal(a, `Basic ${Buffer.from('pc:13800000000:TOK', 'utf8').toString('base64')}`);
+  const a = formatAuth('pc', '13800013800', 'TOK');
+  assert.equal(a, `Basic ${Buffer.from('pc:13800013800:TOK', 'utf8').toString('base64')}`);
   // 前缀不给默认值 ⇒ 套错了会看得出来
-  assert.notEqual(formatAuth('mobile', '13800000000', 'TOK'), a);
+  assert.notEqual(formatAuth('mobile', '13800013800', 'TOK'), a);
   // 缺一个就报错（别拼出一个 `Basic base64("pc::")` 那种看着像好的东西）
   assert.throws(() => formatAuth('pc', '', 'TOK'), /缺少账号/);
-  assert.throws(() => formatAuth('pc', '13800000000', ''), /缺少账号/);
+  assert.throws(() => formatAuth('pc', '13800013800', ''), /缺少账号/);
 });
 
 test('`authFromUserInfo`：两个字段都必须是**非空字符串**', async () => {
   assert.equal(
-    authFromUserInfo({ account: '13800000000', authToken: 'TOK' }),
-    formatAuth('pc', '13800000000', 'TOK'),
+    authFromUserInfo({ account: '13800013800', authToken: 'TOK' }),
+    formatAuth('pc', '13800013800', 'TOK'),
   );
   // 数字类型要报错，不是"宽容地转成字符串" ——
   // 上游从来都是字符串，容忍它只会让"上游改了类型"静默通过
@@ -594,10 +593,10 @@ test('`authFromUserInfo`：两个字段都必须是**非空字符串**', async (
 });
 
 test('手机号掩码：前 2 + `****` + 后 2；短号原样返回', async () => {
-  assert.equal(maskPhone('19900000001'), '19****01');
-  assert.equal(maskPhone('13800000000'), '13****00');
-  // ⚠ 短号原样返回：掩码成 `****` 会让"这是个短号"这件事消失，
-  //   而短号只可能来自脏数据，原样显示更利于排查
+  assert.equal(maskPhone('19900000000'), '19****00');
+  assert.equal(maskPhone('13800013800'), '13****00');
+  // 注意：短号原样返回：掩码成 `****` 会让"这是个短号"这件事消失，
+  // 而短号只可能来自脏数据，原样显示更利于排查
   assert.equal(maskPhone('123'), '123');
   assert.equal(maskPhone(''), '');
 });
@@ -608,31 +607,31 @@ test('`userDomainIdFrom`：只有登录响应里有它，取不到就是空串',
   assert.equal(userDomainIdFrom({}), '');
 });
 
-// ══════════════════════════════ 账号标签与 id（跨模块） ══════════════════════════════
+// 账号标签与 id（跨模块）
 
 test('⚠ `phoneOf` 要能读出 PC 凭据里的手机号（否则会多出重复账号）', async () => {
   // PC 登录的凭据是 `Basic base64("pc:<手机号>:<token>")` —— 手机号在 **base64 里面**，
   // 只扫明文的话认不出。后果不只是"标签变成「账号 1」"：
   // **id 会变成 token 的哈希，而 token 每次登录都变 ⇒ 同一个号每登录一次就多一条。**
-  const auth = formatAuth('pc', '13800000000', 'TOKEN-A');
-  assert.equal(phoneOf(auth), '13800000000');
-  assert.equal(idOf(auth), '13800000000');
+  const auth = formatAuth('pc', '13800013800', 'TOKEN-A');
+  assert.equal(phoneOf(auth), '13800013800');
+  assert.equal(idOf(auth), '13800013800');
 
   // 关键：**换一个 token 仍然是同一个 id**（否则会重复）
-  const auth2 = formatAuth('pc', '13800000000', 'TOKEN-B');
+  const auth2 = formatAuth('pc', '13800013800', 'TOKEN-B');
   assert.notEqual(auth2, auth);
   assert.equal(idOf(auth2), idOf(auth), 'token 变了 id 也该一样 —— 否则重复账号');
 });
 
 test('`phoneOf` 对旧的 H5 凭据（明文手机号）照旧工作', async () => {
-  assert.equal(phoneOf('SESSIONID=x; UID=13800000000'), '13800000000');
+  assert.equal(phoneOf('SESSIONID=x; UID=13800013800'), '13800013800');
   assert.equal(phoneOf('随便一段没有号码的串'), undefined);
   // 畸形 base64 不许抛（这个函数只用来做标签与 id，不该把流程带崩）
   assert.equal(phoneOf('Basic !!!not-base64!!!'), undefined);
   assert.equal(phoneOf('Basic'), undefined);
 });
 
-test('⚠ 登录那一族要**明确要 identity**（宿主会替我们要 gzip 却不给解压）', async () => {
+test('⚠ 登录那一族要**明确要 identity**（宿主会替插件请求 gzip 却不给解压）', async () => {
   // F-072：宿主的 HTTP 层会发 `accept-encoding: gzip`，但**不解压** ——
   // 而移动云盘只在响应够大时才压：登录成功那个 1–2 KB 的响应正好在阈值以上。
   // 所以这一条不是优化，是"能不能登录"的一部分。
@@ -644,6 +643,6 @@ test('⚠ 登录那一族要**明确要 identity**（宿主会替我们要 gzip 
   ]) {
     assert.equal(req.headers['accept-encoding'], 'identity', `${req.url} 没要 identity`);
   }
-  // ⚠ 但不能顺手塞进 `pcHeaders`：那里是"冒充哪台设备"的 5 个头，有测试钉死就这 5 个
+  // 注意：但不能同时塞进 `pcHeaders`：那里是"冒充哪台设备"的 5 个头，有测试钉死就这 5 个
   assert.ok(!('accept-encoding' in pcHeaders(win)), 'pcHeaders 只该有那 5 个设备头');
 });

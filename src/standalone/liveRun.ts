@@ -1,4 +1,4 @@
-// 独立版的直播编排：自动听直播 → 收口令 → 逐账号领小红花。
+// 独立版直播编排：自动听直播 → 获取口令 → 逐账号领取小红花。
 //
 // 这里的“听”走 wsBridge（同步），HTTP 走 curl；“领”复用 runLiveDraw。
 
@@ -168,7 +168,7 @@ async function drawFor(
   const r = await drain(
     // 手动那一路必须把**人给的那几条**显式传进去：只写 `STATE_CODES` 不够 ——
     // `runLiveDraw` 不传 `codes` 时会从共享池里再挑（人给的在前，池里的跟在后面），
-    // 于是「我输入一条、结果把上一场听来的也领了」。mcloud-sign 的
+    // 于是「输入一条、结果把上一场听来的也领了」。mcloud-sign 的
     // `drawRedFlower(codes)` 只打调用方给的那几条，CLI 要照这个。
     async (d) => await runLiveDraw(d, opts.codes === undefined ? {} : { codes: opts.codes }),
     deps,
@@ -184,11 +184,11 @@ async function drawFor(
   };
 }
 
-/** 把这一轮落盘的结果照 mcloud-sign 的句子打出来。返回有没有真的打印。 */
+/** 把该次落盘的结果照 mcloud-sign 的句子打出来。返回有没有真的打印。 */
 function printDraw(deps: TaskDeps, before: DrawState | null, log: CliLogger): boolean {
   const st = loadDrawState(deps.store);
   if (st === null) return false;
-  // 口令没变、这一轮早就跑完 ⇒ 不把上次的结果再打一遍（面板那边同样标「上次」）。
+  // 口令没变、该次早就跑完 ⇒ 不把上次的结果再打一遍（面板那边同样标「上次」）。
   if (before?.step === 'done' && st.step === 'done' && st.startedAt === before.startedAt) return false;
   for (const line of drawLogLines(st)) log[line.level](line.text);
   return true;
@@ -224,7 +224,7 @@ export async function autoDrawRedFlower(rt: Runtime): Promise<void> {
   for (const line of collected.detail) log[lineLevel(line)](line);
   if (collected.stopped) return;
 
-  // 照 mcloud-sign：把这一趟**所有**口令都列出来（不只是计数）。
+  // 照 mcloud-sign：把本次运行**所有**口令都列出来（不只是计数）。
   const pool = loadPoolFrom(rt.rawStore).pool;
   const codes = pool.codes.filter((c) => c.state !== 'invalid').map((c) => c.value);
   if (codes.length > 0) log.info(`共提取 ${codes.length} 个口令: ${codes.join(', ')}`);
@@ -241,7 +241,7 @@ export async function autoDrawRedFlower(rt: Runtime): Promise<void> {
     const before = loadDrawState(deps.store);
     const r = await drawFor(deps, { force: true, label: `${acct.label} 领小红花` });
     const printed = printDraw(deps, before, log);
-    // 口令没变、上一轮已跑完 ⇒ 没有新结果可打，就把状态机那句「已跑完」说出来。
+    // 口令没变、此前已跑完 ⇒ 没有新结果可打，就把状态机那句「已跑完」说出来。
     if (!printed) log.info(r.note);
     if (!r.ok) log.error(`领取失败：${r.note}`);
   }

@@ -2,8 +2,8 @@
 //
 // # 现在的形状（P3 / P4 之后）
 //
-// · fetch  —— **异步**（面板的 `host.fetch` 是真 async op；Node 侧是 fetch）
-// · sql    —— 只剩"从旧面板的库里搬一次"用（P4 之后状态在本地 JSON 里）
+// · fetch —— **异步**（面板的 `host.fetch` 是真 async op；Node 侧是 fetch）
+// · sql —— 只剩"从旧面板的库里搬一次"用（P4 之后状态在本地 JSON 里）
 // · smtp / ws_* —— 仍是同步：面板没给异步版，而它们不在热路径上
 //
 // 也就是说：**网络热路径已经全是异步的**，剩下这两条同步的是有意的例外。
@@ -48,7 +48,7 @@ export type WsFrame =
 export interface SmtpOptions {
   host: string;
   port?: number;
-  /** starttls（默认）/ implicit / none。⚠ 面板**拼错会报错**，不会默认成 none。 */
+  /** starttls（默认）/ implicit / none。注意：面板**拼错会报错**，不会默认成 none。 */
   tls?: string;
   user?: string;
   pass?: string;
@@ -61,11 +61,12 @@ export interface SmtpOptions {
 }
 
 export interface Io {
-  /** 发一个请求。**异步**（P3）：面板侧是 `host.fetch`，Node 侧是 `fetch`。
-   *
-   *  ⚠ 为什么必须是异步：同步 op（`http_fetch`）背后是 `sync_bridge` ——
-   *  每次调用新起一个线程 + 新 runtime，而且**阻塞整个插件线程**：上游一慢，
-   *  这个插件的日志/界面/别的任务全排在后面。异步之后同一个线程可以继续干活。 */
+  /**
+   * 发一个请求。**异步**（P3）：面板侧是 `host.fetch`，Node 侧是 `fetch`。
+   * 注意：为什么必须是异步：同步 op（`http_fetch`）背后是 `sync_bridge` ——
+   * 每次调用新起一个线程 + 新 runtime，而且**阻塞整个插件线程**：上游一慢，
+   * 这个插件的日志/界面/别的任务全排在后面。异步之后同一个线程可以继续干活。
+  */
   fetch(url: string, opts?: FetchOptions): Promise<FetchOutcome>;
   /** 查询：行数组；宿主出错时给 `{error}`（保持宿主的形状，由调用方判） */
   sql(sql: string, params?: unknown[]): unknown;

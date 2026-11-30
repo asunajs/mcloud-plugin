@@ -2,20 +2,20 @@
 //
 // 权威源：`mcloud/crates/mcloud-crypto/src/aes.rs`。逐字要点：
 //
-//   const AES_FIXED_IV = b"0102030405060708";   // ⚠ ASCII 数字，不是 0x01 0x02…
-//   fit_key16(key) = key[0..16] 截断 + 用 **\0** 补齐（不是空格）
-//   aes_cbc_encrypt(k, IV, msg)                 // CBC + **PKCS7**
-//   hex::encode(ct)                             // ⚠ 输出 **hex**（DES 那边才是 base64）
+// const AES_FIXED_IV = b"0102030405060708"; // 注意：ASCII 数字，不是 0x01 0x02…
+// fit_key16(key) = key[0..16] 截断 + 用 **\0** 补齐（不是空格）
+// aes_cbc_encrypt(k, IV, msg) // CBC + **PKCS7**
+// hex::encode(ct) // 注意：输出 **hex**（DES 那边才是 base64）
 //
-// ⚠ 加密那半**生产链路才用**（smid 特征体上报，单向）。
+// 注意：加密那半**生产链路才用**（smid 特征体上报，单向）。
 // 解密那半是**登录链路**要的，两条独立的用途：
 //
-//   · `decryptWithDynamicIv` —— 滑块缺口坐标（`data.puzzleLeft` 是
-//     `base64(IV ‖ AES-128-CBC/PKCS7 密文)`）。解出来就是答案，
-//     **不需要图像识别**，也不需要人眼量像素。
-//   · `aesEcbPkcs7DecryptHex` —— 登录成功响应里 `data` 的 `userInfo`。
-//     注意它是 **ECB 不是 CBC**（客户端 `decryptByAes` 就是 ECB）；
-//     模式用错的表现是"解出来是乱码"，而人往往把它当成"密钥不对"，白查半天。
+// · `decryptWithDynamicIv` —— 滑块缺口坐标（`data.puzzleLeft` 是
+// `base64(IV ‖ AES-128-CBC/PKCS7 密文)`）。解出来就是答案，
+// **不需要图像识别**，也不需要人眼量像素。
+// · `aesEcbPkcs7DecryptHex` —— 登录成功响应里 `data` 的 `userInfo`。
+// 注意它是 **ECB 不是 CBC**（客户端 `decryptByAes` 就是 ECB）；
+// 模式用错的表现是"解出来是乱码"，而人往往把它当成"密钥不对"，白查半天。
 //
 // S 盒是**算出来的**，不是抄表：抄一张 256 字节的表，抄错一个字节的表现是
 // "某个明文分段解出来是乱码"，而上游只会说参数错误。算出来的那份对着 FIPS-197
@@ -63,11 +63,12 @@ const SBOX: Uint8Array = (() => {
   return s;
 })();
 
-/** FIPS-197 **逆** S 盒：由正向 S 盒**求逆排列**得到，不抄第二张 256 字节的表。
- *
- *  抄表的风险与正向那张一样（抄错一个字节 ⇒ 某个分段解出来是乱码，
- *  而上游只会说"参数错误"）。求逆是 O(256)，且"确实是逆"这件事
- *  由 `INV_SBOX[SBOX[a]] === a` 这条断言钉住 —— 抄表钉不住。 */
+/**
+ * FIPS-197 **逆** S 盒：由正向 S 盒**求逆排列**得到，不抄第二张 256 字节的表。
+ * 抄表的风险与正向那张一样（抄错一个字节 ⇒ 某个分段解出来是乱码，
+ * 而上游只会说"参数错误"）。求逆是 O(256)，且"确实是逆"这件事
+ * 由 `INV_SBOX[SBOX[a]] === a` 这条断言钉住 —— 抄表钉不住。
+ */
 export const INV_SBOX: Uint8Array = (() => {
   const inv = new Uint8Array(256);
   for (let a = 0; a < 256; a += 1) inv[SBOX[a]!] = a;
@@ -77,9 +78,9 @@ export const INV_SBOX: Uint8Array = (() => {
 /** 复刻 `key.substring(0, 16).padEnd(16, "\0")`。 */
 export function fitKey16(key: string): Uint8Array {
   const out = new Uint8Array(16);
-  // ⚠ 按**字节**截，不是按字符 —— 密钥是 ASCII（`md5` 的前 16 个 hex），
+  // 注意：按**字节**截，不是按字符 —— 密钥是 ASCII（`md5` 的前 16 个 hex），
   // 但按字符截在遇到非 ASCII 时会产出不同的字节序列
-  // ⚠ 用本仓自己的 `utf8`，**不是** `TextEncoder` —— 沙箱里没有那个东西
+  // 注意：用仓库自己的 `utf8`，**不是** `TextEncoder` —— 沙箱里没有那个东西
   // （`main.ts` 的文件头写着；用它的表现是运行时 `TextEncoder is not defined`）
   const src = utf8(key);
   out.set(src.subarray(0, 16));
@@ -162,9 +163,10 @@ export function aes128EncryptBlock(rk: Uint8Array, block: Uint8Array): Uint8Arra
   return s;
 }
 
-/** 单块解密（16 字节）。AES 的逆密码，与 [`aes128EncryptBlock`] 逐轮对称。
- *
- *  状态同样按**列主序**铺：`state[r][c] = in[r + 4c]`。 */
+/**
+ * 单块解密（16 字节）。AES 的逆密码，与 [`aes128EncryptBlock`] 逐轮对称。
+ * 状态同样按**列主序**铺：`state[r][c] = in[r + 4c]`。
+ */
 export function aes128DecryptBlock(rk: Uint8Array, block: Uint8Array): Uint8Array {
   if (block.length !== 16) throw new Error(`AES: 块必须是 16 字节（得到 ${block.length}）`);
   const s = new Uint8Array(block);
@@ -213,12 +215,13 @@ export function aes128DecryptBlock(rk: Uint8Array, block: Uint8Array): Uint8Arra
   return s;
 }
 
-/** PKCS7 去填充。**带校验**：最后那个字节必须是 1..16，且那一段必须全是它。
- *
- *  ⚠ 不校验的写法（"取最后一个字节当长度，砍掉就行"）在密钥错的时候
- *  会静默返回一段截断的垃圾 —— 而调用方看到的是"解出来是乱码"，
- *  于是去查密钥，实际上错的是模式或密钥，本来就该报错。
- *  这里宁可报错：**错的填充几乎一定意味着密钥/模式不对**。 */
+/**
+ * PKCS7 去填充。**带校验**：最后那个字节必须是 1..16，且那一段必须全是它。
+ * 注意：不校验的写法（"取最后一个字节当长度，砍掉就行"）在密钥错的时候
+ * 会静默返回一段截断的垃圾 —— 而调用方看到的是"解出来是乱码"，
+ * 于是去查密钥，实际上错的是模式或密钥，本来就该报错。
+ * 这里宁可报错：**错的填充几乎一定意味着密钥/模式不对**。
+ */
 export function pkcs7Unpad(data: Uint8Array): Uint8Array {
   if (data.length === 0 || data.length % 16 !== 0) {
     throw new Error(`AES: 密文长度不是 16 的整数倍（得到 ${data.length}）`);
@@ -231,10 +234,11 @@ export function pkcs7Unpad(data: Uint8Array): Uint8Array {
   return data.subarray(0, data.length - pad);
 }
 
-/** PKCS7 填充（**这是 AES 那条路的填充**；DES 那边是零填充，别抄混）。
- *
- *  ⚠ 明文长度正好是块长整数倍时，**仍然要补一整块**（值 = 块长）。
- *  "看着够了就不补"是最常见的错法，而它的表现是最后一块解出来少几个字节。 */
+/**
+ * PKCS7 填充（**这是 AES 那条路的填充**；DES 那边是零填充，别抄混）。
+ * 注意：明文长度正好是块长整数倍时，**仍然要补一整块**（值 = 块长）。
+ * "看着够了就不补"是最常见的错法，而它的表现是最后一块解出来少几个字节。
+ */
 export function pkcs7Pad(msg: Uint8Array, blockSize: number): Uint8Array {
   const pad = blockSize - (msg.length % blockSize);
   const out = new Uint8Array(msg.length + pad);
@@ -272,12 +276,12 @@ export function aes128CbcDecrypt(key: Uint8Array, iv: Uint8Array, ct: Uint8Array
     const blk = ct.subarray(off, off + 16);
     const plain = aes128DecryptBlock(rk, blk);
     for (let i = 0; i < 16; i += 1) out[off + i] = plain[i]! ^ prev[i]!;
-    prev = new Uint8Array(blk); // ⚠ 用**密文**块做下一轮的链接，不是明文
+    prev = new Uint8Array(blk); // 注意：用**密文**块做下一轮的链接，不是明文
   }
   return out;
 }
 
-/** ECB 解密（逐块、无链接）。ECB 是**上游协议规定的**形态，不是我们的选择。 */
+/** ECB 解密（逐块、无链接）。ECB 是**上游协议规定的**形态，不是插件的选择。 */
 export function aes128EcbDecrypt(key: Uint8Array, ct: Uint8Array): Uint8Array {
   if (ct.length === 0 || ct.length % 16 !== 0) {
     throw new Error(`AES: 密文必须是 16 的整数倍（得到 ${ct.length}）`);
@@ -290,14 +294,14 @@ export function aes128EcbDecrypt(key: Uint8Array, ct: Uint8Array): Uint8Array {
   return out;
 }
 
-/** ECB 加密（逐块、无链接），PKCS7 填充。
- *
- *  ⚠ ECB 是**上游协议规定的**形态，不是我们的选择 —— 手机端登录体就是这么发的
- *  （见 `mcloud/appLogin.ts`）。ECB 本身"相同明文块 → 相同密文块"的弱点在这里
- *  无所谓：这个请求体只发一次，而且本来就不是保密用途，是**编码**。
- *
- *  加它是为了手机端登录（`Basic base64("mobile:…")` 那条链路）—— 原来这一层
- *  只有解密，因为 PC 端登录体是明文 JSON。 */
+/**
+ * ECB 加密（逐块、无链接），PKCS7 填充。
+ * 注意：ECB 是**上游协议规定的**形态，不是插件的选择 —— 手机端登录体就是这么发的
+ * （见 `mcloud/appLogin.ts`）。ECB 本身"相同明文块 → 相同密文块"的弱点在这里
+ * 无所谓：这个请求体只发一次，而且本来就不是保密用途，是**编码**。
+ * 加它是为了手机端登录（`Basic base64("mobile:…")` 该链路路）—— 原来这一层
+ * 只有解密，因为 PC 端登录体是明文 JSON。
+ */
 export function aes128EcbEncrypt(key: Uint8Array, msg: Uint8Array): Uint8Array {
   const rk = aes128KeyExpansion(key);
   const padded = pkcs7Pad(msg, 16);
@@ -313,10 +317,11 @@ export function aesEcbPkcs7EncryptHex(key: string, message: string): string {
   return toHex(aes128EcbEncrypt(fitKey16(key), utf8(message)));
 }
 
-/** 动态 IV 加密：输出 `base64(IV ‖ 密文)`。
- *
- *  IV 在**明文里带着**，所以解密方不需要事先知道它 —— 这是协议的选择，
- *  不是"IV 复用"那种错（每次调用方给的 IV 是固定常量，见 PUZZLE_AES_IV）。 */
+/**
+ * 动态 IV 加密：输出 `base64(IV ‖ 密文)`。
+ * IV 在**明文里带着**，所以解密方不需要事先知道它 —— 这是协议的选择，
+ * 不是"IV 复用"那种错（每次调用方给的 IV 是固定常量，见 PUZZLE_AES_IV）。
+ */
 export function encryptWithDynamicIv(key: Uint8Array, iv: Uint8Array, plaintext: string): string {
   const ct = aes128CbcEncrypt(key, iv, pkcs7Pad(utf8(plaintext), 16));
   const joined = new Uint8Array(16 + ct.length);
@@ -325,11 +330,12 @@ export function encryptWithDynamicIv(key: Uint8Array, iv: Uint8Array, plaintext:
   return toBase64(joined);
 }
 
-/** 动态 IV 解密，输入为 `base64(IV ‖ 密文)`。
- *
- *  ⚠ `raw.length < 32` 直接判非法：至少 IV + 一个块，否则不可能是合法密文。
- *  不判的话，短输入会走到 `subarray` 拿到空块，报的错就变成
- *  "密文长度不是 16 的整数倍（得到 0）" —— 离真正的原因（输入根本不是密文）很远。 */
+/**
+ * 动态 IV 解密，输入为 `base64(IV ‖ 密文)`。
+ * 注意：`raw.length < 32` 直接判非法：至少 IV + 一个块，否则不可能是合法密文。
+ * 不判的话，短输入会走到 `subarray` 拿到空块，报的错就变成
+ * "密文长度不是 16 的整数倍（得到 0）" —— 离真正的原因（输入根本不是密文）很远。
+ */
 export function decryptWithDynamicIv(key: Uint8Array, payloadB64: string): string {
   const raw = fromBase64(payloadB64);
   if (raw.length < 32) throw new Error('AES: 动态 IV 载荷太短（至少 IV + 一个块）');
@@ -338,10 +344,11 @@ export function decryptWithDynamicIv(key: Uint8Array, payloadB64: string): strin
   return fromUtf8(pkcs7Unpad(aes128CbcDecrypt(key, iv, ct)));
 }
 
-/** AES-128-ECB/PKCS7 解密，输入是 **hex 字符串**（不是 base64）。
- *
- *  ⚠ 与上面的 CBC 路径**模式不同**，不能互相替代 —— 用错了表现为
- *  "解出来是乱码"，而调用方往往会把它当成"密钥不对"。 */
+/**
+ * AES-128-ECB/PKCS7 解密，输入是 **hex 字符串**（不是 base64）。
+ * 注意：与上面的 CBC 路径**模式不同**，不能互相替代 —— 用错了表现为
+ * "解出来是乱码"，而调用方往往会把它当成"密钥不对"。
+ */
 export function aesEcbPkcs7DecryptHex(key: string, ciphertextHex: string): string {
   const ct = fromHex(ciphertextHex.trim());
   return fromUtf8(pkcs7Unpad(aes128EcbDecrypt(fitKey16(key), ct)));

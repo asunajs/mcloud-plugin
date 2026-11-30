@@ -9,8 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// ⚠ 候选表要与 `shots.mjs` / `shot-cfg.mjs` 等**同一份**：这台机器上只装了 Edge，
-//   少了这一条就报"找不到浏览器"（2026-11-26 实测：四个 shot 脚本里只有这个跑不起来）。
+// 注意：候选表要与 `shots.mjs` / `shot-cfg.mjs` 等**同一份**：这台机器上只装了 Edge，
+// 少了这一条就报"找不到浏览器"。
 const BROWSERS = [
   process.env.BROWSER,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -144,9 +144,9 @@ fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
 console.log(out);
 ws.close();
 proc.kill();
-// ⚠ 临时 profile 的清理**不许**让脚本失败：Chrome 退出时还在往里写，
-//   `rmSync` 会撞 ENOTEMPTY。截图已经写完了，那才是这一趟的目的
-//  —— `shots.mjs` 当初就是被这个坑到 exit 1。
+// 注意：临时 profile 的清理**不许**让脚本失败：Chrome 退出时还在往里写，
+// `rmSync` 会撞 ENOTEMPTY。截图已经写完了，那才是该测试的目的
+// —— `shots.mjs` 当初就是被这个坑到 exit 1。
 try {
   fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 } catch {

@@ -39,21 +39,21 @@ syncTaskReadiness(store);
 
 // transport 的 `timeoutMs` 是**每一发请求**的超时（1500ms），与路由的**执行预算**
 // 是两件事：预算是"这一条 handler 从头跑到尾能占多久"。
-// ⚠ panel-llrt 对**整个插件的 web 调用**统一给 30 秒（`web.rs` 的
-//   `WEBUI_BUDGET_MS`），没有按路由声明的口子 —— `RouteEntry.budget_ms` 在
-//   插件这一侧收下来没处递（留着等面板加 API，R5），所以慢只读路由靠的是
-//   这个 30 秒 + 自己把单发请求的超时收短。
+// 注意：panel-llrt 对**整个插件的 web 调用**统一给 30 秒（`web.rs` 的
+// `WEBUI_BUDGET_MS`），没有按路由声明的口子 —— `RouteEntry.budget_ms` 在
+// 插件这一侧收下来没处递（留着等面板加 API，R5），所以慢只读路由靠的是
+// 这个 30 秒 + 自己把单发请求的超时收短。
 // 慢只读端点放宽到 12 秒；**写操作仍是 1500ms**（`SLOW_READ_PATTERNS` 只列只读 GET）。
 const transport = makeTransport((url) => timeoutForUrl(url).ms);
 const host = makeHost();
 
-// ── 侧边栏入口 ──
+// 侧边栏入口 ──
 panel.sidebar({
-  // 侧栏/页面上显示的产品名：用户口径「移动云盘」（2026-11-13）
+  // 侧栏/页面上显示的产品名：「移动云盘」
   title: '移动云盘',
 });
 
-// ── 路由 ──
+// 路由 ──
 let registered = 0;
 try {
   for (const r of mcloudRoutes({
@@ -73,7 +73,7 @@ try {
   throw e;
 }
 
-// ── 自检也做成一条路由 ──
+// 自检也做成一条路由 ──
 //
 // 为什么是路由而不是 cron：老的写法是一条每 5 分钟跑一次的 `selftest` 任务，
 // 那是「面板上 25 条任务」里的两条之一 —— 用户看不懂「自检」是什么，
@@ -82,7 +82,7 @@ try {
 //
 // 它验的是沙箱这一层（QuickJS + 无 TextEncoder/Buffer/crypto + SQLite），
 // 因为「Node 里绿」和「沙箱里绿」是两件事 —— 不对的话表现是
-// 「上游回一个签名错误」，在真机上排查很贵。
+// 「上游回一个签名错误」，在实际环境上排查很贵。
 const selftestRoute: RouteEntry = {
   path: '/plugins/mcloud/api/selftest',
   method: 'GET',

@@ -2,9 +2,9 @@
 //
 // 帧一律**逐字照抓包 §二 的形状**（`o` / `a["<b64>"]` / `c[…]` / `""`），入站的字节
 // **现造**而不是硬编码一段来路不明的 base64 —— 因为「帧长什么样」这条判据是抓包 §3.1
-// 的字段路径（`MSync.9.2.6.4.2`），硬编码会把它变成"某个我看不懂的串"。
+// 的字段路径（`MSync.9.2.6.4.2`），硬编码会把它变成"某个插件看不懂的串"。
 //
-// ⚠ 本文件是**唯一**需要 msync.ts 到位才能跑的地方：命令、构造与解码都走它的导出
+// 注意：本文件是**唯一**需要 msync.ts 到位才能跑的地方：命令、构造与解码都走它的导出
 // （`encodeProvision` / `encodeHeartbeat` / `encodeAck` / `decodeMsync`），
 // 一处也没自己实现 protobuf。cmd=2（弹幕）**msync 没有对应的构造函数**
 // ⇒ 这里按抓包 §3.1 的字段号手拼一条最小报文，并且**开工先自检**
@@ -39,12 +39,12 @@ import {
 } from '../src/mcloud/msync.ts';
 import { fromBase64, toBase64, utf8 } from '../src/crypto/bytes.ts';
 
-// ══════════════════════════ 夹具与工具 ══════════════════════════
+// 夹具与工具
 
 /** 首帧时刻（毫秒）—— 取抓包那一场附近的整数，纯粹为了读起来像真的。 */
 const T0 = 1790147831000;
 
-/** 抓包 §四：心跳间隔实测 14929 / 15128 / 14896 / 15022 ms ⇒ 默认 15000。 */
+/** 抓包 §四：心跳间隔验证 14929 / 15128 / 14896 / 15022 ms ⇒ 默认 15000。 */
 const HEARTBEAT_MS = 15000;
 
 const OPTS: ListenerOptions = {
@@ -59,7 +59,7 @@ function listener(extra: Partial<ListenerOptions> = {}): Listener {
   return createListener({ ...OPTS, ...extra });
 }
 
-// ── 最小的 proto3 写手（**只为造 cmd=2 的入站帧**，字段号照抓包 §3.1 逐条） ──
+// 最小的 proto3 写手（**只为造 cmd=2 的入站帧**，字段号照抓包 §3.1 逐条） ──
 
 function varint(n: number): number[] {
   const out: number[] = [];
@@ -77,19 +77,19 @@ function lenField(field: number, body: readonly number[] | Uint8Array): number[]
   return [...varint((field << 3) | 2), ...varint(body.length), ...body];
 }
 
-/** 一条 `command=2`（弹幕）的 MSync：
- *
- *  ```text
- *    MSync.8 = 2                                  （command）
- *    MSync.9 = Payload
- *        .2 = Message
- *            .1 = <msgId>                         （19 位十进制，抓包 §3.1）
- *            .6 = Content
- *                .4 = { 2: "<弹幕文本>" }         ⭐ 文本在这里
- *  ```
- *
- *  ⚠ 抓包 §3.1 里那个 `4:{1:0 2:"…"}` 的 `1:0` 是 **proto3 默认值** ⇒ wire 上不出现
- *  （Rust 的 `live_msync.rs` 文件头第 1 条讲的就是这条：默认值一律不写）。 */
+/**
+ * 一条 `command=2`（弹幕）的 MSync：
+ * ```text
+ * MSync.8 = 2                                  （command）
+ * MSync.9 = Payload
+ * .2 = Message
+ * .1 = <msgId>                         （19 位十进制，抓包 §3.1）
+ * .6 = Content
+ * .4 = { 2: "<弹幕文本>" }         ⭐ 文本在这里
+ * ```
+ * 注意：抓包 §3.1 里那个 `4:{1:0 2:"…"}` 的 `1:0` 是 **proto3 默认值** ⇒ wire 上不出现
+ * （Rust 的 `live_msync.rs` 文件头第 1 条讲的就是这条：默认值一律不写）。
+ */
 function danmakuBytes(msgId: string, text: string): Uint8Array {
   const element = lenField(2, utf8(text));
   const content = lenField(4, element);
@@ -98,10 +98,11 @@ function danmakuBytes(msgId: string, text: string): Uint8Array {
   return new Uint8Array([...varint((8 << 3) | 0), 2, ...lenField(9, payload)]);
 }
 
-/** `a["<b64>", …]` —— 服务端推下来的数据帧（抓包 §二：`a[` 85/85 全是 S→C）。
- *
- *  ⚠ 那个 `[` 由 `JSON.stringify` 给，前缀只补一个 `a`（`SOCKJS_DATA_PREFIX` 是 `a[`，
- *  再补一次就变成 `a[["…"` ⇒ 整帧判坏帧 —— 第一版就是这么写错的，这里记一笔）。 */
+/**
+ * `a["<b64>", …]` —— 服务端推下来的数据帧（抓包 §二：`a[` 85/85 全是 S→C）。
+ * 注意：那个 `[` 由 `JSON.stringify` 给，前缀只补一个 `a`（`SOCKJS_DATA_PREFIX` 是 `a[`，
+ * 再补一次就变成 `a[["…"` ⇒ 整帧判坏帧 —— 早期实现就是这么写错的，这里记一笔）。
+ */
 function inbound(...msyncs: readonly Uint8Array[]): string {
   return `a${JSON.stringify(msyncs.map((m) => toBase64(m)))}`;
 }
@@ -112,10 +113,11 @@ function sentMsync(frame: string): ReturnType<typeof decodeMsync> {
   return decodeMsync(fromBase64(frame.slice(2, -2)));
 }
 
-/** 造一条服务端回下来的 `command=3`（PROVISION 的响应）。
- *
- *  msync 没有「服务端响应」的构造函数 ⇒ 用 `encodeProvision` 的字节（它的 command 就是 3）
- *  当入站夹具；自检在第一个用到它的用例里做。 */
+/**
+ * 造一条服务端回下来的 `command=3`（PROVISION 的响应）。
+ * msync 没有「服务端响应」的构造函数 ⇒ 用 `encodeProvision` 的字节（它的 command 就是 3）
+ * 当入站夹具；自检在第一个用到它的用例里做。
+ */
 function provisionAckBytes(): Uint8Array {
   return encodeProvision({ accessToken: OPTS.accessToken, resource: `webim_${T0}`, deviceUuid: '', phone: OPTS.phone }, T0 + 515);
 }
@@ -128,7 +130,7 @@ function enteredRoom(extra: Partial<ListenerOptions> = {}): Listener {
   return l;
 }
 
-// ══════════════════════════ 一、`o` ⇒ PROVISION 只发一次 ══════════════════════════
+// 一、`o` ⇒ PROVISION 只发一次
 
 test('`o` ⇒ 一条 PROVISION（`["…"]`、command=3）；重复 `o` **不重发**', async () => {
   const l = listener();
@@ -148,7 +150,7 @@ test('`o` ⇒ 一条 PROVISION（`["…"]`、command=3）；重复 `o` **不重�
   assert.equal(l.state().provisionSent, true);
 });
 
-// ══════════════════════════ 二、cmd=3 前后：enteredRoom 的判据 ══════════════════════════
+// 二、cmd=3 前后：enteredRoom 的判据
 
 test('PROVISION 响应之前/之后：`enteredRoom` = 收到过 `o` **且**收到过 cmd=3', async () => {
   const l = listener();
@@ -188,7 +190,7 @@ test('没收到 `o`、只收到 cmd=3 ⇒ `enteredRoom` 仍是 false（判据是
   );
 });
 
-// ══════════════════════════ 三、心跳（抓包 §四：约 15 秒一次） ══════════════════════════
+// 三、心跳（抓包 §四：约 15 秒一次）
 
 test('心跳第一拍紧跟 PROVISION 的响应（抓包 §四：ack +515 ms、第一拍 +608 ms）', async () => {
   const l = listener();
@@ -217,7 +219,7 @@ test('`dueHeartbeat`：进房间之前不发；到 15 秒才发；同一时刻�
   assert.equal(sentMsync(due[0]!).command, CMD_HEARTBEAT);
   assert.deepEqual([...l.dueHeartbeat(T0 + 515 + HEARTBEAT_MS)], [], '同一时刻重复调用不重复发');
 
-  // 15.1 秒的间隔（抓包实测就是 14.9–15.1 这种抖动）⇒ 下一拍照常发。
+  // 15.1 秒的间隔（抓包验证就是 14.9–15.1 这种抖动）⇒ 下一拍照常发。
   const next = l.dueHeartbeat(T0 + 515 + HEARTBEAT_MS + 15_132);
   assert.equal(next.length, 1);
   const s = l.state();
@@ -230,9 +232,9 @@ test('`heartbeatMs` 可改（抓包那 5 拍的间隔是**实测**值，不是�
   assert.equal(l.dueHeartbeat(T0 + 515 + 1000).length, 1);
 });
 
-// ══════════════════════════ 四、服务端的 ack 回执与心跳回应：不回 ══════════════════════════
+// 四、服务端的 ack 回执与心跳回应：不回
 
-test('服务端回下来的 cmd=1（心跳回应）与 cmd=0（ack 回执）⇒ 我们**不回**任何东西', async () => {
+test('服务端回下来的 cmd=1（心跳回应）与 cmd=0（ack 回执）⇒ 插件**不回**任何东西', async () => {
   const l = enteredRoom();
 
   const srvHeartbeat = l.onFrame(inbound(encodeHeartbeat(T0 + 600)), T0 + 600);
@@ -244,7 +246,7 @@ test('服务端回下来的 cmd=1（心跳回应）与 cmd=0（ack 回执）⇒ 
   assert.equal(srvAck.closed, undefined);
 });
 
-// ══════════════════════════ 五、弹幕 ⇒ 文本上抛 + ack ══════════════════════════
+// 五、弹幕 ⇒ 文本上抛 + ack
 
 test('收到 cmd=2 弹幕 ⇒ 文本上抛，并回一条 cmd=0 ack（**带被确认的 msgId**）', async () => {
   const l = enteredRoom();
@@ -284,10 +286,10 @@ test('cmd=2 但**没有 msgId** ⇒ 不 ack（不许编一个），也不因此�
 
   const act = l.onFrame(inbound(noMsgId), T0 + 900);
   assert.deepEqual(act.outbound, [], '没有 msgId 就没有可确认的对象');
-  assert.equal(act.closed, undefined, '这一帧读得懂，不该被当成"对面不是我们的端点"');
+  assert.equal(act.closed, undefined, '这一帧读得懂，不该被当成"对端不是插件端点"');
 });
 
-// ══════════════════════════ 六、关闭 ══════════════════════════
+// 六、关闭
 
 test('服务端 `c[…]` ⇒ 报关闭（人话），并且之后再收到什么都没反应', async () => {
   const l = enteredRoom();
@@ -308,7 +310,7 @@ test('空串帧：不算坏帧、不关闭，机器照常能用（抓包 §二 �
   const blank = l.onFrame(CLIENT_CLOSE_FRAME, T0 + 1100);
   assert.deepEqual(blank.outbound, []);
   assert.equal(blank.closed, undefined);
-  assert.equal(l.state().closed, false, '空串是**客户端**关连接用的帧，不是"服务端把我们关了"');
+  assert.equal(l.state().closed, false, '空串是**客户端**关连接用的帧，不是"服务端主动关闭连接"');
 
   // 「照常能用」要**看得见**：后面那条弹幕照样拿到文本、照样 ack 出去。
   const act = l.onFrame(inbound(danmakuBytes('1790147831719000003', '口令1:MClaw全能小助手')), T0 + 1200);
@@ -316,7 +318,7 @@ test('空串帧：不算坏帧、不关闭，机器照常能用（抓包 §二 �
   assert.equal(act.outbound.length, 1);
 });
 
-// ══════════════════════════ 七、连续坏帧 ══════════════════════════
+// 七、连续坏帧
 
 test('连续解不开的帧到上限 ⇒ 要求收工（原因里有"解不开"与上限）', async () => {
   const l = enteredRoom({ malformedLimit: 3 });
@@ -334,7 +336,7 @@ test('连续解不开的帧到上限 ⇒ 要求收工（原因里有"解不开"�
 
 test('能被归类的帧会**清零**连续坏帧（Rust 那个 early-return bug 的回归）', async () => {
   // 坏 → 坏 →（可归类的一帧）→ 坏 → 坏：不算到上限；再来一个坏帧才收工。
-  // ⚠ 少了清零就会在第 5 帧（坏 #3）收工 —— 那正是 Rust 修过的那个 bug：
+  // 注意：少了清零就会在第 5 帧（坏 #3）收工 —— 那正是 Rust 修过的那个 bug：
   // 心跳 / `o` / `c[...]` 那些 early return 绕过了清零，一条正常帧流也会被攒满坏帧判死。
   const viaOpen = enteredRoom({ malformedLimit: 3 });
   viaOpen.onFrame('a[{}]', T0);
@@ -362,7 +364,7 @@ test('`malformedLimit = 0` ⇒ 不因为坏帧收工（Rust 的 0 = 一直挂着
   assert.equal(l.state().closed, false);
 });
 
-// ══════════════════════════ 八、`h`：未判定项 ══════════════════════════
+// 八、`h`：未判定项
 
 test('`h`（SockJS 心跳）⇒ 抓包零样本，判为**未判定**：不回帧、上报给调用方', async () => {
   const l = enteredRoom();
@@ -380,7 +382,7 @@ test('`h`（SockJS 心跳）⇒ 抓包零样本，判为**未判定**：不回�
   assert.equal(after.outbound.length, 1, 'ack 照发');
 });
 
-// ══════════════════════════ 九、SockJS 包/拆 ══════════════════════════
+// 九、SockJS 包/拆
 
 test('`sockjsSendFrame` 是 `["<b64>"]`；`sockjsDataFrames` 能把它原样拆回来', async () => {
   const bytes = danmakuBytes('1790147831719000005', '小红花口令：一键9图出圈');
@@ -402,7 +404,7 @@ test('`sockjsDataFrames`：多条保序；不是 JSON 数组就抛（调用方�
   assert.deepEqual(many[0], a);
   assert.deepEqual(many[1], b);
 
-  // 三档读不懂（⚠ `'a[{}]'` 切掉前缀那个 `a` 之后是 `[{}]` —— **是**合法 JSON 数组，
+  // 三档读不懂（注意：`'a[{}]'` 切掉前缀那个 `a` 之后是 `[{}]` —— **是**合法 JSON 数组，
   // 只是元素不是字符串 ⇒ 那句报错说的是"元素"，不是"不是数组"）。
   assert.throws(() => sockjsDataFrames(SOCKJS_OPEN), /JSON/); // `o` 切掉 `o` 剩空串 ⇒ 语法错
   assert.throws(() => sockjsDataFrames('a"x"'), /不是 JSON 数组/);
@@ -411,13 +413,13 @@ test('`sockjsDataFrames`：多条保序；不是 JSON 数组就抛（调用方�
 });
 
 test('坏 base64 ⇒ 计成坏帧（判据是 `isMsync`，不是异常 —— 这条守的是"注释写的行为真的成立"）', async () => {
-  // ⚠ 背景：`decodeMsync` 有意**不抛**（解不开就返回 `isMsync:false`），
-  //   而 `fromBase64` 是宽容解码器 ⇒ 早先那版用 `try/catch` 判坏帧，
-  //   结果是**那一支永远不触发**：`a["!!!!"]` 会被静默当成"解开了、只是没文本"。
+  // 注意：背景：`decodeMsync` 有意**不抛**（解不开就返回 `isMsync:false`），
+  // 而 `fromBase64` 是宽容解码器 ⇒ 早先那版用 `try/catch` 判坏帧，
+  // 结果是**那一支永远不触发**：`a["!!!!"]` 会被静默当成"解开了、只是没文本"。
   const l = createListener({
     accessToken: 'JWT',
     chatRoomId: '123',
-    phone: '13700137001',
+    phone: '13800013800',
     deviceUuid: '',
     malformedLimit: 3,
   });
@@ -431,7 +433,7 @@ test('坏 base64 ⇒ 计成坏帧（判据是 `isMsync`，不是异常 —— �
   assert.equal(bad.texts.length, 0);
   assert.equal(bad.outbound.length, 0, '坏帧不该引出任何要发的东西');
   // 攒够上限（3）就该要求收工 —— 走的是**坏帧判据**那条路，不是异常那条。
-  // ⚠ 上面那条 `bad` 已经是**第 1 帧**坏帧，所以这里再发 2 帧就到上限。
+  // 注意：上面那条 `bad` 已经是**第 1 帧**坏帧，所以这里再发 2 帧就到上限。
   l.onFrame('a["!!!!not-base64!!!!"]', 1_750_000_000_300);
   const third = l.onFrame('a["!!!!not-base64!!!!"]', 1_750_000_000_400);
   assert.ok(

@@ -42,12 +42,13 @@ export function utf8(s: string): Uint8Array {
   return new Uint8Array(out);
 }
 
-/** UTF-8 字节 → 字符串。严格按 WHATWG 的 UTF-8 解码算法（与 `TextDecoder` 一致）。
- *
- *  为什么值得照抄算法而不是「手写个能跑的」：非法序列上「吐几个 U+FFFD」是有规范的 ——
- *  按字节吐是不对的（一个非法字节序列只该吐**一个**替换符，然后从违规的那个字节重新处理）。
- *  第一版我就是按字节吐，test 里那条「跟 TextDecoder 逐字节一致」的断言直接把它抓了出来。
- *  插件拿它解上游响应，虽然正常情况都是合法 UTF-8，但「差不多对」在这种基础层没有意义。 */
+/**
+ * UTF-8 字节 → 字符串。严格按 WHATWG 的 UTF-8 解码算法（与 `TextDecoder` 一致）。
+ * 为什么值得照抄算法而不是「手写个能跑的」：非法序列上「吐几个 U+FFFD」是有规范的 ——
+ * 按字节吐是不对的（一个非法字节序列只该吐**一个**替换符，然后从违规的那个字节重新处理）。
+ * 早期实现就是按字节吐，test 里那条「跟 TextDecoder 逐字节一致」的断言直接把它抓了出来。
+ * 插件拿它解上游响应，虽然正常情况都是合法 UTF-8，但「差不多对」在这种基础层没有意义。
+ */
 export function fromUtf8(b: Uint8Array): string {
   let s = '';
   let codePoint = 0;

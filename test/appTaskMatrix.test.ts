@@ -1,10 +1,10 @@
 // App 任务矩阵（`app-task-matrix`）—— `app-task` 的只读半边。
 //
 // 重点全在**别把没有的活报成有**、以及两个实拍坑上：
-//   · `result` 是空**对象**（`{}`）而不是空数组 —— 实拍就是这样
-//   · `groupid` 全小写 / `groupId` 驼峰 —— 两族的真实差异，都要认
-//   · 字段不全 ⇒ 不参与（`skip`），不是"可做" —— 宁可漏报，也不要报出不存在的活
-//   · 一次调用**只读一个 group**、只发一个请求，2 次覆盖一轮
+// · `result` 是空**对象**（`{}`）而不是空数组 —— 实拍就是这样
+// · `groupid` 全小写 / `groupId` 驼峰 —— 两族的真实差异，都要认
+// · 字段不全 ⇒ 不参与（`skip`），不是"可做" —— 宁可漏报，也不要报出不存在的活
+// · 一次调用**只读一个 group**、只发一个请求，2 次覆盖一轮
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,7 +63,7 @@ test('解析：groupid 小写与 groupId 驼峰都认（两族的真实差异）
   assert.equal(parseMatrixItem({ name: '永葆童心', description: '领38云朵', currstep: 4 })!.currStep, 4);
 });
 
-// 界面徽章那句"照抄上游"依赖这一格 —— 词不许由我们造（mcloud 的同一个错：`694e35f`）。
+// 界面徽章那句"照抄上游"依赖这一格 —— 词不许由插件造（mcloud 的同一个错：`694e35f`）。
 test('⚠ 解析：按钮那一格按**端**优先取（email → app → out），同端里 buttonProperty 先于 button', async () => {
   // 1021 那种：只有 `button`、没有 `buttonProperty`
   const only = parseMatrixItem({
@@ -84,8 +84,8 @@ test('⚠ 解析：按钮那一格按**端**优先取（email → app → out）
     button: { app: { text: '旧的那份' } },
   })!;
   assert.equal(both.buttonOutText, '去完成');
-  // ⚠ **外层是端、内层才是形状**：`button.email` 要赢过 `buttonProperty.app`
-  //   （App 渲染的是 email/app 那一份，用户就是拿 App 比 —— mcloud 2026-10-11 口径）
+  // 注意：**外层是端、内层才是形状**：`button.email` 要赢过 `buttonProperty.app`
+  // （App 渲染的是 email/app 那一份，用户就是拿 App 比 —— mcloud 口径）
   const ends = parseMatrixItem({
     id: 1017,
     state: 'WAIT',
@@ -133,7 +133,7 @@ test('一步只读一个**市场**、只发一个请求，2 次覆盖一轮并�
     assert.equal(out.ok, true);
     assert.equal(r.sent.length - before, 1, `第 ${i + 1} 次只该发一个请求`);
     assert.equal(r.sent[before]!.method, 'POST');
-    // ⚠ V3：`group` 是**空串**，市场在 `marketname` 上（一发拿整个市场）
+    // 注意：V3：`group` 是**空串**，市场在 `marketname` 上（一发拿整个市场）
     assert.ok(
       r.sent[before]!.body.includes(`"marketname":"${MATRIX_MARKETS[i]}"`),
       `第 ${i + 1} 次的体里该有 marketname=${MATRIX_MARKETS[i]}，实际 ${r.sent[before]!.body.slice(0, 120)}`,
@@ -182,9 +182,9 @@ test('上游报错时如实失败，且**不推进游标**（下一轮还能重�
   assert.equal(store.getState(STATE_GROUP_INDEX) ?? '0', '0', '失败了不该跳过这一组');
 });
 
-// ⚠ 真机形状（2026-10-14 实测）：`result` 是**按组名分键**的对象。
-//   这一条是"只跑单测发现不了"的典型 —— 原来只找 list/tasks/taskList/items，
-//   于是 8 个组全读成 0 条，而每条 note 都写着"成功"。
+// 注意：实际环境形状：`result` 是**按组名分键**的对象。
+// 这一条是"只跑单测发现不了"的典型 —— 原来只找 list/tasks/taskList/items，
+// 于是 8 个组全读成 0 条，而每条 note 都写着"成功"。
 test('⚠ `result` 按**组名分键**（真机形状）—— 组名对上才取得到条目', async () => {
   const real = {
     day: [{ id: 106, marketname: 'sign_in_3', groupid: 'day', enable: 1, name: '手动上传一个文件' }],
@@ -196,7 +196,7 @@ test('⚠ `result` 按**组名分键**（真机形状）—— 组名对上才�
   assert.equal(day[0]!.groupId, 'day');
   const month = parseMatrix(real, 'month');
   assert.equal(month[0]!.taskId, 607);
-  // ⚠ 空组是真的空（`group=new` 那条回 `result:{}`）—— 不是解析失败
+  // 注意：空组是真的空（`group=new` 那条回 `result:{}`）—— 不是解析失败
   assert.deepEqual(parseMatrix({}, 'new'), []);
   // 组名对不上 ⇒ 取不到（不是"退回取第一个键" —— 那会把 day 的条目当成 month 的）
   assert.deepEqual(parseMatrix(real, 'nope'), []);
@@ -205,7 +205,7 @@ test('⚠ `result` 按**组名分键**（真机形状）—— 组名对上才�
 });
 
 test('凭据过期：**不发** taskListV3（否则把读数盖成全零的"游客清单"）', async () => {
-  // 现场 2026-11-01：过期会话下 taskListV3 回 `{"code":0,…20 条全 WAIT}`，
+  // 故障现场：过期会话下 taskListV3 回 `{"code":0,…20 条全 WAIT}`，
   // 三个号读出来**一模一样** —— 那是游客清单，不是各自的数据。
   const expired = `${btoa(JSON.stringify({ alg: 'HS256' }))}.${btoa(JSON.stringify({ exp: 1700000000 }))}.sig`;
   const store = memStore();

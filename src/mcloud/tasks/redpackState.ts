@@ -2,24 +2,24 @@
 //
 // # 为什么单独一个文件
 //
-// 这一族的编排要跨两个模块（整趟的状态机 + 单条任务的链条状态机），两边都要读写
+// 该协议族的编排要跨两个模块（整趟的状态机 + 单条任务的链条状态机），两边都要读写
 // 同一份台账。形状与"哪些算凭据、什么时候抹"定在一处，就不会出现两边各存一套、
 // 其中一边漏抹凭据的情况。
 //
 // # 哪些东西**只在本趟活**
 //
 // `token`（活动站给自己的那张票）与 `hwToken`（华为侧的票）都是**凭据**，落盘只为
-// 了跨 drain 的几步；整趟走完（或这一趟被打断后重新起）就抹掉。
-// ⚠ 参照实现把 token 常驻在 `ctx.state` 里跨轮复用，而它**没有**一条实拍说明这张票
-// 的有效期 —— 我们宁可每趟重换（两发只读，代价很小），也不留一份"不知道什么时候烂"
+// 了跨 drain 的几步；整趟走完（或本次运行被打断后重新起）就抹掉。
+// 注意：参照实现把 token 常驻在 `ctx.state` 里跨轮复用，而它**没有**一条实拍说明这张票
+// 的有效期 —— 插件宁可每趟重换（两发只读，代价很小），也不留一份"不知道什么时候烂"
 // 的凭据在盘上。
 //
 // # `written` 是**按天**的，不是按趟
 //
 // 用户一天可能让日常跑好几趟（后一趟是兜底，见 `entries/daily.ts`）。
-// 参照实现一天只跑一次，所以它只需要"这一趟最多写一次"。我们要是只按趟记，
+// 参照实现一天只跑一次，所以它只需要"本次运行最多写一次"。插件要是只按趟记，
 // 后面那一趟就会把上一趟**登记过但状态还是 0** 的那几条再登记一遍
-// （真机读数里 `已登记: 打开云手机消息通知 (未完成)` 就是这种：写过了，表里还是 0）。
+// （实际环境读数里 `已登记: 打开云手机消息通知 (未完成)` 就是这种：写过了，表里还是 0）。
 // ⇒ 按天记：同一个 taskCode 今天写过就不再写。
 
 import type { Store } from '../../store/types.ts';
@@ -86,12 +86,14 @@ export interface RedpackQueueApp {
   apkName: string;
 }
 
-/** 一条任务当前这一趟的处置。 */
+/** 一条任务在当前运行中的处置。 */
 export interface RedpackJob {
   taskCode: string;
   taskName: string;
-  /** 活动站的编号，**原样**存（`userCompleteTask` / `userInstallApp` 要 `string | number`，
-   *  发之前由 `idForSend` 收窄；上游给的是数字还是字符串都照它）。 */
+  /**
+   * 活动站的编号，**原样**存（`userCompleteTask` / `userInstallApp` 要 `string | number`，
+   * 发之前由 `idForSend` 收窄；上游给的是数字还是字符串都照它）。
+  */
   id: unknown;
   /** 读表时那一条的 `userStatus`（`已登记: X (未完成)` 那一行要说它，回查后会被更新） */
   status?: number | undefined;
@@ -108,8 +110,10 @@ export interface RedpackJob {
   pollTries?: number | undefined;
   topicId?: unknown;
   topicQuestion?: string | undefined;
-  /** 由题面查出来的答案字母（`A`–`D`）。存下来是因为「取题」和「作答」
-   *  分两段：断点回来时不必重新读一遍题库。 */
+  /**
+   * 由题面查出来的答案字母（`A`–`D`）。存下来是因为「取题」和「作答」
+   * 分两段：断点回来时不必重新读一遍题库。
+  */
   topicAnswer?: string | undefined;
   topicTries?: number | undefined;
   /** 华为侧的票（**凭据**，只在本趟用） */
@@ -145,16 +149,17 @@ export interface RedpackState {
   written: string[];
   /** 给用户看的行（参照实现那些 `已完成: …` 的句子） */
   lines: string[];
-  /** 已经交给日志的行数（避免下一趟重复交一遍） */
+  /** 已经交给日志的行数（避免后续运行重复交一遍） */
   reported: number;
   board: RedpackBoard;
 }
 
 /** 开没开（**默认开**）。 */
-/** 开没开。**委托给统一的子任务开关**（账号 > 公共 > 缺省，见 `taskSwitches.ts`）。
- *
- *  ⚠ 缺省是**关**（2026-11-25 口径）。老键 `mcloud.redpack.enabled` 只在
- *  `migrateTaskSwitches` 里读一次，之后不再参与判定 —— 一份设置只有一个家。 */
+/**
+ * 开没开。**委托给统一的子任务开关**（账号 > 公共 > 缺省，见 `taskSwitches.ts`）。
+ * 注意：缺省是**关**。老键 `mcloud.redpack.enabled` 只在
+ * `migrateTaskSwitches` 里读一次，之后不再参与判定 —— 一份设置只有一个家。
+ */
 export function redpackEnabled(store: Pick<Store, 'getState'>): boolean {
   return taskOn(store, 'redpack');
 }
@@ -169,11 +174,12 @@ export function loadRedpackBase(store: Pick<Store, 'getState'>): string | undefi
   return v && v.trim() ? v.trim().replace(/\/+$/, '') : undefined;
 }
 
-/** 今天（**本地**日）。
- *
- *  ⚠ 不能像 `appTask.today()` 那样切 `nowIso` 的前十位：那是 UTC 日，
- *  而 UTC 的日界正好落在北京 08:00 —— 日常早上那一趟按 UTC 算会落进"前一天"，
- *  于是同一趟里的登记账分属两个"天"，`written` 那道闸形同没有。 */
+/**
+ * 今天（**本地**日）。
+ * 注意：不能像 `appTask.today()` 那样切 `nowIso` 的前十位：那是 UTC 日，
+ * 而 UTC 的日界正好落在北京 08:00 —— 日常早上那一趟按 UTC 算会落进"前一天"，
+ * 于是同一趟里的登记账分属两个"天"，`written` 那道闸形同没有。
+ */
 export function redpackDay(nowIso: string): string {
   const d = new Date(nowIso);
   if (Number.isNaN(d.getTime())) return nowIso.slice(0, 10);
@@ -197,7 +203,7 @@ export function newRedpackState(day: string, nowIso: string, written: string[] =
   };
 }
 
-/** 读这一份状态。形状不对 / 不是今天 ⇒ `null`（当作"还没起过这一趟"）。 */
+/** 读这一份状态。形状不对 / 不是今天 ⇒ `null`（当作"当天还没开始运行"）。 */
 export function loadRedpackState(store: Pick<Store, 'getState'>, day: string): RedpackState | null {
   const raw = store.getState(STATE_REDPACK);
   if (!raw) return null;
@@ -211,8 +217,8 @@ export function loadRedpackState(store: Pick<Store, 'getState'>, day: string): R
   const o = v as Record<string, unknown>;
   if (o.day !== day) return null;
   const st = v as RedpackState;
-  // ⚠ 只兜住"跑不下去"的那几格：队列与账目缺了会把后面的步骤全架空，
-  //   而"架空"在日志里长得像"今天没事做"—— 那是假结论，所以补齐成空值而不是 null。
+  // 注意：只兜住"跑不下去"的那几格：队列与账目缺了会把后面的步骤全架空，
+  // 而"架空"在日志里长得像"今天没事做"—— 那是假结论，所以补齐成空值而不是 null。
   return {
     ...st,
     phase: typeof st.phase === 'string' ? st.phase : 'login',
@@ -229,10 +235,11 @@ export function loadRedpackState(store: Pick<Store, 'getState'>, day: string): R
   };
 }
 
-/** 计数那一格**逐格补**（不是 `{...默认, ...给的}`）。
- *
- *  ⚠ 先用默认值再用展开会被 TS 判成"这些默认永远不生效"（TS2783），而这里恰恰
- *  要它们生效：盘上那一份可能是**旧版本**写的，少一两格是常态。 */
+/**
+ * 计数那一格**逐格补**（不是 `{...默认, ...给的}`）。
+ * 注意：先用默认值再用展开会被 TS 判成"这些默认永远不生效"（TS2783），而这里恰恰
+ * 要它们生效：盘上那一份可能是**旧版本**写的，少一两格是常态。
+ */
 function padCounts(v: unknown): RedpackBoard['counts'] {
   const o = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
   const one = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
@@ -243,18 +250,20 @@ export function saveRedpackState(store: Store, st: RedpackState, nowIso: string)
   store.setState(STATE_REDPACK, JSON.stringify(st), nowIso);
 }
 
-/** 往台账里加一行**给用户看**的话。
- *
- *  ⚠ **不去重**：参照实现在整趟的头和尾各打一次余额，两句**完全一样**的时候
- *  也照打（那两行说的是"进来时有多少 / 出去时有多少"）。去重就会少掉用户看得到的一行。 */
+/**
+ * 往台账里加一行**给用户看**的话。
+ * 注意：**不去重**：参照实现在整趟的头和尾各打一次余额，两句**完全一样**的时候
+ * 也照打（那两行说的是"进来时有多少 / 出去时有多少"）。去重就会少掉用户看得到的一行。
+ */
 export function rpLine(st: RedpackState, line: string): void {
   if (line.trim() === '') return;
   st.lines.push(line);
 }
 
-/** 取"还没交给日志"的行并推进 `reported`。
- *
- *  ⚠ 这一步是**读+确认**：调用方拿到之后日志就认这批行了。 */
+/**
+ * 取"还没交给日志"的行并推进 `reported`。
+ * 注意：这一步是**读+确认**：调用方拿到之后日志就认这批行了。
+ */
 export function takeRedpackLines(store: Store, nowIso: string): string[] {
   const day = redpackDay(nowIso);
   const st = loadRedpackState(store, day);
@@ -265,18 +274,19 @@ export function takeRedpackLines(store: Store, nowIso: string): string[] {
   return out;
 }
 
-/** 这一趟的小结（还没有台账时给 `undefined`，让调用方用自己的话）。 */
+/** 本次运行的小结（还没有台账时给 `undefined`，让调用方用自己的话）。 */
 export function redpackSummary(store: Pick<Store, 'getState'>, day: string): string | undefined {
   const st = loadRedpackState(store, day);
   if (st === null) return undefined;
   return summarize(st);
 }
 
-/** 小结那一句话。
- *
- *  ⚠ 只说用户认得的东西：几条没做、几条做了、几条今天做不了、几条要他动手，
- *  外加余额。**不写**"发了几枪写请求"这种内部计数（用词规则：界面只说"你要做什么、
- *  成了没有"，见 `docs/ui-wording.md`）。 */
+/**
+ * 小结那一句话。
+ * 注意：只说用户认得的东西：几条没做、几条做了、几条当日无法完成、几条需要手动操作，
+ * 外加余额。**不写**"发了几枪写请求"这种内部计数（用词规则：界面只说"需要做什么、
+ * 成了没有"，见 `docs/ui-wording.md`）。
+ */
 export function summarize(st: RedpackState): string {
   const c = st.board.counts;
   const parts = [`未完成 ${c.todo}`, `已完成 ${c.done}`];
@@ -300,10 +310,11 @@ export function markWritten(st: RedpackState, taskCode: string): void {
   if (!st.written.includes(taskCode)) st.written.push(taskCode);
 }
 
-/** 抹掉这一趟的凭据（活动站票 + 华为侧票），并把 `phase` 落成 `done`。
- *
- *  ⚠ 台账（`lines` / `board`）**留着**：小结那一句话与"这一趟看到了什么"要在
- *  `done` 之后还能读一次（`dailyRun` 就是在 drain 回来之后取行的）。 */
+/**
+ * 抹掉本次运行的凭据（活动站票 + 华为侧票），并把 `phase` 落成 `done`。
+ * 注意：台账（`lines` / `board`）**留着**：小结那一句话与"本次运行看到了什么"要在
+ * `done` 之后还能读一次（`dailyRun` 就是在 drain 回来之后取行的）。
+ */
 export function finishRedpack(st: RedpackState): void {
   delete st.token;
   delete st.job;

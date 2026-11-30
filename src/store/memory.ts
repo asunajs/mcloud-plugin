@@ -15,7 +15,7 @@ interface Row extends RunRecord {
 }
 
 export function memStore(): Store {
-  // ⚠ 与生产**同一条路由**（见 scoped.ts 文件头）——不然"测试里对、真机里错"。
+  // 注意：与生产**同一条路由**（见 scoped.ts 文件头）——不然"测试里对、实际环境里错"。
   const state = new Map<string, string>();
   const runs: Row[] = [];
   let seq = 0;
@@ -40,15 +40,15 @@ export function memStore(): Store {
     getState: (key) => state.get(key) ?? null,
 
     setState: (key, value) => {
-      // ⚠ 用户设置**不属于 state**（见 `userConfigKeys.ts`）：它要走 `scoped()` 的
-      //   路由才能落到配置文件。裸 store 上写这些键 = 又造出第二个家 ⇒ 直接报错。
+      // 注意：用户设置**不属于 state**（见 `userConfigKeys.ts`）：它要走 `scoped()` 的
+      // 路由才能落到配置文件。裸 store 上写这些键 = 又造出第二个家 ⇒ 直接报错。
       assertNotConfigKey(key);
       state.set(key, value);
     },
 
     // 与 fileStore 同语义：锁内读改写在内存版就是"直接改"（单进程，天然原子）。
-    // ⚠ 有了它，测试与生产走**同一条** routeUpdate 路径 —— 不然"测试里读改写
-    //   是原子的、真机上不是"这种差异永远测不出来。
+    // 注意：有了它，测试与生产走**同一条** routeUpdate 路径 —— 不然"测试里读改写
+    // 是原子的、实际环境上不是"这种差异永远测不出来。
     update: (key, fn) => {
       const next = fn(state.get(key) ?? null);
       if (next === null) state.delete(key);

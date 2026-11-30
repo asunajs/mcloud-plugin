@@ -1,10 +1,9 @@
 // livemock 驱动的直播链路测试 —— 用**可编排的报文**跑完整一轮，几秒出结论。
 //
-// 这里钉住的都是 2026-11-16 现场出过事的形状：
-//   · 完整一轮：6 步齐全、进账 = ⑥ − ①（不是把各口令的 num 加起来）
-//   · 口令没变且都是这个号领过的 ⇒ **一个请求都不发**，而且不许把上一轮的结果
-//     当成这一轮的成绩播出来（12 毫秒里"三个号各领到 X 朵"就是这么来的）
-//   · `drain` 只剩步数护栏：`maxSteps` 走满且还有活没干完 ⇒ **不算成功**
+// · 完整一轮：6 步齐全、进账 = ⑥ − ①（不是把各口令的 num 加起来）
+// · 口令没变且都是这个号领过的 ⇒ **一个请求都不发**，而且不许把此前的结果
+// 当成该次的成绩播出来（12 毫秒里"三个号各领到 X 朵"就是这么来的）
+// · `drain` 只剩步数护栏：`maxSteps` 走满且还有活没干完 ⇒ **不算成功**
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -83,7 +82,7 @@ test('口令没变且都领过 ⇒ 一个请求都不发（重复触发不许重
   await runRound(depsOf(store, mock.transport));
   const firstCalls = mock.calls.length;
 
-  // 12 秒后又触发一次（现场是 cron 又跳了一次）
+  // 12 秒后又触发一次（故障现场是 cron 又跳了一次）
   const again = await runRound(depsOf(store, mock.transport, LATER));
   assert.equal(again.ok, true);
   assert.equal(mock.calls.length, firstCalls, '第二轮一个请求都不许再发');
@@ -137,8 +136,8 @@ test('状态里没有"上一轮 results"被当成这一轮：第二轮 notes 不
   await runRound(depsOf(store, mock.transport));
   const second = await runRound(depsOf(store, mock.transport, LATER));
   const st = loadDrawState(store)!;
-  // 第二轮结束时，状态里仍是**第一轮**的结果（这是缓存，不是新一轮的战果）——
-  // 所以判"本轮到底有没有做事"必须看有没有真发请求，不能看 results。
+  // 结束时，状态里仍是****的结果（这是缓存，不是新一轮的战果）——
+  // 所以判"该次到底有没有做事"必须看有没有真发请求，不能看 results。
   assert.equal(st.results.length, 1);
   assert.ok(second.notes.every((n) => !/领到 \d+ 朵/.test(n)), `第二轮的每句原话：${second.notes.join(' | ')}`);
   assert.notEqual(store.getState(STATE_DRAW), null);

@@ -2,12 +2,12 @@
 //
 // 拆的理由见 support.ts 的头注：原来是 3400 行一坨。现在「找哪条路由」= 看路径前缀。
 // 每个组的签名统一是 `(deps, base, verify)`：
-//   · deps   —— 路由依赖（store / transport / now / log / ws / pushDeps）
-//   · base   —— `/plugins/mcloud/api`
-//   · verify —— 「拿当前会话去上游验一次」，登录那组要用（会话可能刚换）
+// · deps —— 路由依赖（store / transport / now / log / ws / pushDeps）
+// · base —— `/plugins/mcloud/api`
+// · verify —— 「拿当前会话去上游验一次」，登录那组要用（会话可能刚换）
 //
-// ⚠ 顺序只影响「同一路径多条路由」时的匹配（目前没有重复），但**别**改成
-//   组内重排 —— 那会让 diff 变噪音。
+// 注意：顺序只影响「同一路径多条路由」时的匹配（目前没有重复），但**别**改成
+// 组内重排 —— 那会让 diff 变噪音。
 
 import { PLUGIN } from './support.ts';
 import type { RouteDeps, RouteEntry } from './support.ts';

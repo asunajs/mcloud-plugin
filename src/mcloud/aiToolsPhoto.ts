@@ -1,18 +1,18 @@
 // aiTools 那 9 件 H5 工具的**默认照片**（用户可以换，见 [`aiToolsPhoto`]）。
 //
-// ⚠ 为什么内置一张：AI 头像 / 抠图 这些算法的入参就是**一张图**，
-//   插件没有用户相册的读取权（面板运行时只有 `fs.existsSync`，读不了文件内容），
-//   所以给一张**公认可用**的默认图，让"从没配过"的用户也能把任务做掉。
+// 注意：为什么内置一张：AI 头像 / 抠图 这些算法的入参就是**一张图**，
+// 插件没有用户相册的读取权（面板运行时只有 `fs.existsSync`，读不了文件内容），
+// 所以给一张**公认可用**的默认图，让"从没配过"的用户也能把任务做掉。
 //
-// ⚠ 这张图来自本项目的实拍抓包（用户同意用自己的照片当默认），
-//   **不是**从网上找的素材 —— 别随手换成别的图，先确认算法收得住（见下）。
+// 注意：这张图来自本项目的实拍抓包（用户同意用自己的照片当默认），
+// **不是**从网上找的素材 —— 别随手换成别的图，先确认算法收得住（见下）。
 //
-// 规格（实测能过 `POST /api/image/avatar/cartoon`）：
-//   - 748 × 748，RGB，JPEG **quality 85**（72 KB → base64 96 KB）
-//   - 原图是 525 KB 的原始照片；压到 q85 之后**算法照样收**（2026-11-27 实测，status→3）
-//   - 太大的图会让面板产物翻倍（这是单文件插件，图要内联进 `mcloud.js`）
+// 规格（验证能过 `POST /api/image/avatar/cartoon`）：
+// - 748 × 748，RGB，JPEG **quality 85**（72 KB → base64 96 KB）
+// - 原图是 525 KB 的原始照片；压到 q85 之后**算法照样收**
+// - 太大的图会让面板产物翻倍（这是单文件插件，图要内联进 `mcloud.js`）
 //
-// ⚠ 别把这张图当成"测试用图"删掉：`aitools` 那几个动作没有它就跑不起来。
+// 注意：别把这张图当成"测试用图"删掉：`aitools` 那几个动作没有它就跑不起来。
 export const DEFAULT_AITOOLS_PHOTO_B64 =
   '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0d' +
   'Hx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4e' +

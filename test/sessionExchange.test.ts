@@ -1,10 +1,10 @@
 // H5 换票的**编排层**（`sessionExchange.ts`）—— 步骤机 + 可续期判据。
 //
 // 守的四条：
-//   · **一次调用只发一个请求**（面板预算 2000ms；三步要跳三次）
-//   · **SSO token 不留盘**（一次性，实测 4 分钟后就重放不了）
-//   · 失败**不每 2 分钟重试**（否则面板上刷一片红，真信息被淹）
-//   · 票新鲜时**一个请求都不发**（续票 cron 每 2 分钟一跳）
+// · **一次调用只发一个请求**（面板预算 2000ms；三步要跳三次）
+// · **SSO token 不留盘**（一次性，验证 4 分钟后就重放不了）
+// · 失败**不每 2 分钟重试**（否则面板上刷一片红，真信息被淹）
+// · 票新鲜时**一个请求都不发**（续票 cron 每 2 分钟一跳）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,7 +64,7 @@ function fakeUpstream(over: { specFail?: boolean; login?: string } = {}) {
     return {
       status: 200,
       headers: {},
-      body: over.login ?? JSON.stringify({ code: 0, msg: 'ok', result: { token: 'JWT-1', mobile: '13800000000' } }),
+      body: over.login ?? JSON.stringify({ code: 0, msg: 'ok', result: { token: 'JWT-1', mobile: '13800013800' } }),
     };
   }) as Transport;
   return { transport, sent };
@@ -87,8 +87,8 @@ async function drive(
 test('收凭据：只收下、**不发请求**；坏的输入什么都不写', async () => {
   const store = memStore();
   store.ensureSchema();
-  // ⚠ 2026-11-02 起判据变了：**多一个空格不算坏输入**（用户口径"怎么贴都要接住"）。
-  //   真正"坏"的是**认不出是凭据**的东西（中文、截图里的废话、只有 scheme）。
+  // 注意： 起判据变了：**多一个空格不算坏输入**（"怎么贴都要接住"）。
+  // 真正"坏"的是**认不出是凭据**的东西（中文、截图里的废话、只有 scheme）。
   const bad = startExchange(store, '这不是凭据', NOW);
   assert.equal(bad.ok, false);
   assert.equal(store.getState(STATE_AUTH), null, '坏的输入不该留下凭据');
@@ -126,7 +126,7 @@ test('三步：一次调用一个请求，顺序固定，跑完存住票', async
       '/user/querySpecTokenV2',
       '/ycloud/api/timestamp',
       '/ycloud/auth-service/auth/tyrzLogin',
-      // ⚠ 第四步是**另一条链**：换 `deviceId`（smid 风控上报）。
+      // 注意：第四步是**另一条链**：换 `deviceId`（smid 风控上报）。
       // 没有它，领取类接口会回 615 而文案说"活动太火爆啦"（findings F-018）
       '/deviceprofile/v4',
     ],
@@ -134,7 +134,7 @@ test('三步：一次调用一个请求，顺序固定，跑完存住票', async
   assert.equal(loadSession(store)!.deviceId, 'BMOCKDEV', 'deviceId 要写进会话（前面拼了 B）');
   const rec = loadJwt(store)!;
   assert.equal(rec.jwt, 'JWT-1');
-  assert.equal(rec.mobile, '13800000000');
+  assert.equal(rec.mobile, '13800013800');
   assert.ok(rec.referer.includes('token=SSO'), 'referer 是那一页的（带本次 SSO）');
   assert.equal(jwtFresh(store, NOW_MS), true);
 });
@@ -150,7 +150,7 @@ test('⚠ SSO token **不留盘**（它是一次性的，留着只是"下次也�
   assert.equal(loadExchange(store)!.ssoToken, 'SSO', '中途要用它，所以在状态里');
 
   await drive(store, transport);
-  // ⚠ 判据是**字段没了**，不是"字符串里没有 SSO" —— referer 里本来就含 `token=SSO`
+  // 注意：判据是**字段没了**，不是"字符串里没有 SSO" —— referer 里本来就含 `token=SSO`
   assert.equal(loadExchange(store)!.ssoToken, undefined, '跑完就不该留着');
   assert.equal((loadExchange(store) as { ts?: string }).ts, undefined, '时间戳也一样');
   assert.equal(sent.length >= 3, true);
@@ -189,7 +189,6 @@ test('只有票、没有 cookie 也算一份会话（H5 那族本来就不发 co
   await drive(store, transport);
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'JWT-1', savedAt: NOW }), NOW);
   assert.equal(loadSession(store)!.jwt, 'JWT-1');
-  // 两样都没有 ⇒ 仍然没有会话（这一步没放松）
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: '', savedAt: NOW }), NOW);
   assert.equal(loadSession(store), null);
 });
@@ -283,20 +282,20 @@ test('没有待换票的任务时：一步都不发，直接 done', async () => 
 });
 
 test('手机号脱敏：只留前 3 后 4', async () => {
-  assert.equal(maskMobile('13800000000'), '138****0000');
+  assert.equal(maskMobile('13800013800'), '138****3800');
   assert.equal(maskMobile('123'), '***');
 });
 
-// ══════════════════════ 多账号：票**必须按账号分开** ══════════════════════
+// 多账号：票**必须按账号分开**
 
 test('⚠ 多账号：票不能串（B 的请求不能带 A 的票）', async () => {
   // # 这条钉的是**跨账号串票**
   //
   // 原来票与换票进度各占**一个全局槽位**。多账号下的实际行为是：
   //
-  //     账号 A 换票  → 全局票 = A 的票
-  //     账号 B 要跑  → `jwtFresh` 看到"票还新" ⇒ **B 根本不换**
-  //     账号 B 发请求 → 带的是 **A 的票**
+  // 账号 A 换票 → 全局票 = A 的票
+  // 账号 B 要跑 → `jwtFresh` 看到"票还新" ⇒ **B 根本不换**
+  // 账号 B 发请求 → 带的是 **A 的票**
   //
   // 也就是 B 以 A 的身份发请求 —— 而 `jwttoken` 恰恰是**身份**。
   //
@@ -309,7 +308,7 @@ test('⚠ 多账号：票不能串（B 的请求不能带 A 的票）', async ()
   upsertAccount(store, A, NOW, 'A 号');
   upsertAccount(store, B, NOW, 'B 号');
 
-  // ── A 换票 ──
+  // A 换票 ──
   selectAccount(store, idOf(A), NOW);
   const a = fakeUpstream({ login: JSON.stringify({ code: 0, msg: 'ok', result: { token: 'JWT-A', mobile: '138' } }) });
   assert.equal(needExchange(store, NOW_MS), true, 'A 还没票 ⇒ 要换');
@@ -319,7 +318,7 @@ test('⚠ 多账号：票不能串（B 的请求不能带 A 的票）', async ()
   assert.equal(jwtA?.jwt, 'JWT-A', 'A 换到了自己的票');
   assert.equal(jwtFresh(store, NOW_MS), true);
 
-  // ── 切到 B：**票必须是"没有"**，而不是"A 那张还新" ──
+  // 切到 B：**票必须是"没有"**，而不是"A 那张还新" ──
   selectAccount(store, idOf(B), NOW);
   assert.equal(
     loadJwt(store),
@@ -329,13 +328,13 @@ test('⚠ 多账号：票不能串（B 的请求不能带 A 的票）', async ()
   assert.equal(jwtFresh(store, NOW_MS), false, '⚠ B 的票不新鲜 ⇒ 必须去换');
   assert.equal(needExchange(store, NOW_MS), true, '⚠ 这里返回 false 就是串票那个 bug');
 
-  // ── B 换票 ──
+  // B 换票 ──
   const b = fakeUpstream({ login: JSON.stringify({ code: 0, msg: 'ok', result: { token: 'JWT-B', mobile: '139' } }) });
   startExchange(store, B, NOW);
   await drive(store, b.transport);
   assert.equal(loadJwt(store)?.jwt, 'JWT-B', 'B 换到的是 B 的票');
 
-  // ── 切回 A：A 的票**还在**（没被 B 覆盖） ──
+  // 切回 A：A 的票**还在**（没被 B 覆盖） ──
   selectAccount(store, idOf(A), NOW);
   assert.equal(loadJwt(store)?.jwt, 'JWT-A', '⚠ A 的票被 B 覆盖了');
   assert.equal(needExchange(store, NOW_MS), false, 'A 的票还新 ⇒ 不该重换');
@@ -402,10 +401,10 @@ test('单账号那套（没有账号列表）仍然用**裸键**，老数据照�
   assert.equal(jwtFresh(store, NOW_MS), true);
 });
 
-// ══════════════════ 配方：每页一张票 + 公共票是兜底 ══════════════════
+// 配方：每页一张票 + 公共票是兜底
 
 test('⚠ 同一账号、两页：票**必须分开**（"票与票之间逐字节不等"）', async () => {
-  // 参考实现的实测结论：「每个页面用自己的参数换自己的票，票与票之间逐字节不等」。
+  // 参考实现的验证结论：「每个页面用自己的参数换自己的票，票与票之间逐字节不等」。
   // 不分的表现是**用错页面的票** —— 而"拿签到页那张去打开启通知页的接口行不行"
   // **没有样本**（参考实现自己标的是"反向未验证"）。
   // 分开放之后"哪一页该用哪张"就是确定的。
@@ -425,12 +424,12 @@ test('⚠ 同一账号、两页：票**必须分开**（"票与票之间逐字�
 });
 
 test('⚠ 一页的三枪打的是**同一页**的参数（不是签到页那套）', async () => {
-  // 步骤是跨多次调用走的（面板预算 2000ms，三步要跳三次），所以"这一轮是哪一页"
+  // 步骤是跨多次调用走的（面板预算 2000ms，三步要跳三次），所以"该次是哪一页"
   // 必须**存在状态里**，不能靠调用方每次都记得传对。
   //
   // 这里钉两件事：
-  //   ① 状态里记了配方（跨调用找得回来）
-  //   ② 打出去的参数确实是**那一页**的（不是签到页那套）
+  // ① 状态里记了配方（跨调用找得回来）
+  // ② 打出去的参数确实是**那一页**的（不是签到页那套）
   const store = memStore();
   store.ensureSchema();
   upsertAccount(store, AUTH, NOW, '一号');
@@ -441,9 +440,9 @@ test('⚠ 一页的三枪打的是**同一页**的参数（不是签到页那套
   const up = fakeUpstream();
   await drive(store, up.transport, 'msg-push-on');
 
-  // ⚠ 第一枪**两条配方是同一个** `toSourceId=001005` —— 这不是 bug：
-  //   参考实现注明 `MsgPushOn` 的第一步沿用 `001005`（依据是旁证：Go 侧记的
-  //   拍拍页两步流程第一步打的也是它）。所以差异在**第三枪**（`tyrzLogin`）。
+  // 注意：第一枪**两条配方是同一个** `toSourceId=001005` —— 这不是 bug：
+  // 参考实现注明 `MsgPushOn` 的第一步沿用 `001005`（依据是旁证：Go 侧记的
+  // 拍拍页两步流程第一步打的也是它）。所以差异在**第三枪**（`tyrzLogin`）。
   assert.equal(up.sent[0]?.body, '{"toSourceId":"001005"}', '第一枪两页相同');
 
   const login = up.sent.find((r) => r.url.includes('tyrzLogin'));
@@ -453,8 +452,8 @@ test('⚠ 一页的三枪打的是**同一页**的参数（不是签到页那套
   assert.ok(lb.includes('1062'), `…和 sourceId：${lb}`);
   assert.equal(lb.includes('sign_in_3'), false, '⚠ 打成签到页那套了');
 
-  // ⚠ 传错配方 = "没有待换的任务"（安全失败），不是"打错页" —— 这一点也要钉住，
-  //   因为它决定了"调用方忘了传"的后果是**不发请求**而不是**发错请求**。
+  // 注意：传错配方 = "没有待换的任务"（安全失败），不是"打错页" —— 这一点也要钉住，
+  // 因为它决定了"调用方忘了传"的后果是**不发请求**而不是**发错请求**。
   const up2 = fakeUpstream();
   const r = await runExchangeStep({ store, transport: up2.transport, nowIso: NOW }, 'sign-in');
   assert.equal(up2.sent.length, 0, '⚠ 传错配方不该发任何请求');

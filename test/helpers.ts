@@ -6,7 +6,7 @@
 // 而每个测试都自己写一遍字面量 ⇒ **每加一个字段就要改十几个测试文件**。
 // 抽成一个函数之后，只有这一处要改。
 //
-// ⚠ 这些字段在类型上是**必填**的（有意的）：真入口忘了注入的话，
+// 注意：这些字段在类型上是**必填**的（有意的）：真入口忘了注入的话，
 // 对应的功能会当场崩，而不是静默失效。测试里给的是桩。
 
 import { readFileSync, readdirSync } from 'node:fs';
@@ -17,7 +17,7 @@ import type { Store } from '../src/store/types.ts';
 /** 一个什么都不发的 transport（路由层的测试用不到真请求时用这个）。 */
 export const noopTransport: Transport = async () => ({ status: 200, headers: {}, body: '' });
 
-/** 造一份 `RouteDeps`。只传你用得到的，其余给桩。 */
+/** 造一份 `RouteDeps`。只传调用方用得到的，其余给桩。 */
 export function testDeps(
   store: Store,
   opts: {
@@ -45,11 +45,12 @@ export function testDeps(
   };
 }
 
-/** **整份**路由源码（拼起来）。
- *
- *  路由从 3400 行的 `mcloud/routes.ts` 拆成了 `src/app/routes/`（每组一个文件）。
- *  有些断言是"看源码里有没有这条路由/这行注释"——那种断言要读**全部**组文件，
- *  只读某一个文件会在拆组之后假红（或者更糟：以为还在）。 */
+/**
+ * **整份**路由源码（拼起来）。
+ * 路由从 3400 行的 `mcloud/routes.ts` 拆成了 `src/app/routes/`（每组一个文件）。
+ * 有些断言是"看源码里有没有这条路由/这行注释"——那种断言要读**全部**组文件，
+ * 只读某一个文件会在拆组之后假红（或者更糟：以为还在）。
+ */
 export function routesSource(): string {
   const top = ['src/app/routes/index.ts', 'src/app/routes/support.ts', 'src/app/routes/readings.ts'];
   const groups = readdirSync(new URL('../src/app/routes/groups/', import.meta.url))
@@ -61,10 +62,11 @@ export function routesSource(): string {
     .join('\n');
 }
 
-/** **整份**直播源码（入口 + app/live/*）。
- *
- *  P6 把编排从 `entries/live.ts` 搬到了 `src/app/live/`（入口只剩注册）。
- *  那些"源码里要有这一手"的断言要读**整份**，只读入口会假红。 */
+/**
+ * **整份**直播源码（入口 + app/live/*）。
+ * P6 把编排从 `entries/live.ts` 搬到了 `src/app/live/`（入口只剩注册）。
+ * 那些"源码里要有这一手"的断言要读**整份**，只读入口会假红。
+ */
 export function liveSource(): string {
   return sourceOf('src/entries/live.ts', 'src/app/live/');
 }

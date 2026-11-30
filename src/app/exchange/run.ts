@@ -1,4 +1,3 @@
-// 一趟兑换的**编排**：哪些计划该跑 → 逐计划发单 → 日志 → 运行记录 → 推送。
 //
 // "怎么发单"在 `mcloud/tasks/exchangeRun.ts`（runExchange，含整点时间闸）；
 // 这里只管**整趟**：算目标整点、挑出这一拍该跑的计划、把每个计划的结果写成人话。
@@ -25,18 +24,18 @@ export async function runExchangeTask(ctx: ExchangeCtx, p: TaskPayload): Promise
   const transport = ctx.transport;
     const startedMs = Date.now();
     const at = new Date(startedMs).toISOString();
-    // ⚠ 面板**不发** scheduledAt（由 defineTask 合成）。解析不出来就按"现在"算 ——
-    //   以前这里 `return`，而适配层给的是空串 ⇒ 这条任务在新面板上一次都没跑过。
+    // 注意：面板**不发** scheduledAt（由 defineTask 合成）。解析不出来就按"现在"算 ——
+    // 以前这里 `return`，而适配层给的是空串 ⇒ 这条任务在新面板上一次都没跑过。
     const parsedTarget = Date.parse(p.scheduledAt);
     const targetMs = Number.isFinite(parsedTarget) ? parsedTarget : startedMs;
 
     // 这一拍的目标整点，哪些计划该跑（cron 的日/月/周匹配也在这里判）。
     const plans = duePlans(loadPlans(store), targetMs);
     if (plans.length === 0) {
-      // ⚠ 一行不留的话，「这一趟为什么什么都没发生」就无从回答：迟到/补跑的那一拍
-      //   scheduledAt 会飘过整点，cron 按**分钟**匹配不中 ⇒ 全部计划都不 due；
-      //   手动「跑一次」落在整点之外也是这一支。如实说，别静默。
-      //   （要不要改成按小时匹配 = 语义改动，见 findings F-145 的待办。）
+      // 注意：一行不留的话，「本次运行为什么什么都没发生」就无从回答：迟到/补跑的那一拍
+      // scheduledAt 会飘过整点，cron 按**分钟**匹配不中 ⇒ 全部计划都不 due；
+      // 手动「跑一次」落在整点之外也是这一支。如实说，别静默。
+      // （要不要改成按小时匹配 = 语义改动，见 findings F-145 的待办。）
       logBoth(store, 'debug', `兑换：本次没有到点的计划（按 scheduledAt=${p.scheduledAt} 匹配）`, at);
       return;
     }
@@ -90,7 +89,7 @@ export async function runExchangeTask(ctx: ExchangeCtx, p: TaskPayload): Promise
       if (r && !r.idle) bumpPlanRuns(store, plan.id, deps.nowIso);
 
       if (!r || r.idle) {
-        // 离窗口还远 ⇒ 不写日志（这一趟一个请求都没发），但读数照样更新。
+        // 离窗口还远 ⇒ 不写日志（本次运行一个请求都没发），但读数照样更新。
         store.recordRun({
           task: p.name,
           runs: p.runs,
@@ -173,9 +172,9 @@ export async function runExchangeTask(ctx: ExchangeCtx, p: TaskPayload): Promise
         at,
       );
     }
-    // ── 推送：挂在**一次运行结束**上（与日常同一条口径）。
-    // ⚠ 全仓库此前只有日常调它 —— 绑了「兑换」规则的用户一次都收不到（F-145）。
-    //   一条都没动手的趟不发（纯"还没到点"的趟不值得推）。
+    // 推送：挂在**一次运行结束**上（与日常同一条口径）。
+    // 注意：全仓库此前只有日常调它 —— 绑了「兑换」规则的用户一次都收不到（F-145）。
+    // 一条都没动手的趟不发（纯"还没到点"的趟不值得推）。
     if (pushLines.length > 0) {
       await ctx.notify(
         'exchange',

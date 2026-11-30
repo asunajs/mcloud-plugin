@@ -1,35 +1,35 @@
 // 「算力大作战」整趟的编排 —— 日常第 ④.6 步（`dailyRun.ts` 里一段 `drain` 把它跑完）。
 //
-// # 这一族长什么样
+// # 该协议族长什么样
 //
 // ```text
-//   task/list ──► 计划（SUCCESS→领 / WAIT→做 / RESERVE→预约 / 其余→需手动）
-//        │
-//        ├─ 每条任务：click 记账 → 原生动作（上传/备份/笔记/分享/灵犀/PC 上传）
-//        │                       └─ 动作做完 = 本层结束，**不代表服务端认了**
-//        ├─ 复查：重新拉 task/list —— SUCCESS 的进领奖队列，WAIT 的算「待服务端确认」
-//        ├─ 领奖：receivePrize（`result.prizes[].success` 才是到没到）
-//        └─ 收尾：autoReceiveLotteryChance → queryHome（汇总句里的「抽奖次数+N」「累计算力X」）
+// task/list ──► 计划（SUCCESS→领 / WAIT→做 / RESERVE→预约 / 其余→需手动）
+// │
+// ├─ 每条任务：click 记账 → 原生动作（上传/备份/笔记/分享/灵犀/PC 上传）
+// │ └─ 动作做完 = 本层结束，**不代表服务端认了**
+// ├─ 复查：重新拉 task/list —— SUCCESS 的进领奖队列，WAIT 的算「待服务端确认」
+// ├─ 领奖：receivePrize（`result.prizes[].success` 才是到没到）
+// └─ 收尾：autoReceiveLotteryChance → queryHome（汇总句里的「抽奖次数+N」「累计算力X」）
 // ```
 //
 // # 判据从哪来（用户 2026-11-01 的口径：抓包优先，没抓到的照参照实现）
 //
 // · 抓包：`mcloud-capture/.../app-tokenpk-playai-samples.txt` §8（2026-11-01，iOS App WebView）
-//   —— `click` 在**动作之前**发、`click` 回执无 `result`、`receivePrize`/`reserve` 回
-//   `{allSuccess,task,prizes}`、`openUrl` 只认 click、`RESERVE` 成功后**不再领**；
+// —— `click` 在**动作之前**发、`click` 回执无 `result`、`receivePrize`/`reserve` 回
+// `{allSuccess,task,prizes}`、`openUrl` 只认 click、`RESERVE` 成功后**不再领**；
 // · 参照实现：`caiyun/tasks/tokenpk.go` —— 计划分类（月上限 / inviteFriend / 未知 key 需手动）、
-//   汇总句、`autoReceiveLotteryChance` + `queryHome` 的收尾两发。
+// 汇总句、`autoReceiveLotteryChance` + `queryHome` 的收尾两发。
 //
 // # 一次调用一发请求
 //
 // 每条任务的每个子步骤（click / create / PUT / complete / 笔记三枪 / AI 五枪）都是一步。
 // `drain` 在**一次触发**里连跑，日志仍然是一条任务一行（逐行进 `DailyStep.lines`）。
 //
-// # ⚠ 一条没成不许拖垮整趟
+// 一条没成不许拖垮整趟
 //
 // 动作失败、领奖没到：记 `failed` + 一行，**继续下一条**，返回 `ok:true`。
-// 只有「连任务表都读不到 / 没有票」这种"这一族一步都做不了"才 `ok:false`
-// （App 任务 2026-11-01 那次「一条没成整趟停」的教训，见 `docs/app-task-ids.md`）。
+// 只有「连任务表都读不到 / 没有票」这种"该协议族一步都做不了"才 `ok:false`
+// （App 任务 那次「一条没成整趟停」的教训，见 `docs/app-task-ids.md`）。
 
 import { callRawText } from '../client.ts';
 import { jwtFresh, loadJwt } from '../sessionExchange.ts';
@@ -68,21 +68,22 @@ import type { PkDrawDay } from '../tokenPkState.ts';
 import type { PkAction } from '../tokenPkRules.ts';
 import { taskGate } from './taskSwitches.ts';
 
-/** 整趟的调度上限（`dailyRun` 那边用）。
- *
- *  ⚠ 这里**只有步数上限**：插件不设内部时间限制（2026-11-16 口径，见 F-137）；
- *  不是"这一族自己的 90 秒"。所以它必须大于前面所有步的预算，否则一慢就 0 步。
- *
- *  2026-11-02 15:55 现场：45 秒那一档在 15:55:30 到点，**领奖领到一半被截**
- *  （3 条可领只领了 1 条），紧接着「领取AI豆」的 40 秒也已过 ⇒ 0 步。
- *  90 秒 = 前面 App 任务/红包派对跑满也还留得下这一趟（实测这一族约 27 秒）。 */
+/**
+ * 整趟的调度上限（`dailyRun` 那边用）。
+ * 注意：这里**只有步数上限**：插件不设内部时间限制（设计约束，见 F-137）；
+ * 不是"该协议族自己的 90 秒"。所以它必须大于前面所有步的预算，否则一慢就 0 步。
+ * 2026-11-02 15:55 故障现场：45 秒那一档在 15:55:30 到点，**领奖领到一半被截**
+ * （3 条可领只领了 1 条），紧接着「领取AI豆」的 40 秒也已过 ⇒ 0 步。
+ * 90 秒 = 前面 App 任务/红包派对跑满也还留得下本次运行（验证该协议族约 27 秒）。
+ */
 export const TOKENPK_BUDGET = { maxSteps: 80 };
 
 /** 开没开（**默认开**：参照实现 `DefaultEnabled: true`）。 */
-/** 这一趟的汇总句（**给用户的结论**）。
- *
- *  ⚠ 不能直接用 `drain` 返回的 `note`：它在 40 字处截断（那是 runs 表一行摘要的口径），
- *  而这一族的结论就是那几张计数 —— 被截掉就什么都没说（与红包同一处理）。 */
+/**
+ * 本次运行的汇总句（**给用户的结论**）。
+ * 注意：不能直接用 `drain` 返回的 `note`：它在 40 字处截断（那是 runs 表一行摘要的口径），
+ * 而该协议族的结论就是那几张计数 —— 被截掉就什么都没说（与红包同一处理）。
+ */
 function summaryFromState(st: PkState, draw: PkDrawDay): string {
   return summaryOf({
     claimed: st.claimedCount,
@@ -106,7 +107,7 @@ export function tokenPkGate(deps: TaskDeps): TaskOutcome {
   return taskGate(deps, 'tokenpk');
 }
 
-/** 会话：H5 票（`jwttoken`）+ cookie + UA。抓包证明这一族**只认这张票**，不用另换活动站票。 */
+/** 会话：H5 票（`jwttoken`）+ cookie + UA。抓包证明该协议族**只认这张票**，不用另换活动站票。 */
 function pkSession(deps: TaskDeps): PkSession | undefined {
   const sess = loadSession(deps.store);
   if (sess === null) return undefined;
@@ -239,7 +240,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
         if (!st.pending.includes(id)) st.pending.push(id);
         still += 1;
       }
-      // 顺手收下"本来就是 SUCCESS、上一趟没领成"的（页面也是每次刷新都列出来）
+      // 同时收下"本来就是 SUCCESS、上一趟没领成"的（页面也是每次刷新都列出来）
       for (const t of tasks) {
         if (t.state === 'SUCCESS' && t.taskType !== 'RESERVE' && !st.claimedIds.includes(t.id)) {
           if (!st.toClaim.includes(t.id)) st.toClaim.push(t.id);
@@ -309,7 +310,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
         };
       }
       if (s === undefined) return { ok: false, note: 'H5 票没了 —— 没法抽奖' };
-      // 先读一次"还剩几次"：上限是**我们**的约束，真实次数是**服务端**的约束 ——
+      // 先读一次"还剩几次"：上限是**插件**的约束，真实次数是**服务端**的约束 ——
       // 拿上限去撞 0 次机会只会白挨一发业务错误（抓包 §1 表 ④ 就是这个口）。
       if (ledger.remaining === undefined) {
         const rr = await callRawText(deps.transport, remainChanceRequest(s, deps.baseUrl));
@@ -384,9 +385,9 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
         const env = parsePk(res.text);
         if (env.ok) st.usedToken = parseProgress(env.result).usedToken;
       }
-      // ⚠ 这里**必须**直接返回 idle：`beginLeg` 看到 `phase==='done'` 会另起一趟，
-      //   而"另起"的判据是**下一次触发**。若这里只把 phase 设成 done 就返回非 idle，
-      //   `drain` 会在同一次触发里再调一次 → 当场重跑一整趟（测试抓到的死循环）。
+      // 注意：这里**必须**直接返回 idle：`beginLeg` 看到 `phase==='done'` 会另起一趟，
+      // 而"另起"的判据是**下一次触发**。若这里只把 phase 设成 done 就返回非 idle，
+      // `drain` 会在同一次触发里再调一次 → 当场重跑一整趟（测试抓到的死循环）。
       st.phase = 'done';
       save(deps, st);
       return {

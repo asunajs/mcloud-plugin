@@ -1,33 +1,33 @@
 // 网盘上传的**可恢复状态机**（三枪）。施工图见 `docs/upload-chain.md`。
 //
 // ```text
-// create  →  [put]  →  complete  →  done
-//              ↑
-//      秒传（rapidUpload）时跳过 —— 2026-10-07 真机上 `uploadId: null` 那一支就是它
+// create → [put] → complete → done
+// ↑
+// 秒传（rapidUpload）时跳过 —— 实际环境上 `uploadId: null` 那一支就是它
 // ```
 //
 // # 为什么必须可恢复
 //
-// 面板一次调用只给 2000ms，而这一条链要发 2-3 枪、中间还要传字节。
+// 面板一次调用只给 2000ms，而该链路要发 2-3 枪、中间还要传字节。
 // 所以状态落 SQLite、`step` 当游标（与 `sessionExchange.ts`、`exchangeOrder.ts` 同构）。
 //
 // # 清理由调用方决定
 //
 // 这个状态机只负责传，不做清理。它把 `ownedByUs` 记下来：
-//   · `true`  = 这次是我们造的文件 ⇒ 调用方可以 `batchTrash`
-//   · `false` = 撞上用户已有文件（`exist:true`）⇒ **绝不删**
-//   · `undefined` = 判不了（`exist` 缺席且没有新上传会话）⇒ 按不删处理
+// · `true` = 这次是插件造的文件 ⇒ 调用方可以 `batchTrash`
+// · `false` = 撞上用户已有文件（`exist:true`）⇒ **绝不删**
+// · `undefined` = 判不了（`exist` 缺席且没有新上传会话）⇒ 按不删处理
 // `task-expansion` 会用它决定链尾要不要清理；`app-task` 用它决定收尾。
 //
 // # 两种定位
 //
 // 按 id（`parentFileId`）或按路径（`parentPath`）—— **两支不同**，由调用方给。
 //
-// # ⚠ 一台状态机 = 一个**槽位**，槽位按任务分
+// 一台状态机 = 一个**槽位**，槽位按任务分
 //
 // 这个文件原来是"一个账号一格"（`mcloud.upload.state`），于是**两条任务共用一格**：
 // `task-expansion`（备份支）与 `app-task`（手动上传支）都往同一格写游标，
-// 而 `uploadDone()` 只问"这格是不是 done"。现场（2026-11-01）三条账号上都是
+// 而 `uploadDone()` 只问"这格是不是 done"。故障现场三条账号上都是
 // 「App 任务的 `asign-*.bin` 躺在格子里，而任务拓展记着自己的 `uploadFileId`」——
 // 两边都对不上，"到底是谁传的、传完没有"从读数里判不出来。
 //
@@ -72,16 +72,20 @@ export interface UploadState {
   seed?: string | undefined;
   /** 走哪一档（`android` 缺省 / `pc` 给 113）—— 头画像整组跟着变。 */
   channel?: 'android' | 'pc' | undefined;
-  /** create 与 PUT 共用的内容类型（图片 = `image/jpeg`；缺省 = 抓包里那两支）。
-   *  预签名按 create 声明的那一份签 ⇒ PUT 必须一字不差。 */
+  /**
+   * create 与 PUT 共用的内容类型（图片 = `image/jpeg`；缺省 = 抓包里那两支）。
+   * 预签名按 create 声明的那一份签 ⇒ PUT 必须一字不差。
+  */
   contentType?: string | undefined;
   /** 改名模式 / 并行上传 / localCreatedAt / op：由调用方按支路口径给。 */
   renameMode?: string | undefined;
   parallelUpload?: boolean | undefined;
   localCreatedAt?: string | undefined;
   op?: CloudOp | undefined;
-  /** `true` = 这次是我们造的文件；`false` = 撞上用户已有文件；`undefined` = 判不了。
-   *  只有 `true` 才允许链尾清理。 */
+  /**
+   * `true` = 这次是插件造的文件；`false` = 撞上用户已有文件；`undefined` = 判不了。
+   * 只有 `true` 才允许链尾清理。
+  */
   ownedByUs?: boolean | undefined;
 }
 
@@ -140,7 +144,7 @@ export function startUpload(
     step: 'create',
     name: opts.name,
     size: opts.bytes.length,
-    // ⚠ 摘要在这里就算好：第 ③ 枪 `complete` 要用**同一份**，而且它必须跨调用活下来
+    // 注意：摘要在这里就算好：第 ③ 枪 `complete` 要用**同一份**，而且它必须跨调用活下来
     contentHash: contentHashOf(opts.bytes),
     locateKey: opts.locateKey ?? 'parentFileId',
     locateValue: opts.locateValue ?? '/',
@@ -153,8 +157,8 @@ export function startUpload(
     contentType: opts.contentType ?? contentTypeOfName(opts.name),
   };
   save(deps, st, key);
-  // ⚠ 字节本身**不落库**：它在第 ② 枪时要重新给（由调用方从"确定的文件体"重建，
-  //   见 `deterministicFile`）—— 把 1 KB 的 base64 塞进 state 只会让库变脏。
+  // 注意：字节本身**不落库**：它在第 ② 枪时要重新给（由调用方从"确定的文件体"重建，
+  // 见 `deterministicFile`）—— 把 1 KB 的 base64 塞进 state 只会让库变脏。
   return {
     ok: true,
     note: `已排队上传「${opts.name}」（${st.size} 字节，摘要 ${st.contentHash.slice(0, 12)}…）—— 每次触发走一步`,
@@ -190,22 +194,22 @@ export async function runUploadStep(
     const parsed = parseCreate(res.text);
     if (!parsed.ok || !parsed.created) return { ok: false, note: `${label}：${parsed.error}` };
     const c = parsed.created;
-    // 三种状态：true=我们造的 / false=用户的 / undefined=判不了（同样按不删处理）。
+    // 三种状态：true=插件造的 / false=用户的 / undefined=判不了（同样按不删处理）。
     const ownedByUs = c.ownedByUs;
     const next: UploadState = { ...st, fileId: c.fileId, ownedByUs };
     if (ownedByUs === false) {
-      // 撞上用户已有同名文件：上游按 refuse 语义把那一枚交回来 ⇒ **不是我们造的**，
+      // 撞上用户已有同名文件：上游按 refuse 语义把那一枚交回来 ⇒ **不是插件造的**，
       // 既不 PUT 也不进清理名单。
       next.step = 'done';
       save(deps, next, key);
-      return { ok: true, note: `${label}：撞上已有同名文件（不是我们造的，不覆盖、不删）` };
+      return { ok: true, note: `${label}：撞上已有同名文件（不是本插件生成的，不覆盖、不删）` };
     }
     if (c.rapidUpload) {
-      // 秒传 ⇒ **没有 PUT 可发**（真机那一支就是 `uploadId: null`）
+      // 秒传 ⇒ **没有 PUT 可发**（实际环境那一支就是 `uploadId: null`）
       next.step = 'done';
       next.rapidUpload = true;
       save(deps, next, key);
-      // 只有明确“是我们造的”才登记；撞同名/判不了不进兜底名单。
+      // 只有明确“是插件造的”才登记；撞同名/判不了不进兜底名单。
       if (ownedByUs === true) registerOwnedFile(deps, c.fileId);
       return { ok: true, note: `${label}：秒传命中（fileId ${c.fileId.length} 字符）⇒ 不用传字节，这次上传已完成` };
     }
@@ -214,7 +218,7 @@ export async function runUploadStep(
     next.uploadUrl = c.uploadUrl;
     next.rapidUpload = false;
     save(deps, next, key);
-    // ⚠ 不打印 uploadUrl（按凭据对待），只说长度
+    // 注意：不打印 uploadUrl（按凭据对待），只说长度
     return { ok: true, note: `${label}：拿到 fileId 与预签名地址（${c.uploadUrl.length} 字符）—— 下一步传字节` };
   }
 
@@ -227,7 +231,7 @@ export async function runUploadStep(
       return { ok: false, note: `${label}：状态里没有 uploadUrl/uploadId ⇒ 这次作废（重起一次上传）` };
     }
     if (body.length === 0) {
-      // ⚠ 空体**不发**：那会把一个 0 字节文件传上去（不是"失败"，是"传错了东西"）
+      // 注意：空体**不发**：那会把一个 0 字节文件传上去（不是"失败"，是"传错了东西"）
       return { ok: false, note: `${label}：字节是空的 ⇒ 不发（拿空体去 PUT 会真的传一个 0 字节文件上去）` };
     }
     const { req, leaksCredential } = buildPutRequest(
@@ -262,10 +266,11 @@ export async function runUploadStep(
   return { ok: true, note: `${label}：已确认（fileId ${(st.fileId ?? '').length} 字符）—— 这次上传完成` };
 }
 
-/** 上传是否已经走完（`task-expansion` 靠它决定要不要进入"等一会儿再复查"那一步）。
- *
- *  ⚠ 只问**自己那个槽位**：按任务分槽之前，这里会把 App 任务传完的那一格
- *  当成"任务拓展也传完了"（反之亦然）—— 见文件头那段现场。 */
+/**
+ * 上传是否已经走完（`task-expansion` 靠它决定要不要进入"等一会儿再复查"那一步）。
+ * 注意：只问**自己那个槽位**：按任务分槽之前，这里会把 App 任务传完的那一格
+ * 当成"任务拓展也传完了"（反之亦然）—— 见文件头那段故障现场。
+ */
 export function uploadDone(deps: TaskDeps, key: string = STATE_UPLOAD): boolean {
   return loadUpload(deps, key)?.step === 'done';
 }

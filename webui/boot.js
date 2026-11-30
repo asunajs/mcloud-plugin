@@ -6,9 +6,9 @@
 // `data-theme` 传不进来，而 `/app.css` 的 token 是按 `[data-theme='dark']` 取深色那套的。
 // 不自己设的话页面不会跟着面板换主题。三条来路，按优先级：
 //
-//   1. 面板打开时带的 `?theme=light|dark` —— 最准，第一帧就对
-//   2. localStorage 的 `panel-llrt-theme`（面板 web/app.js 的 THEME_KEY；同源所以读得到）
-//   3. 系统的 prefers-color-scheme（独立打开这个页面时才用得到）
+// 1. 面板打开时带的 `?theme=light|dark` —— 最准，第一帧就对
+// 2. localStorage 的 `panel-llrt-theme`（面板 web/app.js 的 THEME_KEY；同源所以读得到）
+// 3. 系统的 prefers-color-scheme（独立打开这个页面时才用得到）
 //
 // 之后还要**跟着变**：别的文档改了 localStorage 会触发 `storage` 事件；面板切主题时
 // 还会直接 `postMessage({type:'panel-theme', theme})` 过来（见面板 web/app.js 的 applyTheme）。
@@ -54,18 +54,18 @@
 
   apply(readTheme());
 
-  // ── 样式自检（?diag=1）──
+  // 样式自检（?diag=1）──
   // 为什么要有：插件页的配色只出问题在「别人的浏览器」里时，靠来回猜太贵。
   // 打的是**真正生效的东西**：样式表和规则清单、命中的 ex-group 规则、行元素的 computed
-  // 底色/透明度/滤镜、几个 token、UA。每 2 秒重算一次 —— 兑换表是异步渲染的，
-  // 只在 DOMContentLoaded 打一次会得到「这页没有兑换表」（第 154 轮就这么骗过自己一次）。
+  // 底色/透明度/滤镜、几个 token、UA。兑换表异步渲染，只在 DOMContentLoaded 采样会漏掉表格，
+  // 因此每 2 秒重算一次。
   if (new URLSearchParams(location.search).get('diag') === '1') {
     const short = (h) => (h ? h.split('/').pop() : '内联');
     const collect = () => {
       const cs = getComputedStyle(document.documentElement);
       const out = [];
       const ver = cs.getPropertyValue('--style-ver').trim();
-      out.push('style.css 版本 = ' + (ver || '（读不到：不是我们的 CSS？）'));
+      out.push('style.css 版本 = ' + (ver || '（读不到：不是本页面的 CSS？）'));
       out.push('app.js 版本    = ' + (document.documentElement.dataset.appVer || '（没标记：旧 app.js）'));
       out.push('data-theme     = ' + (document.documentElement.dataset.theme || '（没有）'));
       out.push('--surface-2    = ' + cs.getPropertyValue('--surface-2').trim());

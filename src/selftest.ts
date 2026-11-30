@@ -4,7 +4,7 @@
 //
 // 插件跑的是 QuickJS + PocketPy，**没有** TextEncoder / Buffer / crypto，
 // BigInt 也没赌（见 caps.ts）。Node 里绿不代表这里绿 —— 而一旦不对，
-// 表现是「上游回一个签名错误」，在真机上排查很贵。
+// 表现是「上游回一个签名错误」，在实际环境上排查很贵。
 //
 // # 为什么它是路由而不是任务
 //
@@ -51,9 +51,9 @@ export function selftest(store: Store): SelftestResult {
 
   // ④ 状态存储真的能写能读（运行记录一条 + 聚合读回来）
   //
-  //    ⚠ 这一项**不再验 SQLite**：P4 起状态是本地 JSON（host/fs/fileStore.ts），
-  //    面板的 SQLite 只在"从旧库搬一次"时才用。所以这里验的是 **Store 接口**，
-  //    面板与 CLI 走同一份实现 —— 在哪个宿主里绿都算数。
+  // 注意：这一项**不再验 SQLite**：P4 起状态是本地 JSON（host/fs/fileStore.ts），
+  // 面板的 SQLite 只在"从旧库搬一次"时才用。所以这里验的是 **Store 接口**，
+  // 面板与 CLI 走同一份实现 —— 在哪个宿主里绿都算数。
   let id = 0;
   let statsOk = false;
   /** ④ 挂了的话，**把原因带出来**（自检存在的意义就是"哪一项、为什么"）。 */
@@ -72,8 +72,8 @@ export function selftest(store: Store): SelftestResult {
   } catch (e) {
     // 记下来当作失败项，而不是让整个自检抛出去 ——
     // 自检本身挂了的话，用户看到的是「设置页打不开」，那比「哪一项失败」难查得多。
-    // ⚠ 但**原因必须带出来**：只报"失败"两个字的自检，查起来要重新走一遍
-    //   （F-064 就是这么被拖了一整轮的）。
+    // 注意：但**原因必须带出来**：只报"失败"两个字的自检，查起来要重新走一遍
+    // （F-064 就是这么被拖了一整轮的）。
     statsOk = false;
     storeWhy = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
   }
@@ -82,17 +82,17 @@ export function selftest(store: Store): SelftestResult {
 
   // ⑤ 宿主的 **native TLS** 后端在不在。
   //
-  //  ⚠ 这条是**真的会坏**的：直播那一链（换门户票 / 门 / WS）走 `tls:"native"`，
-  //  而面板默认构建里只有 rustls ⇒ 整个「直播」会在第一步就 warn「没成」，
-  //  而自检那时候是绿的。用户看到的是"日志里一句 warn，其余全好"。
-  //  （2026-10-17 真撞到：面板被重编成不带 `--features legacy-tls`，直播就废了。）
+  // 注意：这条是**真的会坏**的：直播那一链（换门户票 / 门 / WS）走 `tls:"native"`，
+  // 而面板默认构建里只有 rustls ⇒ 整个「直播」会在第一步就 warn「没成」，
+  // 而自检那时候是绿的。用户看到的是"日志里一句 warn，其余全好"。
+  // （真撞到：面板被重编成不带 `--features legacy-tls`，直播就废了。）
   //
-  //  探法不连网：TLS 选项在**连接之前**解析 —— 不支持会立刻回那句
-  //  「需要 `--features legacy-tls`」，支持则走到"连不上"（说明后端存在）。
+  // 探法不连网：TLS 选项在**连接之前**解析 —— 不支持会立刻回那句
+  // 「需要 `--features legacy-tls`」，支持则走到"连不上"（说明后端存在）。
   let nativeTls = false;
   let tlsWhy = '';
   try {
-    // ⚠ 失败时是**返回** `{error}`，不是抛（见 ports/io.ts 的 FetchError）
+    // 注意：失败时是**返回** `{error}`，不是抛（见 ports/io.ts 的 FetchError）
     const r = io().fetch('https://127.0.0.1:9/', { tls: 'native', timeout_ms: 2000 });
     const err = (r as unknown as { error?: string }).error ?? '';
     nativeTls = !/legacy-tls/.test(err);

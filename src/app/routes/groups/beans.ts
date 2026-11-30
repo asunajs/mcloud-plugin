@@ -41,19 +41,19 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
       // 「今日AI豆」—— **只读**，一次 `cloudRecordV2` 翻到底再按**东八区自然日**汇总。
       //
       // 照参考实现（`mcloud-tasks/src/beans.rs` + 路由 `GET /api/beans/today`）：
-      //   · **按账号一列**，**没有 `total` / `net` 这种跨账号字段** ——
-      //     豆是每个账号各一本账，加出来的总数哪个账号都花不了。
-      //   · **失败按账号隔离**：某个账号读不到（无会话 / 网络 / 上游码 /
-      //     翻不到底 / 解不出 `insertTime`）只让它那一行进 `failed[]`，
-      //     其余账号照常出数。这一条**不返回错误状态** —— 一个账号挂了不该
-      //     把整张卡打成"服务挂了"。
-      //   · **缓存 2 小时**：余额和当日汇总都缓存（用户口径）；手动「刷新」带
-      //     `?refresh=1` 强刷。缓存按账号存在各自的袋里。
+      // · **按账号一列**，**没有 `total` / `net` 这种跨账号字段** ——
+      // 豆是每个账号各一本账，加出来的总数哪个账号都花不了。
+      // · **失败按账号隔离**：某个账号读不到（无会话 / 网络 / 上游码 /
+      // 翻不到底 / 解不出 `insertTime`）只让它那一行进 `failed[]`，
+      // 其余账号照常出数。这一条**不返回错误状态** —— 一个账号挂了不该
+      // 把整张卡打成"服务挂了"。
+      // · **缓存 2 小时**：余额和当日汇总都缓存（）；手动「刷新」带
+      // `?refresh=1` 强刷。缓存按账号存在各自的袋里。
       path: `${base}/beans/today`,
       method: 'GET',
       // 逐账号 × 翻页 + **当场续票**的只读链：一发上游的超时就有 1500ms，
       // 面板默认 2 秒撑不到"把所有账号读一遍"。现在票过期还会**内联换票**
-      // （`withTokenGate`：到期主动一轮 + `90001` 被动最多两轮，每轮四步 × 1500ms）。
+      // （`withTokenGate`：到期主动一轮 + `90001` 被动最多两次，每轮四步 × 1500ms）。
       // 按最坏一档留预算：几个账号各可能"读失败→换票→再读"若干轮。健康路径秒回，
       // 这一档只在票全烂时才顶到。
       budget_ms: 60_000,
@@ -64,7 +64,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         const nowIso = deps.now();
         const nowMs = Date.parse(nowIso);
         // 同一趟**所有账号共用同一个 `nowMs`**：不然跨零点那一瞬间两个账号会按
-        //   不同的日界算（照参考实现 `BeansEnv::clock` 那一条）。
+        // 不同的日界算（照参考实现 `BeansEnv::clock` 那一条）。
         const baseUrl = loadBaseUrl(deps.store);
         const todayStart = dayStartMs(nowMs);
         const rows: {
@@ -81,9 +81,9 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         }[] = [];
         const failed: { id: string; label: string; reason: string }[] = [];
         for (const a of loadAccounts(deps.store)) {
-          // ⚠ **跳停用的账号** —— 停用就是"别拿它跑"（见 `accounts.ts::disabled`
-          //   与 `resolveTaskAccounts`），读账也一样：它都停用了还去点它上游，
-          //   用户看到一行"停用里的账号读失败"就是纯噪声。
+          // 注意：**跳停用的账号** —— 停用就是"别拿它跑"（见 `accounts.ts::disabled`
+          // 与 `resolveTaskAccounts`），读账也一样：它都停用了还去点它上游，
+          // 用户看到一行"停用里的账号读失败"就是纯噪声。
           if (a.disabled === true) continue;
           const one = scoped(raw, a.id);
           const cache = loadBeansCache(one);
@@ -162,15 +162,15 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
       // （`0` = 全部）；`MAX_DETAIL_RECORDS` 撞上时 `hasMore=true`，界面写一句
       // "还有更多没列出来"，**不静默截断**。
       //
-      // ⚠ 数据源与 `/beans/today` **同一条**：还是上游 `cloudRecordV2`。
-      //   **不是**本仓的运行记录 / 明细账本 —— 那是"我们做过什么"，
-      //   流水是"上游账上发生了什么"，两者对不上是常态（重试、手动操作、别的端）。
-      //   这一条要回答的是后者。
+      // 注意：数据源与 `/beans/today` **同一条**：还是上游 `cloudRecordV2`。
+      // **不是**仓库的运行记录 / 明细账本 —— 那是"插件做过什么"，
+      // 流水是"上游账上发生了什么"，两者对不上是常态（重试、手动操作、别的端）。
+      // 这一条要回答的是后者。
       path: `${base}/beans/records`,
       method: 'GET',
       // 「全部」那一档要把这个账号的流水**翻到底**（最多 `MAX_PAGES`=20 页）才能
       // 如实说"有没有更多"，一页一发 ⇒ 最坏 20 发 × 1500ms = 30s；再叠上"当场续票"
-      // （到期主动一轮 + `90001` 被动最多两轮，每轮四步）⇒ 比今日那条再宽一档。
+      // （到期主动一轮 + `90001` 被动最多两次，每轮四步）⇒ 比今日那条再宽一档。
       budget_ms: 90_000,
       handler: async (req) => {
         const q = parseQuery(req.query ?? '');
@@ -211,7 +211,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
 {
       path: `${base}/prizes`,
       method: 'GET',
-      // 翻最多 3 页 × 100 条 + 可能的当场续票（到期主动一轮 / 90001 被动两轮）。
+      // 翻最多 3 页 × 100 条 + 可能的当场续票（到期主动一轮 / 90001 被动两次）。
       budget_ms: 90_000,
       handler: async (req) => {
         const q = parseQuery(req.query ?? '');
@@ -219,8 +219,8 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         const refresh = q['refresh'] === '1';
         const accounts = loadAccounts(deps.store);
         const cur = currentAccount(deps.store);
-        // ⚠ 账号标签默认就是**完整手机号**（`accounts.ts::upsertAccount` 用 `phoneOf`）。
-        //   领奖页会把 label 显示在下拉与"验证码发到 …"那一句里 ⇒ 这一层统一脱敏。
+        // 注意：账号标签默认就是**完整手机号**（`accounts.ts::upsertAccount` 用 `phoneOf`）。
+        // 领奖页会把 label 显示在下拉与"验证码发到 …"那一句里 ⇒ 这一层统一脱敏。
         const view = accounts.map((a) => ({
           id: a.id,
           label: maskPhoneLike(a.label) ?? a.label,
@@ -268,7 +268,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         const fresh = last !== null && !refresh && nowMs - last.atMs < PRIZE_CACHE_TTL_MS;
         let list: PrizeListResult;
         let cached = false;
-        // 读失败但手上有旧清单时**退回旧清单**（2026-11-17 现场：链路抖一下，
+        // 读失败但手上有旧清单时**退回旧清单**（故障现场：链路抖一下，
         // 明明 10 分钟前刚读过 18 件，整页却变成「读不到」）。
         // 宁可说「这是 15:32 的清单，刚才没读到（原因）」，也别把有数据的页面清空。
         let stale = false;
@@ -280,8 +280,8 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         } else {
           try {
             const read = await withPrizeTokenGate(prizeDeps, async () => await readPendingPrizes(prizeDeps));
-            // ⚠ 网络失败**不会抛**：`readPendingPrizes` 把它收成 `failed`（这样后几页挂了
-            //   还能给出前几页）。所以「一条都没读到」要在这里判，和抛异常一样退回旧清单。
+            // 注意：网络失败**不会抛**：`readPendingPrizes` 把它收成 `failed`（这样后几页挂了
+            // 还能给出前几页）。所以「一条都没读到」要在这里判，和抛异常一样退回旧清单。
             if (read.failed !== undefined && read.items.length === 0 && last !== null) {
               list = last.list;
               stale = true;
@@ -336,8 +336,8 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
 {
       // 第一段：读详情 → 取滑块题面（本地解偏移）→ 发验证码短信。
       //
-      // ⚠ 这次请求**会真的发一条短信**（到账号绑定的手机）。所以只有用户点了
-      //   「领取」才会走到这里；同一件 60 秒内不重发（本地闸，别让上游回 1001）。
+      // 注意：这次请求**会真的发一条短信**（到账号绑定的手机）。所以只有用户点了
+      // 「领取」才会走到这里；同一件 60 秒内不重发（本地闸，别让上游回 1001）。
       path: `${base}/prizes/claim`,
       method: 'POST',
       // 详情一发 + 题面一发 + 发码一发，再加"当场续票"与本地解图（JPEG 680×400）。
@@ -374,8 +374,8 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
           return json(400, { error: '列表里没有这一件 —— 先点「刷新」再点一次「领取」' });
         }
         const who = maskPhoneLike(found.label) ?? found.label;
-        // ⚠ **写这一族不走 `withPrizeTokenGate` 的自动重跑**：票过期先换一轮票，
-        //   换不成就让用户自己再点（他点了才算重试）。理由见 `ensurePrizeToken`。
+        // 注意：**写该协议族不走 `withPrizeTokenGate` 的自动重跑**：票过期先换一轮票，
+        // 换不成就让用户自己再点（他点了才算重试）。理由见 `ensurePrizeToken`。
         const pre = await ensurePrizeToken(prizeDeps);
         if (!pre.ok) {
           return json(200, {
@@ -403,11 +403,11 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
 {
       // 第二段：提交验证码，真正领取。
       //
-      // ⚠ 状态来自上一步落的那一单（`mcloud.prizes.claim`）：没发过短信就不许确认
-      //   —— 否则拿旧单/别人的单去撞，只会换回一个看不懂的错误码。
+      // 注意：状态来自上一步落的那一单（`mcloud.prizes.claim`）：没发过短信就不许确认
+      // —— 否则拿旧单/别人的单去撞，只会换回一个看不懂的错误码。
       path: `${base}/prizes/confirm`,
       method: 'POST',
-      // 一次写请求 + 可能的当场续票；不重试这次写请求（没有幂等键，重试由用户决定）。
+      // 一次写请求 + 可能的当场续票；写请求没有幂等键，不自动重试。
       budget_ms: 60_000,
       handler: async (req) => {
         const b = readBody(req);
@@ -459,7 +459,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         }
         try {
           const r = await confirmPrizeClaim(prizeDeps, oid, code);
-          // ⚠ 验证码与 deviceId **不进日志**：这里只记结果那一句
+          // 注意：验证码与 deviceId **不进日志**：这里只记结果那一句
           deps.log(`领奖：${who} · ${r.ok ? r.note : `没成（${r.note}）`}`);
           return json(200, r);
         } catch (e) {

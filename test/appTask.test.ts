@@ -1,8 +1,8 @@
 // `app-task` 的动作层 —— 这一层真正要钉的是**三条不该发的边界**：
-//   ① `task/click` 不可回滚 ⇒ 同一轮**不重发**
-//   ② `batchTrash` **不许发空 `fileIds`**（mcloud 专门记过：忘了挡的表现是发一枪
-//      `{"fileIds":[]}`，而上游回什么**没有样本**）
-//   ③ 判据说"不做"的（`SKIP_TASK_LIST`）**一枪都不发**
+// ① `task/click` 不可回滚 ⇒ 同一轮**不重发**
+// ② `batchTrash` **不许发空 `fileIds`**（mcloud 专门记过：忘了挡的表现是发一枪
+// `{"fileIds":[]}`，而上游回什么**没有样本**）
+// ③ 判据说"不做"的（`SKIP_TASK_LIST`）**一枪都不发**
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,8 +35,10 @@ import { desEncryptBase64 } from '../src/crypto/des.ts';
 
 const NOW = '2026-10-14T01:00:00.000Z';
 
-/** 推进一步，并把 `visit`（记访问日志 —— "我点了哪条任务"）那一枪带过。
- *  它是打卡的**前置**，测试关心的是"点了没点"，所以默认带过。 */
+/**
+ * 推进一步，并把 `visit`（记访问日志 —— "插件点了哪条任务"）那一枪带过。
+ * 它是打卡的**前置**，测试关心的是"点了没点"，所以默认带过。
+ */
 async function step(deps: TaskDeps): Promise<{ ok?: boolean; idle?: boolean; note: string }> {
   const parse = (): { phase?: string; itemId?: number } =>
     JSON.parse(deps.store.getState(STATE_TASK) ?? '{}') as { phase?: string; itemId?: number };
@@ -57,7 +59,7 @@ function mkDeps(groups: Record<string, unknown[]>) {
   const store = memStore();
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'J', savedAt: NOW }), NOW);
-  // 107 / 1004 要 authToken / phone；`pc:13800138000:tok` 的 base64
+  // 107 / 1004 要 authToken / phone；`pc:13800013800:tok` 的 base64
   store.setState('mcloud.h5.auth', 'Basic cGM6MTM4MDAxMzgwMDA6dG9r', NOW);
   for (const [g, items] of Object.entries(groups)) {
     store.setState(
@@ -111,7 +113,7 @@ function mkDeps(groups: Record<string, unknown[]>) {
         status: 200,
         headers: {},
         body: JSON.stringify({
-          var: { data: { data: { account: desEncryptBase64('13800138000', '139_mail'), token: 'T', userDomainId: 'D' } } },
+          var: { data: { data: { account: desEncryptBase64('13800013800', '139_mail'), token: 'T', userDomainId: 'D' } } },
         }),
       };
     }
@@ -331,7 +333,7 @@ test('1004 发邮件：composeId → compose → **PE 活跃上报** → 打卡'
   const urls = sent.map((r) => r.url);
   assert.ok(urls.some((u) => u.includes('mbox:getComposeId')));
   assert.ok(urls.some((u) => u.includes('mbox:compose')));
-  // ⚠ PE 活跃上报（`eventType=3`）：少了这一枪，1004 在真机上一直停在第 1 步。
+  // 注意：PE 活跃上报（`eventType=3`）：少了这一枪，1004 在实际环境上一直停在第 1 步。
   assert.ok(urls.some((u) => u.includes('logreport/s?func=user:activeAction')), '要有 PE 上报');
   // 打卡打的是**已知能用**的那一口（`taskClickV2` 已经 404/405 死了）
   const clicks = urls.filter((u) => u.includes('/ycloud/signin/task/click') && u.includes('id=1004'));
@@ -351,9 +353,9 @@ test('585 AI 相机：识图 → 对话', async () => {
   const urls = sent.map((r) => r.url);
   assert.ok(urls.some((u) => u.includes('aiRecognize')));
   assert.ok(urls.some((u) => u.includes('assistant/chat/v2/add')));
-  // ⚠ 识图会在用户网盘里落一个文件 ⇒ 必须登记成"我们造的"，否则清理那一步不会删它
-  //   （mock 回 `fileId: 'F'`）。与 2026-11-12「每天上传图片却没有清理」同一类。
-  assert.deepEqual(ownedFileIds(deps), ['F'], '识图落的文件要进"我们造的"清单');
+  // 注意：识图会在用户网盘里落一个文件 ⇒ 必须登记成"插件造的"，否则清理那一步不会删它
+  // （mock 回 `fileId: 'F'`）。与 「每天上传图片却没有清理」同一类。
+  assert.deepEqual(ownedFileIds(deps), ['F'], '识图落的文件要进"本插件生成的"清单');
 });
 
 test('1014 PDF 转换：传 PDF → convertPdfFromYunFile', async () => {
@@ -445,9 +447,9 @@ test('打卡那一枪的形状：**GET**、主机**带端口**、`key=task&id=`'
   const { deps } = mkDeps({});
   const req = clickRequest(deps, 115);
   assert.equal(req.method, 'GET');
-  // ⚠ 正确的主机是 **`m.mcloud.139.com`**（与矩阵同一个域）。
-  //   我一开始抄成了 `caiyun.feixin.10086.cn:7071` —— 那是**「开启通知」那条链**的口
-  //   （`app_notice.rs`）。两处**路径字面相同**，所以"看着抄对了"而主机不同。
+  // 注意：正确的主机是 **`m.mcloud.139.com`**（与矩阵同一个域）。
+  // 早期抄成了 `caiyun.feixin.10086.cn:7071` —— 那是**「开启通知」该链路**的口
+  // （`app_notice.rs`）。两处**路径字面相同**，所以"看着抄对了"而主机不同。
   assert.equal(CLICK_HOST, 'https://m.mcloud.139.com');
   assert.notEqual(CLICK_HOST, 'https://caiyun.feixin.10086.cn:7071', '那是通知那条链的口');
   assert.ok(req.url.startsWith(`${CLICK_HOST}${CLICK_PATH}`));
@@ -551,8 +553,8 @@ test('⚠ 点过的名单**按天重置**（矩阵读数是慢的，同一份读
   startAppTask(deps);
   await step(deps);
   assert.equal(clicks(sent), 1);
-  // ⚠ 读数没刷新（还是 todo）⇒ 上一发**没有服务端确认**，不能被当成"今天做完了"。
-  //   本地动作不是成功，下一趟必须能重试。
+  // 注意：读数没刷新（还是 todo）⇒ 上一发**没有服务端确认**，不能被当成“当日已完成”。
+  // 本地动作不是成功，后续运行必须能重试。
   const out2 = startAppTask(deps);
   assert.notEqual(out2.idle, true, `未确认的任务必须能重试：${out2.note}`);
   await step(deps);
@@ -575,7 +577,7 @@ test('⚠ 点过的名单**按天重置**（矩阵读数是慢的，同一份读
 });
 
 test('⚠ **只做"知道该做什么"的那些**（mcloud 账本里"未实现"的一律不动）', async () => {
-  // 真机读数（2026-10-14）：548/549/550/607 在 mcloud 的 `docs/app-task-status.md` 里
+  // 实际环境读数：548/549/550/607 在 mcloud 的 `docs/app-task-status.md` 里
   // **全是"未实现"** ⇒ 点了四枪全回 HTTP 200、状态一条没变。
   // mcloud 的口径是**逐条实拍**：只有真知道"这条要做什么动作"的才动手。
   const { deps, sent } = mkDeps({
@@ -590,8 +592,8 @@ test('⚠ **只做"知道该做什么"的那些**（mcloud 账本里"未实现"�
     ],
   });
   // 只有 106（上传）与 115（click-only）该做 —— 其余五条"未实现"。
-  // ⚠ 顺序是 **taskId 升序**（参考实现 `app_task.rs` 的 `merge_pages` 排序），
-  //   不是上游返回的原序 —— 以前这里按原序取了 115，现在 106 在前。
+  // 注意：顺序是 **taskId 升序**（参考实现 `app_task.rs` 的 `merge_pages` 排序），
+  // 不是上游返回的原序 —— 以前这里按原序取了 115，现在 106 在前。
   assert.deepEqual(pendingItems(deps).map((p) => p.itemId), [106, 115]);
   const out = startAppTask(deps);
   assert.equal(out.ok, true, out.note);
@@ -628,7 +630,7 @@ test('动作和复查之间必须有间隔：settle 前不拿旧矩阵判成功/
 });
 
 test('⚠ **判据是状态变了，不是 HTTP 200** —— 点了没生效要如实报出来', async () => {
-  // 115 记成"今天已点过"、再加 431 ⇒ 这一趟走 431，收摊时回头报 115（状态没变）
+  // 115 记成"今天已点过"、再加 431 ⇒ 该测试走 431，收摊时回头报 115（状态没变）
   const { deps } = mkDeps({
     [MATRIX_MARKETS[0]!]: [
       { taskId: 115, state: 'WAIT', enable: 1, groupId: 'day', name: '点一下' },
@@ -640,10 +642,10 @@ test('⚠ **判据是状态变了，不是 HTTP 200** —— 点了没生效要�
     JSON.stringify({ gi: 0, ii: 0, phase: 'visit', itemId: 431, clicked: [115], day: NOW.slice(0, 10) }),
     NOW,
   );
-  // ⚠ 不重新 start：那会先把未确认的 115 剔掉再从 115 起；这里要验的是
-  //   已经在 431 上、收摊时回头报 115 的那一步。
-  // ⚠ 辅助 `step()` 已经把 `visit` + `click` 一起做掉了，而"点了没生效"的警告
-  //   就在**点完换下一条**那一步报出来 ⇒ 结论看**这一下**，不用再推一步。
+  // 注意：不重新 start：那会先把未确认的 115 剔掉再从 115 起；这里要验的是
+  // 已经在 431 上、收摊时回头报 115 的那一步。
+  // 注意：辅助 `step()` 已经把 `visit` + `click` 一起做掉了，而"点了没生效"的警告
+  // 就在**点完换下一条**那一步报出来 ⇒ 结论看**这一下**，不用再推一步。
   await step(deps);
   // 动作完先进入 settle；**等复查那一步**才拿新矩阵判"没生效"。
   const r = await runAppTaskStep(deps);
@@ -652,7 +654,7 @@ test('⚠ **判据是状态变了，不是 HTTP 200** —— 点了没生效要�
   assert.match(r.note, /#115/);
 });
 
-// ───────────────────────── 收尾的两条漏（PDF / 分享） ─────────────────────────
+// 收尾的两条漏（PDF / 分享）
 
 test('PDF 转换完**不能直接换下一条**：先收尾，再 advance', async () => {
   const { deps, sent } = mkDeps({
@@ -716,7 +718,7 @@ test('分享：删完外链再收尾；判不了归属的文件绝不删', async
   assert.equal(sent.filter((r) => r.url.includes('batchTrash')).length, 1);
   assert.deepEqual(ownedFileIds(deps), []);
 
-  // 不是我们造的（撞同名）⇒ 只删外链，不发 batchTrash
+  // 不是插件造的（撞同名）⇒ 只删外链，不发 batchTrash
   const other = mkDeps({
     [MATRIX_MARKETS[0]!]: [{ taskId: 434, state: 'UNFINISH', enable: 1, groupId: 'g1', name: '分享' }],
   });
@@ -760,7 +762,7 @@ test('收尾阶段：fileOwned === false ⇒ 一枪 batchTrash 都不发', async
   );
   const out = await runAppTaskStep(deps);
   assert.equal(out.ok, true, out.note);
-  assert.match(out.note, /不是我们造的/);
+  assert.match(out.note, /不是本插件生成的/);
   assert.equal(sent.filter((r) => r.url.includes('batchTrash')).length, 0);
 });
 
@@ -773,7 +775,7 @@ test('链尾清理要跳过“今天还在任务里用”的文件', async () =>
   assert.equal(activeAppTaskFileId(deps), 'F1');
   put({ phase: 'share', fileId: 'F1', fileOwned: true, day: NOW.slice(0, 10) });
   assert.equal(activeAppTaskFileId(deps), 'F1');
-  // 收摊/跨天/不是我们造的 ⇒ 不该再占着
+  // 收摊/跨天/不是插件造的 ⇒ 不该再占着
   put({ phase: 'done', fileId: 'F1', fileOwned: true, day: NOW.slice(0, 10) });
   assert.equal(activeAppTaskFileId(deps), undefined);
   put({ phase: 'trash', fileId: 'F1', fileOwned: true, day: '2026-10-22' });
@@ -782,11 +784,11 @@ test('链尾清理要跳过“今天还在任务里用”的文件', async () =>
   assert.equal(activeAppTaskFileId(deps), undefined);
 });
 
-// ── 逐条隔离（2026-11-01 现场：三账号全停在 #609，「已完成 0 条」） ──
+// 逐条隔离 ──
 //
 // 参考实现（`mcloud/crates/mcloud-tasks/src/app_task.rs` 的逐条循环）**从不因为
 // 某一条没成而中止整趟** —— 打卡失败 / runner 失败都只是 `continue` 下一条，
-// 整趟只有"取消"才停。我们原先是 `return {ok:false}` ⇒ `drain` 当场停 ⇒
+// 整趟只有"取消"才停。插件原先是 `return {ok:false}` ⇒ `drain` 当场停 ⇒
 // 第 10 步那条 AI 对话一没回话，后面 10 条永远轮不到。
 
 /** 让某个 URL 片段挂掉（其余照旧走 mkDeps 的 mock）。 */
@@ -858,8 +860,8 @@ test('⚠ 某一条的鉴权失败只跳过这一条（`failed` 记原因，不�
 });
 
 test('⚠ 这一趟失败过的那几条**不回头再撞**（同一天、同一趟）', async () => {
-  // ⚠ 失败那条必须是**最小的 id**（409 < 547）：不然 `advance` 里就算不滤掉 `failed`，
-  //   按 id 升序也会先挑到 547 —— 那种用例恒过，抓不住任何东西（评审 2026-11-01）。
+  // 注意：失败那条必须是**最小的 id**（409 < 547）：不然 `advance` 里就算不滤掉 `failed`，
+  // 按 id 升序也会先挑到 547 —— 那种用例恒过，抓不住任何东西（评审）。
   const { deps, store } = mkDeps({
     [MATRIX_MARKETS[0]!]: [
       { taskId: 409, state: 'UNFINISH', enable: 1, groupId: 'month', name: '体验云盘小程序' },
@@ -902,7 +904,7 @@ test('逐条台账：434 必须排在**最后**（它只消费"这一趟传上�
 });
 
 test('同一个 taskId 在两个市场各出现一次 ⇒ 待办里只算一条（重影会骗人）', async () => {
-  // 现场：522 在 sign_in_3 与 newsign_139mail 都有。打卡那一枪只带 `id`、不带市场，
+  // 故障现场：522 在 sign_in_3 与 newsign_139mail 都有。打卡那一枪只带 `id`、不带市场，
   // 点一次两处都算 ⇒ 列表里留一条就够，否则"待办 17 条"里有一条是影子。
   const { deps } = mkDeps({
     [MATRIX_MARKETS[0]!]: [{ taskId: 522, state: 'WAIT', enable: 1, groupId: 'time', name: '当月上传文件满100个' }],
@@ -912,7 +914,7 @@ test('同一个 taskId 在两个市场各出现一次 ⇒ 待办里只算一条�
 });
 
 test('⚠ 要邮箱会话的 runner 一律**先登录**（否则带空 sid 出去）', async () => {
-  // 现场 2026-11-01 自测：`advance` 换条目时 `data` 会丢，直接进 `sendMailAction`
+  // 故障现场 本地验证：`advance` 换条目时 `data` 会丢，直接进 `sendMailAction`
   // / `pdfUpload`/`billViewAction` 的话带出去的是**空 sid** —— 1004 回
   // `FA_INVALID_PARAMETER`、1014 回 `FA_INVALID_SESSION User Session Expired`。
   const { deps, store } = mkDeps({
@@ -949,7 +951,7 @@ test('113 使用PC客户端：上传按 **PC 档**发头（不是把安卓档换
   // 参考实现 `app_task.rs` 为 113 单开 `UPLOAD_ONE_PC`，头画像整组不同：
   // 少 `x-huawei-channelSrc` / `x-yun-sub-op-type`，多 `x-yun-market-source` /
   // `x-yun-module-type` / `x-yun-svc-type`，client-info 也换成 PC 那串。
-  // 拿安卓档去传，上游当我们是手机 ⇒ 这条永远 WAIT。
+  // 拿安卓档去传，上游当插件是手机 ⇒ 这条永远 WAIT。
   const { deps, sent } = mkDeps({
     [MATRIX_MARKETS[0]!]: [
       { taskId: 113, state: 'WAIT', enable: 1, groupId: 'month', name: '使用PC客户端' },
@@ -985,7 +987,7 @@ test('113 使用PC客户端：上传按 **PC 档**发头（不是把安卓档换
 });
 
 test('分享建链失败 / 没 linkID：仍要收尾（文件不许留在网盘）', async () => {
-  // 评审 2026-11-01：这条支路原来没用例 —— 建链失败就 advance，`trash` 永远不跑。
+  // 评审：这条支路原来没用例 —— 建链失败就 advance，`trash` 永远不跑。
   const { deps, store, sent } = mkDeps({
     [MATRIX_MARKETS[0]!]: [{ taskId: 434, state: 'UNFINISH', enable: 1, groupId: 'month', name: '分享文件领好礼' }],
   });
@@ -1060,7 +1062,7 @@ test('1014 的 PDF：240×240 小页 + **xref 偏移真的对**（转换后端�
 });
 
 test('434 分享：建外链失败**不能静默**（要记进 failed，复查点名）', async () => {
-  // 现场问题（2026-11-02）：建链失败只写一句 note 就 `ok: true`，
+  // 故障现场问题：建链失败只写一句 note 就 `ok: true`，
   // 于是日志看着像"分享过了"，云朵没涨，而复查那句话里一个字都不提。
   const { deps } = mkDeps({
     [MATRIX_MARKETS[0]!]: [{ taskId: 434, state: 'UNFINISH', enable: 1, groupId: 'g1', name: '分享文件领好礼' }],
@@ -1080,7 +1082,7 @@ test('434 分享：建外链失败**不能静默**（要记进 failed，复查�
   assert.match(all, /分享 #434 没成：建外链失败/, `失败要说出原因：${all.slice(-300)}`);
   // 复查那一步要**点名**（只有矩阵回 FINISH 才算成功）
   assert.match(all, /没做成（#434 建外链失败/, `复查要带上这条：${all.slice(-400)}`);
-  // 而且这一趟要如实报"没成"（`ok:false`），别只是 note
+  // 而且该测试要如实报"没成"（`ok:false`），别只是 note
   const settle = notes.find((n) => n.includes('复查完成')) ?? '';
   assert.ok(settle !== '', '要有复查那一步');
 });
@@ -1112,7 +1114,7 @@ test('434 分享：链内两处动作之间不是 0ms（传完→建链、建链
   assert.ok(del[0]! - outlink[0]! >= 500, '建链到删链之间要隔 ≥500ms');
 });
 
-// ── 619：两轮打卡（2026-11-14 实拍，见 appTaskRules.ts 的 ENTRY_TWICE_TASK_IDS） ──
+// 619：两次打卡（2026-11-14 实拍，见 appTaskRules.ts 的 ENTRY_TWICE_TASK_IDS） ──
 
 test('619 两轮打卡：doTaskPost→key=task、doTaskPost→key=task2，且不发 market/signin/page/doTask', async () => {
   const { deps, sent } = mkDeps({
@@ -1133,7 +1135,7 @@ test('619 两轮打卡：doTaskPost→key=task、doTaskPost→key=task2，且不
 
   const urls = sent.map((r) => r.url);
   const clicks = urls.filter((u) => u.includes('/ycloud/signin/task/click'));
-  // ⚠ `key=task` **只发一次**：两轮里自带，标准流程那一发不再重复（不可回滚的东西不重发）
+  // 注意：`key=task` **只发一次**：两次里自带，标准流程那一发不再重复（不可回滚的东西不重发）
   assert.equal(
     clicks.filter((u) => u.includes('key=task&id=619')).length,
     1,
@@ -1169,8 +1171,8 @@ test('409 仍然走原来那套入口（含 page/doTask），619 的改法不外
   }
   await runAppTaskStep(deps);
   const urls = sent.map((r) => r.url);
-  // ⚠ 409 老流程里**本来就有** `key=task`（那是"先打卡"那一发），
-  //   两者真正的区别是入口页那一发：409 发 `market/signin/page/doTask`，619 不发。
+  // 注意：409 老流程里**本来就有** `key=task`（那是"先打卡"那一发），
+  // 两者真正的区别是入口页那一发：409 发 `market/signin/page/doTask`，619 不发。
   assert.ok(
     urls.some((u) => u.includes('/market/signin/page/doTask')),
     `409 还是老那套（含旧入口页那一发）：${urls.join(' | ')}`,

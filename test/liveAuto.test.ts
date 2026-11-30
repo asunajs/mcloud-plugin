@@ -1,10 +1,10 @@
 // 「直播自动定时」（mcloud 的 `live_auto`）—— 逐条对着 `mcloud-core/src/live_auto.rs` 核。
 //
 // 守的是四个"照直觉会写错"的地方：
-//   · 时刻 = **最早的「下一场」+ 1 小时**（不是开播那一刻：那一小时留给主播发口令）
-//   · 比较只比**字符串**（定长 ⇒ 字典序 = 时间序），解析只用于"加一小时"
-//   · **只认东八区**：用机器本地时区会让"几点醒"整体偏几小时
-//   · 没有/过期的日程 ⇒ **不许凭空造一个时刻**，退回默认重查
+// · 时刻 = **最早的「下一场」+ 1 小时**（不是开播那一刻：那一小时留给主播发口令）
+// · 比较只比**字符串**（定长 ⇒ 字典序 = 时间序），解析只用于"加一小时"
+// · **只认东八区**：用机器本地时区会让"几点醒"整体偏几小时
+// · 没有/过期的日程 ⇒ **不许凭空造一个时刻**，退回默认重查
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,7 +42,7 @@ import type { Transport } from '../src/mcloud/client.ts';
 const NOW = '2026-10-14T08:00:00.000Z'; // = 东八区 16:00
 const NOW_MS = Date.parse(NOW);
 
-// ⚠ 期望值一律用**显式 +08:00** 写出来：这样连"跑测试的机器在哪个时区"都不参与。
+// 注意：期望值一律用**显式 +08:00** 写出来：这样连"跑测试的机器在哪个时区"都不参与。
 const at = (local: string): number => Date.parse(`${local.replace(' ', 'T')}+08:00`);
 
 test('东八区墙钟串 ↔ epoch：互为逆，且不依赖机器时区', async () => {
@@ -56,7 +56,7 @@ test('解不出来的输入一律 `undefined`（**不许瞎猜时刻**）', asyn
   assert.equal(parseLocalMs(''), undefined);
   assert.equal(parseLocalMs('2026/10/15 11:00:00'), undefined);
   assert.equal(parseLocalMs('2026-13-01 00:00:00'), undefined, '13 月');
-  // ⚠ `Date.UTC` 会把 2 月 30 日静默进位成 3 月 2 日 —— 回读一遍才挡得住
+  // 注意：`Date.UTC` 会把 2 月 30 日静默进位成 3 月 2 日 —— 回读一遍才挡得住
   assert.equal(parseLocalMs('2026-02-30 10:00:00'), undefined);
   assert.equal(parseLocalMs('2026-10-15 25:00:00'), undefined);
 });
@@ -108,7 +108,7 @@ test('凌晨 3 点前不打扰上游：下一次检查推到 3 点', async () =>
   assert.equal(nextIdleCheckMs(fourPm, IDLE_RECHECK_MS), IDLE_RECHECK_MS);
 });
 
-// ── 与池子/任务的集成 ────────────────────────────────────────────────────
+// 与池子/任务的集成
 
 function storeWithSchedule(opts: { expectStartTime: string; seenAtMs: number }): ReturnType<typeof memStore> {
   const store = memStore();
@@ -175,7 +175,7 @@ test('`live-auto` 一个上游请求都不发（它只算时刻）', async () =>
 
 test('听弹幕那条链的冷却：有计划就睡到那一刻，没计划才是 5 分钟', async () => {
   const store = storeWithSchedule({ expectStartTime: '2026-10-15 11:00:00', seenAtMs: NOW_MS });
-  // ⚠ 计划要先算出来（`live-auto` 每隔 5 分钟算一次；这里直接调同一个函数）
+  // 注意：计划要先算出来（`live-auto` 每隔 5 分钟算一次；这里直接调同一个函数）
   refreshWakePlan({ store, transport: (async () => ({ status: 200, headers: {}, body: '{}' })) as Transport, nowIso: NOW }, { windowMs: 600_000 });
   assert.equal(wakeSleepMs(store, NOW_MS, 600_000), at('2026-10-15 12:00:00') - NOW_MS);
 
@@ -196,8 +196,8 @@ test('听弹幕那条链的冷却：有计划就睡到那一刻，没计划才�
 });
 
 test('门关着时的冷却真的按计划设：睡到"下一场 + 1 小时"', async () => {
-  // ⚠ 这条是端到端的接线判据：`live-auto` 算出来的时刻，必须**真的**进到
-  //   听弹幕那条链的 `nextCheckAtMs` 里 —— 否则"到点才醒"只是句漂亮话。
+  // 注意：这条是端到端的接线判据：`live-auto` 算出来的时刻，必须**真的**进到
+  // 听弹幕该链路的 `nextCheckAtMs` 里 —— 否则"到点才醒"只是句漂亮话。
   const store = storeWithSchedule({ expectStartTime: '2026-10-15 11:00:00', seenAtMs: NOW_MS });
   refreshWakePlan({ store, transport: (async () => ({ status: 200, headers: {}, body: '{}' })) as Transport, nowIso: NOW }, { windowMs: 600_000 });
 
@@ -231,9 +231,9 @@ test('门关着时的冷却真的按计划设：睡到"下一场 + 1 小时"', a
   assert.match(out.note, /没在听/);
   const after = loadListenState(store);
   assert.ok(after?.nextCheckAtMs !== undefined);
-  // ⚠ 有**上限**（[`MAX_IDLE_RECHECK_MS`] = 12 小时）：这一场是明天 11 点（还差 20 小时），
-  //   所以冷却被截到 12 小时 —— 12 小时后重查一次（3 个请求），再继续睡。
-  //   上限的意义是**兜住过期的计划**（面板睡了一晚、池里那份日程已经不可信）。
+  // 注意：有**上限**（[`MAX_IDLE_RECHECK_MS`] = 12 小时）：这一场是明天 11 点（还差 20 小时），
+  // 所以冷却被截到 12 小时 —— 12 小时后重查一次（3 个请求），再继续睡。
+  // 上限的意义是**兜住过期的计划**（面板睡了一晚、池里那份日程已经不可信）。
   const want = Math.min(at('2026-10-15 12:00:00') - NOW_MS, MAX_IDLE_RECHECK_MS);
   assert.equal(after!.nextCheckAtMs, NOW_MS + want, '冷却要正好是"到那一刻醒"（受上限约束）');
   assert.ok(want > IDLE_RECHECK_MS, '总得比默认的 5 分钟长，否则这条优化没生效');

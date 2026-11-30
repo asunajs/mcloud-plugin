@@ -1,12 +1,12 @@
 // aiTools 那一族：AI 头像（趣玩AI 的 `007`）的接口与状态机。
 //
 // 钉三件事：
-//  ① 生成请求**七个字段一个不能少** —— 少一个上游回 `01000001 参数错误`，
-//     而那句话看上去像"图不合格"，2026-11-27 就是被它骗了半天；
-//  ② 状态机：`status` 1/2 = 等，**3 = 完**，别的都按失败（别死等）；
-//  ③ `algorithmCode` 要和 `data.aiTask` 对拍 —— 挑错活儿时要能看出来。
+// ① 生成请求**七个字段一个不能少** —— 少一个上游回 `01000001 参数错误`，
+// 而那句话看上去像"图不合格"， 就是被它骗了半天；
+// ② 状态机：`status` 1/2 = 等，**3 = 完**，别的都按失败（别死等）；
+// ③ `algorithmCode` 要和 `data.aiTask` 对拍 —— 挑错活儿时要能看出来。
 //
-// ⚠ 不碰真主机：`transport` 注入假函数。
+// 注意：不碰真主机：`transport` 注入假函数。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,9 +51,9 @@ test('⚠ 生成请求七个字段一个不能少（少一个就回「参数错�
   assert.equal(body['sendType'], 2);
   assert.equal(body['channelId'], AITOOLS_CHANNEL_ID);
   assert.equal(body['supplierType'], AITOOLS_SUPPLIER_TYPE);
-  // ⚠ 抓包里明明是 JPEG，`imageExt` 却写 "png" —— 逐字照抄，别"修正"
+  // 注意：抓包里明明是 JPEG，`imageExt` 却写 "png" —— 逐字照抄，别"修正"
   assert.equal(body['imageExt'], 'png');
-  // ⚠ context 是**字符串**（里面又套一层 JSON），不是对象
+  // 注意：context 是**字符串**（里面又套一层 JSON），不是对象
   assert.equal(typeof body['context'], 'string');
   assert.deepEqual(JSON.parse(String(body['context'])), { source: AITOOLS_AVATAR_SOURCE });
 });
@@ -110,7 +110,7 @@ test('状态机：status 1/2 是等、3 是完、别的按失败（别死等）'
 });
 
 test('⚠ 默认图真的在、而且是能过算法的那种规格（748×748 / JPEG / q85）', async () => {
-  // 不是"随便一张图"：算法对尺寸与质量有要求，纯色 256×256 会被拒（实测 01000001）。
+  // 不是"随便一张图"：算法对尺寸与质量有要求，纯色 256×256 会被拒（验证 01000001）。
   // 这条钉住"默认图别被人删了/换成占位图"—— 删了 `aitools` 那几个动作就跑不起来。
   const buf = Buffer.from(DEFAULT_AITOOLS_PHOTO_B64, 'base64');
   assert.ok(buf.length > 40_000, `默认图太小了（${buf.length} 字节），大概是占位图`);
@@ -222,17 +222,17 @@ test('轮询次数打满就停手，不无限等', async () => {
   let last = await stepAction(deps, {} as never, a);
   for (let i = 0; i < 20 && !last.finished; i++) last = await stepAction(deps, {} as never, a);
   assert.equal(last.finished, true);
-  // ⚠ **不是失败**：生成已经提交、服务端在算，只是没等到 status 3。
-  //   真判据是后面那次回读 —— 这里说成"没成"会写进运行记录误导用户（真跑踩过）。
+  // 注意：**不是失败**：生成已经提交、服务端在算，只是没等到 status 3。
+  // 真判据是后面那次回读 —— 这里说成"没成"会写进运行记录误导用户（真跑已知问题）。
   assert.equal(last.ok, true, '打满次数不等于没做成');
   assert.match(last.note, /还在算/);
   assert.equal(/没成|失败/.test(last.note), false, '这句话里不许出现"没成/失败"');
 });
 
 test('⚠ 只登记**验过的**那一件：007 头像 + 003 抠图（别的别偷偷加进来）', () => {
-  // 2026-11-27 拿同一个 7 字段 body 挨个打过，结论：
-  //   003 抠图 ✅ 生成+翻位 / 004 漫画风 算法侧失败(status=4) /
-  //   006 消除 要 Mask / 008+009 上游未开发 / 031 要贴纸 / 034+3D 路径未定。
+  // 拿同一个 7 字段 body 挨个打过，结论：
+  // 003 抠图 生成+翻位 / 004 漫画风 算法侧失败(status=4) /
+  // 006 消除 要 Mask / 008+009 上游未开发 / 031 要贴纸 / 034+3D 路径未定。
   // 这条钉住"别把没验过的塞进路由表" —— 塞进去用户会看到每天一条「没成」。
   assert.deepEqual(Object.keys(AITOOLS_ACTION_ROUTES).sort(), [
     'aiToolsAvatar',
@@ -267,13 +267,13 @@ test('换路径与 source 后 body 要跟着变（同一套 7 字段）', () => 
 
 
 test('⚠ `supplierType` 是关键字段：头像/抠图 4，老图修复/画质修复 8', () => {
-  // 2026-11-27 实测：同一个 `/api/image/edit/restore`，`supplierType:4` 回
+  // 验证：同一个 `/api/image/edit/restore`，`supplierType:4` 回
   // 「该功能尚未开发」、`8` 正常出 taskId —— 填错的表现像"上游没做"，最容易误判。
   assert.equal(AITOOLS_ACTION_ROUTES['aiToolsAvatar']!.supplierType, 4);
   assert.equal(AITOOLS_ACTION_ROUTES['aiToolsMatting']!.supplierType, 4);
   assert.equal(AITOOLS_ACTION_ROUTES['aiToolsRestore']!.supplierType, 8);
   assert.equal(AITOOLS_ACTION_ROUTES['aiToolsQuality']!.supplierType, 8);
-  // 而 `imageExt` 与 base64 前缀**不重要**（实测 png/jpeg、带不带前缀都能出 taskId）
+  // 而 `imageExt` 与 base64 前缀**不重要**（验证 png/jpeg、带不带前缀都能出 taskId）
   // ⇒ 代码里统一 png + 裸 base64，不给每件配这一格。
   for (const r of Object.values(AITOOLS_ACTION_ROUTES)) {
     assert.equal('imageExt' in r, false, '不该给每件配 imageExt —— 实测它不影响成败');
@@ -313,7 +313,7 @@ test('AI快照(034) 是**另一套 body**：personList + extJson.templateImg', (
 });
 
 test('⚠ AI快照的模板**从广告位拉**，不写死 URL（写死的那份轮换后失效）', async () => {
-  // 2026-11-27 从 chunk 里挖出：`getPhotoStudioTemplateList()` → `getAdInfos({adpostid})`，
+  // 从 chunk 里挖出：`getPhotoStudioTemplateList()` → `getAdInfos({adpostid})`，
   // 单人写真 66391 / 多人合照 66392；页面兜底也是取列表第一个。
   const req = templateListRequest();
   assert.match(String(req.url), /^https:\/\/ad\.mcloud\.139\.com\//);
@@ -342,10 +342,10 @@ test('⚠ AI快照的模板**从广告位拉**，不写死 URL（写死的那份
 test('⚠ 3D人偶与 AI漫画风**共用** `/edit/faceAnime`，靠三格区分（且 `supplierType` 是字符串）', () => {
   const doll = AITOOLS_ACTION_ROUTES['aiToolsDoll']!;
   assert.match(doll.path, /edit\/faceAnime$/);
-  // ⚠ 类型不统一：这里是**字符串** "7"，别的件是数字
+  // 注意：类型不统一：这里是**字符串** "7"，别的件是数字
   assert.equal(doll.supplierType, '7');
   assert.equal(typeof doll.supplierType, 'string');
-  // ⚠ style 是**风格名**，不是编号
+  // 注意：style 是**风格名**，不是编号
   assert.equal(doll.style, 'plastic_bubble_figure');
   assert.equal(doll.addWatermark, true);
   const body = JSON.parse(String(aiToolsGenRequest('AAAA', doll)!.body)) as Record<string, unknown>;
@@ -359,7 +359,7 @@ test('⚠ 3D人偶与 AI漫画风**共用** `/edit/faceAnime`，靠三格区分�
 
 
 test('⚠ 智能消除(006)：`supplierType` 必须是 8，且要带 `maskBase64`', () => {
-  // 2026-11-27 查 `_buildEliminateParams()` 才发现：这一族是 **8**。
+  // 查 `_buildEliminateParams()` 才发现：该协议族是 **8**。
   // 用 4 的表现是一直回「Mask图不能为空」—— 看着像缺参数，其实是供应商填错了。
   const r = AITOOLS_ACTION_ROUTES['aiToolsEraser']!;
   assert.equal(r.supplierType, 8);
@@ -410,7 +410,7 @@ test('⚠ AI表情包(031)：第三种 body，`templateUrl` 必须是模板样�
   assert.equal(body['stickerUrl'], 'https://img/templatePic.gif', '贴纸图要用 templatePic，给空串会卡在 99%');
   assert.equal(body['templateId'], '26');
   assert.equal(body['supplierType'], 8);
-  // ⚠ 抓包里是 0；用 1 会被当"动物"，算法直接失败
+  // 注意：抓包里是 0；用 1 会被当"动物"，算法直接失败
   assert.equal(body['animalFlag'], 0);
   assert.equal('maskBase64' in body, false);
 });

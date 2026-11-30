@@ -1,8 +1,8 @@
-// 收口令：**整趟只跑一次**（门 → 小红书 → 听弹幕）。
+// 获取口令：**整趟只执行一次**（门 → 小红书 → 听弹幕）。
 //
-// ⚠ 这一支**不按账号分**：口令是共享资源，一个账号听到所有人都能用；
-//   分着听就是 3 倍请求、3 倍时间，还重复撞同一批弹幕。
-//   用的是**第一个账号**的凭据（换票/门/WS 都要一张票，随便哪张都行）。
+// 注意：这一支**不按账号分**：口令是共享资源，一个账号听到所有人都能用；
+// 分着听就是 3 倍请求、3 倍时间，还重复撞同一批弹幕。
+// 用的是**第一个账号**的凭据（换票/门/WS 都要一张票，随便哪张都行）。
 
 import { drain } from '../../drain.ts';
 import { runAuthRefresh } from '../../mcloud/authRefresh.ts';
@@ -24,19 +24,19 @@ import { logTo } from '../../ports/log.ts';
 import type { LiveCtx } from './ctx.ts';
 
 /** 一趟直播。 */
-/** 整趟**只跑一次**：收口令（门 → 小红书 → 听弹幕）。
- *
- *  ⚠⚠ **口令是共享的**：一个账号听到，所有账号都能拿去领（用户口径 2026-10-17：
- *  「一个听到其他人就能用了」）。所以这一支**不按账号分**，也不该把听窗口的
- *  预算按账号摊 —— 那样 3 个账号就是 3 倍请求、3 倍时间，还会重复撞同一批弹幕。
- *
- *  用**第一个账号**的凭据（换票/门/WS 都要一张票，随便哪张都行）。
+/**
+ * 整趟**只执行一次**：获取口令（门 → 小红书 → 听弹幕）。
+ * 注意： **口令是共享的**：一个账号听到，所有账号都能拿去领（
+ * 「一个听到其他人就能用了」）。所以这一支**不按账号分**，也不该把听窗口的
+ * 预算按账号摊 —— 那样 3 个账号就是 3 倍请求、3 倍时间，还会重复撞同一批弹幕。
+ * 用**第一个账号**的凭据（换票/门/WS 都要一张票，随便哪张都行）。
  */
 
-/** 把一次验证的领取记进这一趟的账。
- *
- *  只记**真领到**的（`valid` 且有账号）：无效口令本来就没进账，`unknown` 连
- *  谁验的都没有 —— 记进去会让收尾把没发生的事算成发生。 */
+/**
+ * 把一次验证的领取记进本次运行的账。
+ * 只记**真领到**的（`valid` 且有账号）：无效口令本来就没进账，`unknown` 连
+ * 谁验的都没有 —— 记进去会让收尾把没发生的事算成发生。
+ */
 function noteClaimed(
   claimed: Map<string, { codes: string[]; gained: number }>,
   v: { state: string; by: string; gained?: number },
@@ -64,8 +64,10 @@ export async function collectOnce(
   ctx: LiveCtx,
   deps: TaskDeps,
   runStartMs: number,
-  /** 用哪一份账号选择去验（要与 `forEachTaskAccount` 同一档，否则「谁验的」
-   *  和收尾的账号 id 对不上，验证时的进账就并不进那个号的账里）。 */
+  /**
+ * 用哪一份账号选择去验（要与 `forEachTaskAccount` 同一档，否则「谁验的」
+ * 和收尾的账号 id 对不上，验证时的进账就并不进那个号的账里）。
+ */
   mode: 'auto' | 'manual' = 'auto',
 ): Promise<{
   steps: RunStep[];
@@ -73,16 +75,16 @@ export async function collectOnce(
   ok: boolean;
   note: string;
   stopped: boolean;
-  /** 验证阶段**真的领到了**的账号 → 这一趟的条数与进账（给收尾用）。 */
+  /** 验证阶段**真的领到了**的账号 → 本次运行的条数与进账（给收尾用）。 */
   verified: Map<string, { codes: string[]; gained: number }>;
 }> {
   const store = ctx.store;
   const host = ctx.host;
   const steps: RunStep[] = [];
   const step = async (name: string, fn: () => TaskOutcome | Promise<TaskOutcome>): Promise<TaskOutcome> => {
-    // ⚠ 追踪在**这一处**记：收口令那一段每一步都走它 ⇒ 一条也不用漏。
-    // ⚠ 时刻用**真实的现在**（F-137 第 3 条同一条口径）：`deps.nowIso` 是一次 run
-    //   里冻结的同一个值，环里每一行都长一个时刻就失去"带时刻"的意义了。
+    // 注意：追踪在**这一处**记录：获取口令阶段每一步都经过这里，确保没有遗漏。
+    // 注意：时刻用**真实的现在**（F-137 第 3 条同一条口径）：`deps.nowIso` 是一次 run
+    // 里冻结的同一个值，环里每一行都长一个时刻就失去"带时刻"的意义了。
     const t0 = Date.now();
     const traceAt = () => new Date().toISOString();
     try {
@@ -97,12 +99,13 @@ export async function collectOnce(
       return { ok: false, note };
     }
   };
-  /** 验证阶段**真的领到了**的账号 → 这一趟的条数与进账。
-   *
-   *  ⚠ 验证就是领取（领就是验）。所以后面「领取」那一段说「没发请求」时，
-   *    不代表这个号这一趟没做事 —— 收尾要把这里的账算进去。
-   *    2026-11-19 现场：小号验证时领了 2 次共 10 朵，收尾只报最后一次的 5 朵、
-   *    还算成「2/3 个账号好了」。 */
+  /**
+ * 验证阶段**真的领到了**的账号 → 本次运行的条数与进账。
+ * 注意：验证就是领取（领就是验）。所以后面「领取」那一段说「没发请求」时，
+ * 不代表这个号本次运行没做事 —— 收尾要把这里的账算进去。
+ * 故障现场：小号验证时领了 2 次共 10 朵，收尾只报最后一次的 5 朵、
+ * 还算成「2/3 个账号好了」。
+ */
   const claimed = new Map<string, { codes: string[]; gained: number }>();
   const done = (ok: boolean, note: string, stopped = false) => ({
     steps,
@@ -124,13 +127,13 @@ export async function collectOnce(
 
   // ⓪ 先问一次**这个面板构建支不支持直播**。
   //
-  //   为什么放在最前面：不支持的时候，后面每一条（门、小红书、弹幕）都会
-  //   以同一条 TLS 报错收场，而那条报错用户改不了、也看不懂。
-  //   问一次、记住、然后**什么都不做** —— 一天两次的机会不该花在注定失败的路上。
+  // 为什么放在最前面：不支持的时候，后面每一条（门、小红书、弹幕）都会
+  // 以同一条 TLS 报错收场，而那条报错用户改不了、也看不懂。
+  // 问一次、记住、然后**什么都不做** —— 一天两次的机会不该花在注定失败的路上。
   const cap = await hostNativeTls(deps.store, deps.nowIso, deps.transport);
   if (cap.verdict === 'no') {
-    // ⚠ 这里不再单独 `error()` 一次：这一段会由下面的段尾统一印成**一行** error
-    //   （同一句话说三遍比说一遍糟 —— 见 F-097 的同一条口径）。
+    // 注意：这里不再单独 `error()` 一次：这一段会由下面的段尾统一印成**一行** error
+    // （同一句话说三遍比说一遍糟 —— 见 F-097 的同一条口径）。
     steps.push({ name: '这个面板能不能直播', ok: false, note: capNote(cap.verdict), idle: false });
     return done(false, capNote(cap.verdict), true);
   }
@@ -140,16 +143,16 @@ export async function collectOnce(
     label: '有没有开播',
     maxSteps: 3,
   });
-  // ⚠ 必须读**这个账号**的袋（deps.store），不能读模块级 `store`：
-  //   模块级是 `default` 袋，直播检查/池子都写在第一个账号的袋里；读错袋
-  //   就会拿旧读数说「没有一间是目标」—— 2026-10-20 实拍：159 的读数已经
-  //   active=true，日志却还在报 2 间福建移动。
+  // 注意：必须读**这个账号**的袋（deps.store），不能读模块级 `store`：
+  // 模块级是 `default` 袋，直播检查/池子都写在第一个账号的袋里；读错袋
+  // 就会拿旧读数说「没有一间是目标」—— 2026-10-20 实拍：159 的读数已经
+  // active=true，日志却还在报 2 间福建移动。
   const gate = readGateReading(deps.store);
   const liveCount = gate === null ? 0 : gate.liveCount;
 
-  // ⚠ **门自己失败 ≠ 今天没直播**（"我们凭据坏了"与"今天没开播"是两件事）。
-  //   参考实现这一支的做法是"警告一句、继续试"（`hasActiveLiveRoom`：验证失败返回 true，
-  //   避免因临时故障漏掉口令）。一天只有两次机会，为一次偶发失败丢掉整场不值。
+  // 注意：**门自己失败 ≠ 今天没直播**（"插件凭据坏了"与"今天没开播"是两件事）。
+  // 参考实现这一支的做法是"警告一句、继续试"（`hasActiveLiveRoom`：验证失败返回 true，
+  // 避免因临时故障漏掉口令）。一天只有两次机会，为一次偶发失败丢掉整场不值。
   if (!gateOut.ok) {
     steps.push({ name: '有没有开播', ok: false, note: `${gateOut.note}（继续试一次）`, idle: false });
   } else if (gate === null || gate.active !== true) {
@@ -176,11 +179,11 @@ export async function collectOnce(
       `开播了，先看小红书，再听弹幕（窗口 ${loadListenSeconds(deps.store)} 秒）`,
       deps.nowIso,
     );
-    // ⚠ 门刚说"在播" ⇒ 把上一轮留下的冷却清掉。冷却的本意是"没在播就别反复探门"，
-    //   它是**与门的结论绑着**的；上一趟的冷却可能还挂着（能一睡到下一场），
-    //   矛盾时信**新的**门。不清的话，下面的听弹幕循环第一拍就被过期冷却
-    //   `idle` 收手 —— 一场在播的直播被一个过期的"没在播"跳过（F-145）。
-    //   清错了也没事：roomBeat 会自己发现没聊天室、把冷却重新种回去（自愈）。
+    // 注意：门刚说"在播" ⇒ 把此前留下的冷却清掉。冷却的本意是"没在播就别反复探门"，
+    // 它是**与门的结论绑着**的；上一趟的冷却可能还挂着（能一睡到下一场），
+    // 矛盾时信**新的**门。不清的话，下面的听弹幕循环第一拍就被过期冷却
+    // `idle` 收手 —— 一场在播的直播被一个过期的"没在播"跳过（F-145）。
+    // 清错了也没事：roomBeat 会自己发现没聊天室、把冷却重新种回去（自愈）。
     if (clearListenCooldown(deps.store, deps.nowIso)) {
       logTo('debug', '上一轮的「没在听」冷却与本次门的结论矛盾 —— 已清，照常听');
     }
@@ -188,18 +191,18 @@ export async function collectOnce(
 
   // ② 小红书（公开 GET，封控要求 ≥30 分钟一次）
   // 先单独打一行“开始看”，否则这一枪慢/被限流时用户只看到听弹幕，
-  // 会以为根本没请求小红书（2026-11-03 现场）。
+  // 会以为根本没请求小红书。
   logBoth(store, 'start', '小红书：开始看口令发布方主页', deps.nowIso);
   const xhsAt = Date.now();
   const xhs = await step('小红书主页口令', async () => await runLiveRoom(deps));
   logBoth(store, 'debug', `小红书：这一步用了 ${Math.round((Date.now() - xhsAt) / 1000)} 秒`, deps.nowIso);
 
-  // ②' **拿到就验**（用户口径第 3 条「获取到口令就用账号验证是否可用」）。
+  // ②' **拿到就验**（第 3 条「获取到口令就用账号验证是否可用」）。
   //
-  //    为什么不能攒着等窗口结束：小红书往往一次就给两条，攒着不验就要**空听满窗口**
-  //    （最坏 600 秒）才动，而「够 2 条就不听」这条判据也就永远不成立（2026-11-17 复核的 F2）。
-  //    为什么「领」就是「验」：一条口令的唯一判据就是拿去领一次 —— 上游回 `claimed` 或
-  //    `alreadyClaimed` 都算有效（用户口径「已使用也算有效」）。
+  // 为什么不能攒着等窗口结束：小红书往往一次就给两条，攒着不验就要**空听满窗口**
+  // （最坏 600 秒）才动，而「够 2 条就不听」这条判据也就永远不成立。
+  // 为什么「领」就是「验」：一条口令的唯一判据就是拿去领一次 —— 上游回 `claimed` 或
+  // `alreadyClaimed` 都算有效（「已使用也算有效」）。
   const liveAccounts = resolveTaskAccounts(rawStoreOf(ctx.store), '直播', mode);
   const afterXhs = loadFreshPool(deps.store, Date.parse(deps.nowIso)).pool;
   const toVerify = afterXhs.codes.filter((c) => c.state === 'unknown' && c.firstSeenMs >= runStartMs);
@@ -208,7 +211,7 @@ export async function collectOnce(
     for (const one of toVerify) {
       const v = await verifyCode(deps, liveAccounts, one.value);
       noteClaimed(claimed, v, one.value);
-      // 「谁验的」要写出来：用户口径 2026-11-17「应该记录操作者账号」
+      // 「谁验的」要写出来：「应该记录操作者账号」
       const by = v.by === '' ? '' : `（${labelOf(store, v.by)} 验的）`;
       const say = v.state === 'valid' ? '有效' : v.state === 'invalid' ? '无效' : '没结论';
       logBoth(
@@ -239,22 +242,22 @@ export async function collectOnce(
   let listenPushed = false;
   /** 为什么提前不听了（够 2 条有效）—— 要有话说，别让用户以为被截断。 */
   let listenStop = '';
-  /** 这一趟已经拿去验过的口令（同一个口令不重复验：重复领只会回 200112）。 */
+  /** 本次运行已经拿去验过的口令（同一个口令不重复验：重复领只会回 200112）。 */
   const verified = new Set<string>();
   const ld = listenDeps(ctx, deps);
   // 听满用户设的窗口，但给后面的**领取**留足余量。
-  // ⚠ 领取按账号**串行**（每号一条 9+N 步的链，步间还有随机间隔 ≈ 15~25 秒）——
-  //   以前固定留 20 秒是"单账号"时代的数：3 个号时第二个还没领完，
-  //   面板就把整个 handler 掐了，后面账号的运行记录都来不及写（F-145）。
-  //   现在按账号数预留（25 秒/号 + 10 秒底），预算太小就少听 —— 听是锦上添花，
-  //   领是这趟的目的。
+  // 注意：领取按账号**串行**（每号一条 9+N 步的链，步间还有随机间隔 ≈ 15~25 秒）——
+  // 以前固定留 20 秒是"单账号"时代的数：3 个号时第二个还没领完，
+  // 面板就把整个 handler 掐了，后面账号的运行记录都来不及写（F-145）。
+  // 现在按账号数预留（25 秒/号 + 10 秒底），预算太小就少听 —— 听是锦上添花，
+  // 领是这趟的目的。
   const drawReserveMs =
     10_000 + resolveTaskAccounts(rawStoreOf(ctx.store), '直播', 'auto').length * 25_000;
   const listenDeadline =
     runStartMs + Math.min(loadListenSeconds(deps.store) * 1000, Math.max(0, ctx.budgetMs - drawReserveMs));
   while (Date.now() < listenDeadline) {
-    // ⚠ 这里**不能**用 `step()`：它每拍都往 `steps` 里塞一条，30 拍就是 30 行
-    //   「听弹幕：正在听…」——用户看到的是刷屏，不是进度。只在收尾时落一条。
+    // 注意：这里**不能**用 `step()`：它每拍都往 `steps` 里塞一条，30 拍就是 30 行
+    // 「听弹幕：正在听…」——用户看到的是刷屏，不是进度。只在收尾时落一条。
     let r: TaskOutcome;
     try {
       r = await runLiveListen(ld);
@@ -271,22 +274,21 @@ export async function collectOnce(
       break;
     }
     frames++;
-    // ⚠ **每拍都要判"够了没有"**。原先只在"开始听之前"判一次 `stopScraping`，
-    //   于是明明已经听到 2 条能用的口令，还要**空听满 600 秒**才去领
-    //   （2026-11-11 14:42–14:52 现场：听了 600 秒，池里 2 条口令却在 14:52 才动）。
-    //   两件事都要在这里断：
-    //     ① 已经有 2 条**验证过**的口令 ⇒ 再听只是重复撞同一批弹幕；
-    //     ② 出现了**新的、还没验过**的口令 ⇒ 立刻停下，拿去领就是验证，
-    //        不用等窗口结束（用户口径：「获取到一条口令就立刻测试」）。
+    // 注意：**每拍都要判"够了没有"**。原先只在"开始听之前"判一次 `stopScraping`，
+    // 于是明明已经听到 2 条能用的口令，还要**空听满 600 秒**才去领
+    // （–14:52 故障现场：听了 600 秒，池里 2 条口令却在 14:52 才动）。
+    // 两件事都要在这里断：
+    // ① 已经有 2 条**验证过**的口令 ⇒ 再听只是重复撞同一批弹幕；
+    // ② 出现了**新的、还没验过**的口令 ⇒ 立刻停下，拿去领就是验证，
+    // 不用等窗口结束（「获取到一条口令就立刻测试」）。
     const tickPet = loadPoolFrom(deps.store).pool;
     if (stopScraping(tickPet)) {
       listenStop = `已经有 ${validCount(tickPet)} 条能用的口令，不再听`;
       break;
     }
     // 听到一条**还没验过**的口令 ⇒ **当场拿去领一次**（领就是验证），
-    // 然后**接着听** —— 不能因为"来了一条"就收工：万一口令是废的，
-    // 收工就等于这一趟白听（用户口径 2026-11-11：
-    // 「是去验证而不是停止，万一口令没用呢」）。
+    // 然后**接着听** —— 不能因为"来了一条"就收工：口令无效时仍需继续监听其他口令，
+    // 否则本次运行会白听。
     const fresh = tickPet.codes.find(
       (c) => c.state !== 'invalid' && c.state !== 'valid' && c.firstSeenMs >= runStartMs && !verified.has(c.value),
     );
@@ -313,7 +315,7 @@ export async function collectOnce(
         maskCode(fresh.value) + ' → ' + say + by,
         { ok: v.state === 'valid' },
       );
-      // ⚠ 这里**不 break**：继续听，直到"够 2 条有效"或听满窗口。
+      // 注意：这里**不 break**：继续听，直到"够 2 条有效"或听满窗口。
       continue;
     }
     // 长连接是同步循环，不在这里打点的话界面上整段时间一行日志都没有 ——
@@ -337,9 +339,9 @@ export async function collectOnce(
   }
   const after = loadPoolFrom(deps.store).pool;
   const valid = validCount(after);
-  // ⚠ 未知 ≠ 无效：池里的 unknown 就是“抓到了但还没验过”，验证的唯一途径
-  //   就是拿去领（mcloud-sign 也是这么做）。只要还有非无效候选，就该继续；
-  //   否则会把刚听到的口令永远晾在池里。
+  // 注意：未知 ≠ 无效：池里的 unknown 就是“抓到了但还没验过”，验证的唯一途径
+  // 就是拿去领（mcloud-sign 也是这么做）。只要还有非无效候选，就该继续；
+  // 否则会把刚听到的口令永远晾在池里。
   const candidates = after.codes.filter((c) => c.state !== 'invalid');
   if (candidates.length === 0) {
     return done(false, `没捡到能用的口令（听了 ${frames} 拍）`, true);

@@ -3,45 +3,51 @@
 // 「共用」的范围刻意很窄：**只有管道**（会话检查 → 构造 → 发送 → cookie 回写 → 落盘）。
 // **解析和判定一律各写各的** —— 原实现在这点上吃过亏：上游不同端点的 `result`
 // 形状不同（数组 / 以 group 为键的对象），写一个「两种都吃」的兼容解析器，
-// 等上游改形状时这条链**不会响**。所以底座只把「发出去、收回来」这段收掉，
+// 等上游改形状时该链路**不会响**。所以底座只把「发出去、收回来」这段收掉，
 // 每个任务自己决定「收回来的是什么意思」。
 //
 // 另一件事是**错过太久的不可逆动作不做**：原实现的任务表给每条任务标了
 // catch-up / skip 两种语义（`docs/task-inventory.md`）：
-//   - 签到、领豆、翻倍 → catch-up（晚了也补做，上游自己有幂等）
-//   - 用复活卡 → **skip**（不可逆，晚了就别补）
+// - 签到、领豆、翻倍 → catch-up（晚了也补做，上游自己有幂等）
+// - 用复活卡 → **skip**（不可逆，晚了就别补）
 // 本底座把这条做成 `skipIfLaterThanMs` + payload 里的 `lateMs`。
-// ⚠️ 手动触发时 `lateMs` 是**负数**（面板的已知问题，见 F-001）——
+// 注意：手动触发时 `lateMs` 是**负数**（面板的已知问题，见 F-001）——
 // 负数一律当「手动」处理，不参与跳过判断，否则点了「立即执行」反而什么都不做。
 
 
 import { callOnce, mergeCookieJar } from '../client.ts';
 import type { CallResult, Transport } from '../client.ts';
 import type { SignInEnvelope } from '../envelope.ts';
-/** ⚠ `WsFrame` 来自宿主 API 的**类型声明**（`src/host-api.d.ts`）——
- *  它描述的是宿主返回的形状，插件这边不自己另立一份（两处定义必然漂移）。 */
+/**
+ * 注意：`WsFrame` 来自宿主 API 的**类型声明**（`src/host-api.d.ts`）——
+ * 它描述的是宿主返回的形状，插件这边不自己另立一份（两处定义必然漂移）。
+ */
 import type { WsFrame } from '../../ports/ws.ts';
 import { CLIENT_QUERY, EP_METHOD, REFERER_SIGN_IN, SHOW_LOADING, buildH5Request, resolveUrl } from '../h5.ts';
 import type { EndpointName } from '../h5.ts';
 import { SESSION_KEY, loadSession, saveSession } from '../../store/types.ts';
 import type { Session, Store } from '../../store/types.ts';
 import { jwtExpiry } from '../session.ts';
+import { exchangeOnce } from '../tokenGate.ts';
+import type { SessionRecipe } from '../h5session.ts';
 
-/** 宿主的长连接那一族（`ws_*`）。**注入式**的理由与 `transport` 一样：
- *  插件里注入真的（`host-api` 的 `ws_open` 等），Node 测试里注入桩 ——
- *  否则"听弹幕"这条链在 Node 里根本跑不动（Node 没有宿主 API，适配器也只给桩）。
- *
- *  ⚠ 它**不进 `TaskDeps`**：只有听弹幕那一个任务要它（[`ListenDeps`]），
- *  塞进公共 deps 会让"宿主必须提供长连接"变成所有任务的隐含前提。 */
+/**
+ * 宿主的长连接那一族（`ws_*`）。**注入式**的理由与 `transport` 一样：
+ * 插件里注入真的（`host-api` 的 `ws_open` 等），Node 测试里注入桩 ——
+ * 否则"听弹幕"该链路在 Node 里根本跑不动（Node 没有宿主 API，适配器也只给桩）。
+ * 注意：它**不进 `TaskDeps`**：只有听弹幕那一个任务要它（[`ListenDeps`]），
+ * 塞进公共 deps 会让"宿主必须提供长连接"变成所有任务的隐含前提。
+ */
 export type { HostWs } from '../../ports/ws.ts';
 import type { HostWs } from '../../ports/ws.ts';
 
-/** 业务主机的基址（`baseUrl` 空串 / 全空白 = 用真主机）。
- *
- *  ⚠ 不能写 `` `${deps.baseUrl ?? HOST}/ycloud/…` ``：`??` 只挡 `undefined`，
- *  **空串会拼出相对 URL**，宿主那边报 `bad uri: /ycloud/… is missing scheme` ——
- *  而这句话在界面上看起来像"上游坏了"，其实是我们自己没给主机（F-081 现场）。
- *  `h5.ts::resolveUrl` 早就是 `base ? … : …`，这里只是把同一条口径收成一处。 */
+/**
+ * 业务主机的基址（`baseUrl` 空串 / 全空白 = 用真主机）。
+ * 注意：不能写 `` `${deps.baseUrl ?? HOST}/ycloud/…` ``：`??` 只挡 `undefined`，
+ * **空串会拼出相对 URL**，宿主那边报 `bad uri: /ycloud/… is missing scheme` ——
+ * 而这句话在界面上看起来像"上游坏了"，其实是插件自身没给主机（F-081 故障现场）。
+ * `h5.ts::resolveUrl` 早就是 `base ? … : …`，这里只是把同一条口径收成一处。
+ */
 export function hostBase(deps: { baseUrl?: string | undefined }, fallback: string): string {
   const b = (deps.baseUrl ?? '').trim();
   return b === '' ? fallback : b.replace(/\/+$/, '');
@@ -57,50 +63,57 @@ export interface TaskDeps {
   baseUrl?: string | undefined;
   /** payload 里的 `lateMs`：本次触发比计划晚了多久（负数 = 手动触发，见 F-001） */
   lateMs?: number | undefined;
-  /** **调试运行**：忽略**所有用户开关**（任务开关 / 账号停用 / 代抽 / 豆换码…）。
-   *
-   *  ⚠ 用户口径（2026-11-27）：「哪里的配置都不能影响调试，调试是只读账号信息，
-   *    不读其他开关」。所以调试页跑的时候，凡是"用户配的开关"一律当开。
-   *  但**凭据、幂等、串行、间隔**这些不是开关，照旧。 */
+  /**
+   * **调试运行**：忽略**所有用户开关**（任务开关 / 账号停用 / 代抽…）。
+   * 注意：「哪里的配置都不能影响调试，调试是只读账号信息，
+   * 不读其他开关」。所以调试页跑的时候，凡是"用户配的开关"一律当开。
+   * 但**凭据、幂等、串行、间隔**这些不是开关，照旧。
+  */
   force?: boolean | undefined;
-  /** 取当前毫秒时刻。**注入**是为了让"等待"能在测试里用假时钟跑 ——
-   *  真等 20 秒的测试没人会跑。不注入就用 `Date.now()`。 */
+  /**
+   * 取当前毫秒时刻。**注入**是为了让"等待"能在测试里用假时钟跑 ——
+   * 真等 20 秒的测试没人会跑。不注入就用 `Date.now()`。
+  */
   nowMs?: (() => number) | undefined;
-  /** 自旋一小会儿（毫秒级等待用，沙箱里没有计时器）。
-   *  注入的理由同上：测试里换成"把假时钟往前推"。 */
+  /**
+   * 自旋一小会儿（毫秒级等待用，沙箱里没有计时器）。
+   * 注入的理由同上：测试里换成"把假时钟往前推"。
+  */
   spin?: (() => void) | undefined;
   /** 动作做完到复查上游之间等多久（毫秒）。默认 5 秒；测试传 0。 */
   settleMs?: number | undefined;
-  /** **两个任务之间的随机间隔**（毫秒区间，闭区间）。`undefined` = 不等
-   *  （手搓 deps 的测试就是这一档，不会莫名变慢；生产由 `taskDeps()` 给
-   *  `[500, 2000]`）。
-   *
-   *  为什么要随机：固定间隔本身就是个"指纹"。而同一批任务连着打，间隔只有
-   *  一次 RTT（实测 33–677ms），看起来就像机器在刷。 */
+  /**
+   * **两个任务之间的随机间隔**（毫秒区间，闭区间）。`undefined` = 不等
+   * （手搓 deps 的测试就是这一档，不会莫名变慢；生产由 `taskDeps()` 给
+   * `[500, 2000]`）。
+   * 为什么要随机：固定间隔本身就是个"指纹"。而同一批任务连着打，间隔只有
+   * 一次 RTT（验证 33–677ms），看起来就像机器在刷。
+  */
   gapMs?: [number, number] | undefined;
-  /** **这一趟允许链上自旋等待多久**（毫秒）。`undefined` = 30 秒（`MAX_SPIN_MS`）。
-   *
-   *  兑换链的"等到窗口/等到整点"用两档判：超过它就停靠（`idle`，交给下一次触发），
-   *  没超过就自旋到点。定时那一趟是**一小时一拍 + 提前醒**（并集 cron + lead_ms），
-   *  面板在窗口前 60~300 秒就派发、且整点没有第二拍 —— 入口已经决定"这一趟就是
-   *  来等窗口的"，所以把整趟预算（减 10 秒余量）传进来，链内自旋到点。
-   *  路由/干跑那类**交互**调用不给这一格 ⇒ 仍是 30 秒，不占着调用线程干等。
-   *
-   *  ⚠ 2026-11-17 之前这里没有这一格：链内恒用 30 秒判，而定时触发的缺口最小
-   *  也有 40 秒 ⇒ 每次定时触发都停在 `warm-1`「交给下一次触发」，而下一次触发
-   *  是下一个计划整点 —— 定时兑换一单都发不出去（findings F-145）。 */
+  /**
+   * **本次运行允许链上自旋等待多久**（毫秒）。`undefined` = 30 秒（`MAX_SPIN_MS`）。
+   * 兑换链的"等到窗口/等到整点"用两档判：超过它就停靠（`idle`，交给下一次触发），
+   * 没超过就自旋到点。定时那一趟是**一小时一拍 + 提前醒**（并集 cron + lead_ms），
+   * 面板在窗口前 60~300 秒就派发、且整点没有第二拍 —— 入口已经决定"本次运行就是
+   * 来等窗口的"，所以把整趟预算（减 10 秒余量）传进来，链内自旋到点。
+   * 路由/干跑那类**交互**调用不给这一格 ⇒ 仍是 30 秒，不占着调用线程干等。
+   * 注意：2026-11-17 之前这里没有这一格：链内恒用 30 秒判，而定时触发的缺口最小
+   * 也有 40 秒 ⇒ 每次定时触发都停在 `warm-1`「交给下一次触发」，而下一次触发
+   * 是下一个计划整点 —— 定时兑换一单都发不出去（findings F-145）。
+  */
   waitBudgetMs?: number | undefined;
 }
 
-/** 默认的任务间随机间隔（毫秒）。用户口径：**至少 500ms，最多 2000ms**。 */
+/** 默认的任务间随机间隔（毫秒）。**至少 500ms，最多 2000ms**。 */
 export const DEFAULT_GAP_MS: readonly [number, number] = [500, 2000];
 
-/** 抽一个间隔毫秒数。
- *
- *  ⚠ **缺省就是默认间隔，不是"不等"**：`undefined` 表示"调用方没想这件事"，
- *  而没想这件事的后果是"连着打上游"。所以默认走 `DEFAULT_GAP_MS`；
- *  真要关掉必须显式传 `[0, 0]`（测试就是这么写的）。
- *  这就是"不要假设未来不会发生"——将来新加的任务/入口不写这一格，也会被限速。 */
+/**
+ * 抽一个间隔毫秒数。
+ * 注意：**缺省就是默认间隔，不是"不等"**：`undefined` 表示"调用方没想这件事"，
+ * 而没想这件事的后果是"连着打上游"。所以默认走 `DEFAULT_GAP_MS`；
+ * 真要关掉必须显式传 `[0, 0]`（测试就是这么写的）。
+ * 这就是"不要假设未来不会发生"——将来新加的任务/入口不写这一格，也会被限速。
+ */
 export function gapDelayMs(deps: TaskDeps): number {
   const [lo, hi] = deps.gapMs ?? DEFAULT_GAP_MS;
   if (!(hi > 0) || hi < lo) return 0;
@@ -119,21 +132,22 @@ export function depsNowMs(deps: TaskDeps): number {
   return (deps.nowMs ?? Date.now)();
 }
 
-/** 同步等一小会儿（毫秒级等待用）。
- *
- *  ⚠ 面板是**同步沙箱**，没有 `setTimeout`，所以只能忙等；测试里注入 `spin` +
- *  假 `nowMs`，等待就是"把时钟往前拨"，真秒数一秒都不花。
- *  `Math.min(ms, 10_000)` 那道硬上限是给**真跑**兜底的：忙等把执行预算吃光，
- *  后面的步骤就全没了。所以长等待要由调用方自己切成小口（见 `redpackJobs` 的
- *  `waitBrowse`），而不是这里一次等满。 */
+/**
+ * 同步等一小会儿（毫秒级等待用）。
+ * 注意：面板是**同步沙箱**，没有 `setTimeout`，所以只能忙等；测试里注入 `spin` +
+ * 假 `nowMs`，等待就是"把时钟往前拨"，真秒数一秒都不花。
+ * `Math.min(ms, 10_000)` 那道硬上限是给**真跑**兜底的：忙等把执行预算吃光，
+ * 后面的步骤就全没了。所以长等待要由调用方自己切成小口（见 `redpackJobs` 的
+ * `waitBrowse`），而不是这里一次等满。
+ */
 export function waitMs(deps: TaskDeps, ms: number): void {
   if (!(ms > 0)) return;
   const start = depsNowMs(deps);
   const end = start + Math.min(ms, 10_000);
-  // ⚠ **防挂死**：`nowMs` 是注入的。测试里它常是个常量（假时钟）——
-  //   `while (now() < end)` 会**永远转下去**，把整趟拖死。
-  //   所以钟不走就撤：连续若干轮读到的还是同一个时刻 ⇒ 当成"这里的等待没有意义"。
-  //   这不是"假设不会发生"，是"发生了也不能卡住"。
+  // 注意：**防挂死**：`nowMs` 是注入的。测试里它常是个常量（假时钟）——
+  // `while (now() < end)` 会**永远转下去**，把整趟拖死。
+  // 所以钟不走就撤：连续若干轮读到的还是同一个时刻 ⇒ 当成"这里的等待没有意义"。
+  // 这不是"假设不会发生"，是"发生了也不能卡住"。
   let frozen = 0;
   while (depsNowMs(deps) < end) {
     if (deps.spin) deps.spin();
@@ -158,8 +172,10 @@ export interface TaskOutcome {
   note: string;
   /** 是否因为「错过太久」而主动跳过（不是失败） */
   skipped?: boolean;
-  /** 这一轮**什么都没做**（开关关着 / 已经跑完 / 没料）——
-   *  调用方据此决定要不要记一笔 run。不标的话，"关着"会每 5 分钟刷一行噪声。 */
+  /**
+   * 该次**什么都没做**（开关关着 / 已经跑完 / 没料）——
+   * 调用方据此决定要不要记一笔 run。不标的话，"关着"会每 5 分钟刷一行噪声。
+  */
   idle?: boolean;
   /** 动作做了、但还在等服务端确认（不是失败，也不该染红整趟）。 */
   pending?: boolean;
@@ -184,24 +200,39 @@ export interface TaskSpec {
   stateKey?: string | undefined;
   /** 比计划晚超过这么多毫秒就**不做**（只给不可逆动作用）。负数/缺省 = 总是做 */
   skipIfLaterThanMs?: number | undefined;
-  /** 把**文案骗人的**上游失败码翻成人话（返回 `undefined` = 不翻，照原话报）。
-   *
-   *  为什么需要它：`receiveV3` 的 615 回的是「活动太火爆啦，兑换失败」——
-   *  那句话让人以为是限流，而抓包实证（`app-signin-samples.txt` §4.2）说它是
-   *  **请求没带 `deviceId`**；614 是 `deviceId` 内容无效，文案是「锁定失败」。
-   *  照原话报的后果：一个**参数错误**被当成**瞬时失败**，于是无限重试。 */
+  /**
+   * 把**文案骗人的**上游失败码翻成人话（返回 `undefined` = 不翻，照原始文本报）。
+   * 为什么需要它：`receiveV3` 的 615 回的是「活动太火爆啦，兑换失败」——
+   * 那句话让人以为是限流，而抓包实证（`app-signin-samples.txt` §4.2）说它是
+   * **请求没带 `deviceId`**；614 是 `deviceId` 内容无效，文案是「锁定失败」。
+   * 照原始文本报的后果：一个**参数错误**被当成**瞬时失败**，于是无限重试。
+  */
   explainFail?: ((env: SignInEnvelope | undefined, raw: string) => string | undefined) | undefined;
-  /** 上游回的**错误**里有些其实是"已经完成了"（例如复活卡的「已领取」）。
-   *  给一个判据，命中时算成功、并把这个判据的说明写进 note。
-   *  不这么做的后果：面板里每天多一条红，而实际上什么都没坏。 */
+  /**
+   * 上游回的**错误**里有些其实是"已经完成了"（例如复活卡的「已领取」）。
+   * 给一个判据，命中时算成功、并把这个判据的说明写进 note。
+   * 不这么做的后果：面板里每天多一条红，而实际上什么都没坏。
+  */
   okWhenError?: ((error: string) => boolean) | undefined;
+  /** 90001（票不认）时是否换一张票并重发本请求。只给幂等动作开启。 */
+  replayOnAuthError?: boolean | undefined;
+  /** 换票后按新会话重算请求字段；`deviceId` 同时出现在 query 与 body 时必须提供。 */
+  retryRequest?: ((session: Session) => {
+    query?: string | undefined;
+    body?: string | undefined;
+    isDeviceId?: boolean | undefined;
+  }) | undefined;
+  /** 换票用哪一页的配方；默认 `sign-in`。 */
+  recipe?: SessionRecipe | undefined;
 }
 
 /** 落盘的失败原因的键前缀。 */
 export const ERR_PREFIX = 'mcloud.last_error.';
 
-/** 跑了没成 / 跳过，都要写一份「最近一次怎么回事」——否则界面只能显示「失败」。
- *  靠 `note` 就够的事不再额外存（`runs` 表里已经有全量历史）。 */
+/**
+ * 跑了没成 / 跳过，都要写一份「最近一次怎么回事」——否则界面只能显示「失败」。
+ * 靠 `note` 就够的事不再额外存（`runs` 表里已经有全量历史）。
+ */
 export function recordError(store: Store, task: string, note: string, nowIso: string): void {
   store.setState(`${ERR_PREFIX}${task}`, `${note} @ ${nowIso}`, nowIso);
 }
@@ -220,10 +251,11 @@ export function sessionHeaders(s: Session): {
   return { jwt: s.jwt, deviceId: s.deviceId, userAgent: s.userAgent, cookie: s.cookie };
 }
 
-/** 执行一个任务：管道共用，判定交给调用方。
- *
- *  `judge` 拿到成功响应的信封，返回 `{ok, note, snapshot}`；
- *  `snapshot` 会原样 JSON 落到 `spec.stateKey`（给界面/后续步骤读）。 */
+/**
+ * 执行一个任务：管道共用，判定交给调用方。
+ * `judge` 拿到成功响应的信封，返回 `{ok, note, snapshot}`；
+ * `snapshot` 会原样 JSON 落到 `spec.stateKey`（给界面/后续步骤读）。
+ */
 export async function runTask(
   deps: TaskDeps,
   spec: TaskSpec,
@@ -263,32 +295,60 @@ export async function runTask(
   });
 
   // ④ 发（一次调用只发一个请求 —— 执行预算只有 2000ms，见 README）
-  const res = await callOnce(deps.transport, req);
+  let res = await callOnce(deps.transport, req);
 
-  // ⑤ 上游顺手给的 cookie 要并回去（会话续期就靠这个）
+  // ④b 票失效就换一张再发一次（用户无感）。只对 90001 且本步可安全重放时做；
+  // 写类动作由 spec.replayOnAuthError 显式开启，默认不重放，避免重复下单/重复领取。
+  if (!res.ok && res.env?.code === 90001 && spec.replayOnAuthError === true) {
+    const gate = await exchangeOnce(deps, spec.recipe ?? 'sign-in');
+    if (gate.ok) {
+      const fresh = loadSession(deps.store);
+      if (fresh) {
+        const patch = spec.retryRequest?.(fresh) ?? {};
+        const retryUrl = resolveUrl(spec.endpoint, deps.baseUrl)
+          + ((patch.query ?? spec.query) ? `?${patch.query ?? spec.query}` : '');
+        const retryReq = buildH5Request({
+          url: retryUrl,
+          method,
+          body: patch.body ?? spec.body,
+          contentType: spec.contentType,
+          referer: REFERER_SIGN_IN,
+          showLoading: SHOW_LOADING,
+          isDeviceId: patch.isDeviceId ?? spec.isDeviceId ?? method === 'POST',
+          saltKey: 1,
+          marketName: spec.marketName,
+          session: sessionHeaders(fresh),
+        });
+        res = await callOnce(deps.transport, retryReq);
+      }
+    }
+  }
+
+  // ⑤ 上游同时给的 cookie 要并回去（会话续期就靠这个）
   if (res.setCookies.length > 0) {
+    const latest = loadSession(deps.store) ?? session;
     saveSession(
       deps.store,
-      { ...session, cookie: mergeCookieJar(session.cookie, res.setCookies) },
+      { ...latest, cookie: mergeCookieJar(latest.cookie, res.setCookies) },
       deps.nowIso,
     );
   }
 
   if (!res.ok) {
-    // ⚠ 上游有些失败**文案是骗人的**：`receiveV3` 的 615 回「活动太火爆啦」，
+    // 注意：上游有些失败**文案是骗人的**：`receiveV3` 的 615 回「活动太火爆啦」，
     // 看着像限流，实际是**请求没带 `deviceId`**（另有 614 = `deviceId` 内容无效）。
-    // 按原话归类会把"参数问题"当成"过一会儿再试"，于是重试到天荒地老也不成。
-    // 所以给任务一个口子，把这类码翻成人话 —— 翻不了就照原话报（不猜）。
+    // 按原始文本归类会把"参数问题"当成"过一会儿再试"，于是重试到天荒地老也不成。
+    // 所以给任务一个口子，把这类码翻成人话 —— 翻不了就照原始文本报（不猜）。
     const explained = spec.explainFail?.(res.env, res.error ?? '');
     if (explained !== undefined) {
       recordError(deps.store, spec.task, explained, deps.nowIso);
       return { ok: false, note: explained };
     }
     var note = res.error ?? '未知失败';
-    // ⚠ `90001` 在所有任务里长一个样（「未登录」），而它有两种完全不同的原因：
-    //   ① 手机端凭据（JWT）真的过期了 ⇒ 重新导入会话就好；
-    //   ② 这一环要的那张票过期了（H5 的 `jwttoken`）⇒ 同一句话，但重新拿票即可。
-    //   不区分的话，用户看到的是"8 项没成 · 未登录"，只能猜。
+    // 注意：`90001` 在所有任务里长一个样（「未登录」），而它有两种完全不同的原因：
+    // ① 手机端凭据（JWT）真的过期了 ⇒ 重新导入会话就好；
+    // ② 这一环要的那张票过期了（H5 的 `jwttoken`）⇒ 同一句话，但重新拿票即可。
+    // 不区分的话，用户看到的是"8 项没成 · 未登录"，只能猜。
     if (res.env?.code === 90001) {
       const exp = jwtExpiry(deps.store, deps.nowIso);
       // ISO → 本地 `H:MM`（只给人看，别把整串 ISO 糊到日志里）
@@ -302,11 +362,11 @@ export async function runTask(
           ? `凭据过期了（今天 ${clock(exp.atIso)} 就到期）—— 去「账号」页重新导入会话`
           : '这一环要的票没被认（不是账号被踢）—— 重新导入会话最快';
     }
-    // 「上游说失败，其实是已经做过了」这一类：算完成，但把上游原话留在 note 里
+    // 「上游说失败，其实是已经做过了」这一类：算完成，但把上游原始文本留在 note 里
     if (spec.okWhenError?.(note)) {
       clearError(deps.store, spec.task, deps.nowIso);
-      // ⚠ 这句话是给**用户**看的：不写 `okWhenError` 这种代码里的名字，
-      //   也不把 `code=500 msg=…` 原样糊上去（那是传输层的形状）。
+      // 注意：这句话是给**用户**看的：不写 `okWhenError` 这种代码里的名字，
+      // 也不把 `code=500 msg=…` 原样糊上去（那是传输层的形状）。
       const plain = note.replace(/^code=(-?\d+)(?: msg=(.*))?$/, (_m, _c, msg: string | undefined) =>
         msg === undefined || msg.trim() === '' ? '' : msg.trim(),
       );

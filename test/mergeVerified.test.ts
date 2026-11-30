@@ -1,8 +1,8 @@
 // 验证阶段领到的账要并进「领取」那一段 —— 否则日志会说反话。
 //
-// 2026-11-19 现场：小号在收口令阶段被拿去验了两条口令（310→315、315→320，
+// 故障现场：小号在获取口令阶段被用于验证两条口令（310→315、315→320，
 // 共 10 朵），到领取那一段状态机已 `done`、一步不发，于是日志写
-// 「本次没发请求 —— 这一轮已跑完（进账 5 朵 (315 → 320)）」—— 只报了最后一次，
+// 「本次没发请求 —— 该次已跑完（进账 5 朵 (315 → 320)）」—— 只报了最后一次，
 // 收尾还算成「2/3 个账号好了」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,8 +37,8 @@ test('验证时领过 ⇒ 改写成真结论，并算作做了事', () => {
   assert.equal(claim[0]?.ok, true);
   assert.ok(r.detail.some((l) => l.includes('验证时领到')), '明细也要跟着换');
   assert.ok(!r.detail.some((l) => l.includes('本次没发请求')), '不能还留着「没发请求」');
-  // ⚠ 措辞必须让 `lineLevel` 判成 success（绿）：真进账了却涂成灰色，
-  //   用户会以为什么都没发生（2026-11-19 现场：「已领」被判成 debug）。
+  // 注意：措辞必须让 `lineLevel` 判成 success（绿）：真进账了却涂成灰色，
+  // 用户会以为什么都没发生。
   assert.equal(lineLevel('领小红花：' + r.note), 'success', '领到了就该是绿色');
 });
 
@@ -68,6 +68,5 @@ test('算不出进账就不硬编一个数', () => {
   assert.equal(mergeVerifiedClaims(r, { codes: ['甲'], gained: 0 }), true);
   assert.match(r.note, /验证时已领 1 条/);
   assert.ok(!r.note.includes('进账'), '没数就别写「进账 0 朵」');
-  // 没进账 ⇒ 灰色（过程信息），别假装这次又领了一次
   assert.equal(lineLevel('领小红花：' + r.note), 'debug');
 });

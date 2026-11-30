@@ -10,15 +10,16 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** 这一份源码里有没有 import 某个 specifier（三种写法都认）。
- *
- *  ⚠ 只认 `from 'x'` 是不够的：`import 'x';`（副作用形式）与 `import('x')`（动态）
- *    都能真的把模块拉进来，而它们不带 `from`。 */
+/**
+ * 这一份源码里有没有 import 某个 specifier（三种写法都认）。
+ * 注意：只认 `from 'x'` 是不够的：`import 'x';`（副作用形式）与 `import('x')`（动态）
+ * 都能真的把模块拉进来，而它们不带 `from`。
+ */
 export function importsOf(src, spec) {
   const esc = spec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // ⚠ 先剥**注释**：仓库里到处写着"不许 `from 'node:fs'`"这种句子，
-  //   不剥的话每写一句说明就红一次。只剥**整行** `//`（不碰行尾，免得把
-  //   `const u = 'http://x'; import 'node:fs'` 那种同一行的真代码吃掉）。
+  // 注意：先剥**注释**：仓库里到处写着"不许 `from 'node:fs'`"这种句子，
+  // 不剥的话每写一句说明就红一次。只剥**整行** `//`（不碰行尾，免得把
+  // `const u = 'http://x'; import 'node:fs'` 那种同一行的真代码吃掉）。
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   return new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)[\"']${esc}`).test(code);
 }
@@ -68,14 +69,14 @@ for (const file of files) {
   }
 
   // R3：领域层（src/mcloud）与编排层（src/app）不许反向依赖宿主/入口，
-  //     也不许用 Node/引擎专有物。
+  // 也不许用 Node/引擎专有物。
   //
-  //     src/app/routes/ 是路由（P5 从 3400 行的 mcloud/routes.ts 拆出来的）：
-  //     它跟领域层一样**不知道宿主存在** —— 依赖由 `RouteDeps` 注进来。
+  // src/app/routes/ 是路由（P5 从 3400 行的 mcloud/routes.ts 拆出来的）：
+  // 它跟领域层一样**不知道宿主存在** —— 依赖由 `RouteDeps` 注进来。
   if (r.startsWith('src/mcloud/') || r.startsWith('src/app/')) {
-    // ⚠ 三种 import 形状都要抓：`from 'x'` / `import 'x'`（副作用）/ `import('x')`（动态）。
-    //   2026-11-26 实测：原来只认 `from 'node:`，我往 `src/mcloud/rand.ts` 里加一行
-    //   `import 'node:fs';` —— **门禁照样通过**。只查一种写法的门禁等于没有。
+    // 注意：三种 import 形状都要抓：`from 'x'` / `import 'x'`（副作用）/ `import('x')`（动态）。
+    // 验证：原来只认 `from 'node:`，向 `src/mcloud/rand.ts` 里加一行
+    // `import 'node:fs';` —— **门禁照样通过**。只查一种写法的门禁等于没有。
     for (const spec of ['../host/', '../../host/', '../../../host/', '../entries/', '../../entries/', '../../../entries/', 'panel:host']) {
       if (importsOf(src, spec)) {
         problems.push(`R3 ${r}：领域层不许 import ${spec}`);
@@ -84,7 +85,7 @@ for (const file of files) {
     if (importsOf(src, 'node:')) {
       problems.push(`R3 ${r}：领域层不许 import node:*（面板引擎里没有）`);
     }
-    // 领域层也不许用 Node/引擎专有的全局（面板引擎里没有，写了在真机才炸）
+    // 领域层也不许用 Node/引擎专有的全局（面板引擎里没有，写了在实际环境才炸）
     for (const bad of ['Buffer', 'process.', 'setTimeout', 'setInterval', 'require(']) {
       if (src.includes(bad)) {
         problems.push(`R3 ${r}：领域层不许用 ${bad}（面板引擎里没有）`);

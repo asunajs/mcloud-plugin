@@ -6,21 +6,21 @@
 // 面板一次调用只给一个请求的预算，所以这里也是可恢复状态机，游标是
 // `(groupIdx, itemIdx, phase)`。
 //
-// # ⚠ 为什么读的那半不在这里
+// 为什么读的那半不在这里
 //
 // 只读那一半是**另一个 code**（`app-task-matrix`）：拿一个 code 做两件事会让它在
 // 两处指不同的东西。所以本文件**消费**矩阵的读数（`readMatrix`），不自己读矩阵。
 //
-// # ⚠ 收尾不是可选项
+// 收尾不是可选项
 //
-// 这一族为了过"名字门/按钮门"会**往用户网盘传文件**。传完不收拾，用户网盘里就会
+// 该协议族为了过"名字门/按钮门"会**往用户网盘传文件**。传完不收拾，用户网盘里就会
 // 慢慢堆出一堆垃圾 —— mcloud 的取向是**自己收尾**（移进回收站）。本文件照办。
 //
 // # 三条不该发的边界
 //
 // ① `task/click` **不可回滚** ⇒ 同一轮里**不重发**（发过就记下来）
 // ② `batchTrash` **不许发空的 `fileIds`**（mcloud 专门记了这条：忘了挡的表现是发一枪
-//   `{"fileIds":[]}` 出去，而上游回什么**没有样本**）
+// `{"fileIds":[]}` 出去，而上游回什么**没有样本**）
 // ③ 判据说"不做"的（`SKIP_TASK_LIST`）**一枪都不发**
 
 
@@ -92,18 +92,19 @@ import type { TaskDeps, TaskOutcome } from './base.ts';
 
 export const STATE_TASK = 'mcloud.apptask.state';
 
-/** 打卡那一口的主机 —— ⚠ **`m.mcloud.139.com`**，与矩阵同一个域。
- *
- *  ⚠ 这里我**错过一次**（2026-10-14，用户一句"你确定没有用错接口"点出来的）：
- *  原先写的是 `caiyun.feixin.10086.cn:7071` —— 那是**「开启通知」那条链**的打卡口
- *  （`app_notice.rs` 的 `NOTICE_SIGNIN_TASK_CLICK`）。两处路径**字面相同**
- *  （`/ycloud/signin/task/click`），所以看着"抄对了"，而主机不同。
- *  真机后果：请求被接受、回 **HTTP 200**，而**状态一条都不变**。
- *  ⇒ 同路径不同主机这种"长得一样"的坑，只能靠**核对 import 的主机常量**发现，
- *    不能靠"路径对了就算对了"。 */
+/**
+ * 打卡那一口的主机 —— 注意：**`m.mcloud.139.com`**，与矩阵同一个域。
+ * 注意：这里插件**错过一次**：
+ * 原先写的是 `caiyun.feixin.10086.cn:7071` —— 那是**「开启通知」该链路**的打卡口
+ * （`app_notice.rs` 的 `NOTICE_SIGNIN_TASK_CLICK`）。两处路径**字面相同**
+ * （`/ycloud/signin/task/click`），所以看着"抄对了"，而主机不同。
+ * 实际环境后果：请求被接受、回 **HTTP 200**，而**状态一条都不变**。
+ * ⇒ 同路径不同主机这种"长得一样"的坑，只能靠**核对 import 的主机常量**发现，
+ * 不能靠"路径对了就算对了"。
+ */
 export const CLICK_HOST = 'https://m.mcloud.139.com';
 export const CLICK_PATH = '/ycloud/signin/task/click';
-/** 访问日志（"我点了哪条任务"）—— ⚠ **点之前要先发这一枪**，否则打卡可能不生效。 */
+/** 访问日志（"插件点了哪条任务"）—— 注意：**点之前要先发这一枪**，否则打卡可能不生效。 */
 export const JOURNALING_PATH = '/ycloud/visitlog/journaling';
 export const JOURNALING_SOURCE_ID = '1077';
 
@@ -166,26 +167,33 @@ interface TaskState {
   special?: Special | undefined;
   /** 特殊动作的中间数据（marketName / 入口链接 / sid / mid …）。 */
   data?: Record<string, string> | undefined;
-  /** 本轮为这条任务传上去的文件 id（收尾要用）。**没有就不发收尾那一枪。** */
+  /** 该次为这条任务传上去的文件 id（收尾要用）。**没有就不发收尾那一枪。** */
   fileId?: string | undefined;
-  /** 这个 fileId 是不是**我们造的**。`false` = 撞上用户已有文件 ⇒ 只做动作、
-   *  绝不删；`undefined` = 旧状态/普通上传支（那里只有 `owned === true` 才会存
-   *  `fileId`）⇒ 按我们造的收尾。 */
+  /**
+   * 这个 fileId 是不是**插件造的**。`false` = 撞上用户已有文件 ⇒ 只做动作、
+   * 绝不删；`undefined` = 旧状态/普通上传支（那里只有 `owned === true` 才会存
+   * `fileId`）⇒ 按插件造的收尾。
+  */
   fileOwned?: boolean | undefined;
-  /** 已经点过的那些（防重发 —— `task/click` 不可回滚）。
-   *  ⚠ 这不是"成功"名单：只有矩阵回 `FINISH` 才算成功；
-   *  收摊时仍待办的那些会被移到 `unconfirmed`，**不留在 clicked**，好让下一趟重试。 */
+  /**
+   * 已经点过的那些（防重发 —— `task/click` 不可回滚）。
+   * 注意：这不是"成功"名单：只有矩阵回 `FINISH` 才算成功；
+   * 收摊时仍待办的那些会被移到 `unconfirmed`，**不留在 clicked**，好让后续运行重试。
+  */
   clicked: number[];
   /** 点了/传了，但服务端状态仍不是 `FINISH` 的条目（本地动作 ≠ 成功）。 */
   unconfirmed?: number[] | undefined;
-  /** 这一趟**逐条**做过但没成的那些（带原因）。
-   *
-   *  ⚠ 与 `unconfirmed` 不同：那个是"动作发了、等服务端确认"，这个是**这条本身没做成**
-   *  （取不到 mid / AI 没回话 / 邮箱登录失败…）。它只用于"这一趟别再撞同一条" +
-   *  收尾如实报出来 —— **不挡下一趟重试**（docs/task-state.md 第 3 条）。 */
+  /**
+   * 本次运行**逐条**做过但没成的那些（带原因）。
+   * 注意：与 `unconfirmed` 不同：那个是"动作发了、等服务端确认"，这个是**这条本身没做成**
+   * （取不到 mid / AI 没回话 / 邮箱登录失败…）。它只用于"本次运行别再撞同一条" +
+   * 收尾如实报出来 —— **不挡后续运行重试**（docs/task-state.md 第 3 条）。
+  */
   failed?: { id: number; why: string }[] | undefined;
-  /** 这条已经走起来了（`currStep != 0`）⇒ 按参考实现**不再打卡**，只做动作。
-   *  上传族尤其重要：106 `currstep=1` 时旧实现不发 `task/click`。 */
+  /**
+   * 这条已经走起来了（`currStep != 0`）⇒ 按参考实现**不再打卡**，只做动作。
+   * 上传族尤其重要：106 `currstep=1` 时旧实现不发 `task/click`。
+  */
   skipClick?: boolean | undefined;
   /** 上传族「先打卡、再传文件」：打完卡后下一步要起上传（参考实现 106 的顺序）。 */
   uploadAfter?: boolean | undefined;
@@ -199,9 +207,11 @@ interface TaskState {
   retryDay?: string | undefined;
   /** 当天已经重试过几次（**只做日志/诊断**，不参与封顶）。 */
   retryCount?: number | undefined;
-  /** ⚠ 上面那份名单**按天重置**：矩阵读数是**慢**的（8 个 group 轮着读），
-   *  所以同一份读数会被反复消费；不清名单就会重复点，清得太早又会在读数刷新前重点。
-   *  按天划一条线 —— 一天之内绝不重复点同一条。 */
+  /**
+   * 注意：上面那份名单**按天重置**：矩阵读数是**慢**的（8 个 group 轮着读），
+   * 所以同一份读数会被反复消费；不清名单就会重复点，清得太早又会在读数刷新前重点。
+   * 按天划一条线 —— 一天之内绝不重复点同一条。
+  */
   day: string;
 }
 
@@ -237,7 +247,7 @@ const PHASE_TEXT: Record<TaskPhase, string> = {
   done: '这次走完了',
 };
 
-/** 打卡那一枪。⚠ GET + 查询参数 `key=task&id=<id>`（实拍逐字）。 */
+/** 打卡那一枪。注意：GET + 查询参数 `key=task&id=<id>`（实拍逐字）。 */
 export function clickRequest(
   deps: TaskDeps,
   id: number,
@@ -257,13 +267,15 @@ export function clickRequest(
   });
 }
 
-/** 访问日志那一枪：`POST /ycloud/visitlog/journaling`，**form 体**。
- *
- *  体（mcloud 逐字）：`module=uservisit&optkeyword=139newsignin_index_task_<id>&sourceid=1077&marketName=<mn>`
- *
- *  ⚠ 这一枪我一开始**整个漏了** —— 少了它，打卡回 200 但状态不变。 */
-/** 打卡之后补访问日志（参考实现 `click_with_key()` 的第二发）。
- *  只发一次；失败也只记明细，不挡后面的动作。 */
+/**
+ * 访问日志那一枪：`POST /ycloud/visitlog/journaling`，**form 体**。
+ * 体（mcloud 逐字）：`module=uservisit&optkeyword=139newsignin_index_task_<id>&sourceid=1077&marketName=<mn>`
+ * 注意：这一枪早期**整个漏了** —— 少了它，打卡回 200 但状态不变。
+ */
+/**
+ * 打卡之后补访问日志（参考实现 `click_with_key()` 的第二发）。
+ * 只发一次；失败也只记明细，不挡后面的动作。
+ */
 async function journalOnce(deps: TaskDeps, st: TaskState): Promise<{ note: string; state: TaskState }> {
   if (st.journaled === true) return { note: '', state: st };
   const market = st.data?.marketName ?? 'sign_in_3';
@@ -282,9 +294,9 @@ export function journalingRequest(deps: TaskDeps, taskId: number, marketname = '
     url: `${CLICK_HOST}${JOURNALING_PATH}`,
     method: 'POST',
     headers: {
-      // ⚠ 参考实现 `visitlog_journaling_request()`：**不是**通用 H5 那两枚头，
-      //   `activityid` 跟本条任务的 marketName 走、`appversion` 是 11.4.1.0。
-      //   缺这两枚时上游照样回 code 0，但**不记账**（106 真机踩过）。
+      // 注意：参考实现 `visitlog_journaling_request()`：**不是**通用 H5 那两枚头，
+      // `activityid` 跟本条任务的 marketName 走、`appversion` 是 11.4.1.0。
+      // 缺这两枚时上游照样回 code 0，但**不记账**（106 实际环境已知问题）。
       'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
       activityid: marketname,
       appversion: '11.4.1.0',
@@ -296,12 +308,13 @@ export function journalingRequest(deps: TaskDeps, taskId: number, marketname = '
   };
 }
 
-/** 收尾那一枪。⚠ **空数组不发**（见文件头 ②）。
- *
- *  ⚠ 它**不走 H5 签名**（那是 `m.mcloud.139.com` 那一族的做法）：这一口在**云盘主机**
- *  `personal-kd-njs.yun.139.com` 上，要的是**云盘族的头** + 传输层注入的 `Authorization`。
- *  真机教训：照 H5 签名发会回 **404 / `04000005 认证失败`**。
- *  ⚠ 凭据**不在这里设**（由传输层按主机判 —— 见 `sendsAuthorizationTo`）。 */
+/**
+ * 收尾那一枪。注意：**空数组不发**（见文件头 ②）。
+ * 注意：它**不走 H5 签名**（那是 `m.mcloud.139.com` 那一族的做法）：这一口在**云盘主机**
+ * `personal-kd-njs.yun.139.com` 上，要的是**云盘族的头** + 传输层注入的 `Authorization`。
+ * 实际环境教训：照 H5 签名发会回 **404 / `04000005 认证失败`**。
+ * 注意：凭据**不在这里设**（由传输层按主机判 —— 见 `sendsAuthorizationTo`）。
+ */
 export function trashRequest(deps: TaskDeps, fileIds: string[]): BuiltRequest {
   void deps;
   return {
@@ -335,12 +348,13 @@ function freshClicked(st: TaskState, deps: TaskDeps): number[] {
   return st.day === today(deps) ? st.clicked : [];
 }
 
-/** ⚠ **判据是状态变了，不是 HTTP 200**。
- *
- *  真机教训（2026-10-14）：点了 `time` 组三条（548/549/550），三枪全回 **200**，
- *  而**状态一条都没变**（还是 `WAIT`）；同一次里 `month` 的 607 点了就真变成 `FINISH`。
- *  ⇒ `task/click` 回 200 **只说明"请求被接受了"**，不说明"这条做完了"。
- *  ⇒ 复查只能靠**再读一次矩阵**：点过的条目如果还是 `todo`，那就要**如实报出来**。 */
+/**
+ * 注意：**判据是状态变了，不是 HTTP 200**。
+ * 实际环境教训：点了 `time` 组三条（548/549/550），三枪全回 **200**，
+ * 而**状态一条都没变**（还是 `WAIT`）；同一次里 `month` 的 607 点了就真变成 `FINISH`。
+ * ⇒ `task/click` 回 200 **只说明"请求被接受了"**，不说明"这条做完了"。
+ * ⇒ 复查只能靠**再读一次矩阵**：点过的条目如果还是 `todo`，那就要**如实报出来**。
+ */
 function clickedButIneffective(deps: TaskDeps, st: TaskState): number[] {
   const clicked = freshClicked(st, deps);
   if (clicked.length === 0) return [];
@@ -356,10 +370,10 @@ function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
     (p) => !clicked.includes(p.itemId) && !failedIds.includes(p.itemId),
   );
   if (!next) {
-    // ⚠⚠ **不能刚做完就问上游**：动作和检查之间要有间隔。
-    //   矩阵读数是动作前的快照，立刻拿它判"没变"会把每一次成功都误判成失败。
-    //   先进入 `settle`，等 `settleMs`（默认 5 秒）后重新拉矩阵再判。
-    //   `clicked` 先原样保留；复查时才把仍未 FINISH 的移进 `unconfirmed`。
+    // 注意： **不能刚做完就问上游**：动作和检查之间要有间隔。
+    // 矩阵读数是动作前的快照，立刻拿它判"没变"会把每一次成功都误判成失败。
+    // 先进入 `settle`，等 `settleMs`（默认 5 秒）后重新拉矩阵再判。
+    // `clicked` 先原样保留；复查时才把仍未 FINISH 的移进 `unconfirmed`。
     const wait = deps.settleMs ?? 5000;
     save(deps, {
       ...st,
@@ -383,17 +397,17 @@ function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
     };
   }
   // 434 需要“手里有文件”。本趟传过就直接用；没有就先传一个。
-  // ⚠ 上传族顺序照参考实现：`currStep=0` ⇒ **先打卡，再传文件**；
-  //   已经走起来（currStep!=0）⇒ 不打卡，直接传。
+  // 注意：上传族顺序照参考实现：`currStep=0` ⇒ **先打卡，再传文件**；
+  // 已经走起来（currStep!=0）⇒ 不打卡，直接传。
   const clickFirst = next.needUpload && (next.currStep === undefined || next.currStep === 0);
   let phase: TaskPhase = next.needUpload ? (clickFirst ? 'click' : 'upload') : 'click';
   if (next.step.kind === 'share') {
-    // ⚠ **一律自己传一个**，不看 `mcloud.upload.state`：那格里躺的可能是**上一趟**
-    //   （甚至已收尾删掉）的文件 —— 拿它去建外链，上游回
-    //   `1010010006 …记录已被删除 / 消息参数错误`（2026-11-01 现场：小号 434 就这么挂的）。
-    // ⚠ 但**打卡那一发照样要有**（`currstep=0` 的条目参考实现是先打卡）：
-    //   以前这里无条件设成 `upload`，于是从 `advance` 进来的 434 一趟都不打卡
-    //   （评审 2026-11-01）。`startAppTask` 那边是 click-first，两条路必须一致。
+    // 注意：**一律自己传一个**，不看 `mcloud.upload.state`：那格里躺的可能是**上一趟**
+    // （甚至已收尾删掉）的文件 —— 拿它去建外链，上游回
+    // `1010010006 …记录已被删除 / 消息参数错误`。
+    // 注意：但**打卡那一发照样要有**（`currstep=0` 的条目参考实现是先打卡）：
+    // 以前这里无条件设成 `upload`，于是从 `advance` 进来的 434 一趟都不打卡
+    // （评审）。`startAppTask` 那边是 click-first，两条路必须一致。
     if (next.currStep === undefined || next.currStep === 0) {
       phase = 'click';
     } else {
@@ -427,12 +441,12 @@ function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
   // 但门照样通过、动作照做。上传族（106/113/522）在 `currstep=1` 时就是这一档；
   // **runner 那几条（1014/1029/1004…）在 `currstep != 0` 时也是这一档**。
   const started = next.currStep !== undefined && next.currStep !== 0;
-  // ⚠ `entryTwice`（619 那一族）**一律跳过前置那一发**：它两轮里自己带 `key=task`，
-  //   再让标准流程先打一发就是**重复打卡**（`task/click` 不可回滚的东西不重复发）。
+  // 注意：`entryTwice`（619 那一族）**一律跳过前置那一发**：它两次里自己带 `key=task`，
+  // 再让标准流程先打一发就是**重复打卡**（`task/click` 不可回滚的东西不重复发）。
   const skipClick =
     next.step.kind === 'entryTwice' || (started && (next.step.kind === 'upload' || special !== undefined));
-  // ⚠ 不打卡也要把它记成"这一趟动过了"：不记的话动作做完 `advance` 又把它挑出来
-  //   （现场 2026-11-01 自测：#1014 卡成 60 步死循环：打卡-传-转-收尾-再挑 1014）。
+  // 注意：不打卡也要把它记成"本次运行动过了"：不记的话动作做完 `advance` 又把它挑出来
+  // （故障现场 本地验证：#1014 卡成 60 步死循环：打卡-传-转-收尾-再挑 1014）。
   const markHandled = skipClick && !clicked.includes(next.itemId);
   save(deps, {
     gi: next.gi,
@@ -448,16 +462,16 @@ function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
       link: next.buttonEmailLink ?? next.buttonAppLink ?? '',
     },
     clicked: markHandled ? [...clicked, next.itemId] : clicked,
-    // ⚠ 把"这一趟失败过的那几条"带过去：不带的话下一条选回同一条，又撞一次。
+    // 注意：把"本次运行失败过的那几条"带过去：不带的话下一条选回同一条，又撞一次。
     failed: st.failed ?? [],
     day: today(deps),
   });
-  // ⚠ **换条之前要隔一会儿**（随机 0.5–2 秒，`deps.gapMs`；先把下一条的状态存好再等，
-   //   这样即便等到一半被 60 秒硬闸掐掉，下一次也是从新那条接着走）：
-  //   实测相邻两条之间只有 33–677ms —— 那只是上一个请求的 RTT，看起来就像机器在刷；
-  //   而且上一条刚收尾、下一条立刻开工，两件事会撞在同一秒里。
-  //   这一段**故意不放进 drain**：drain 只认"一步"，分不清哪几步属于同一条任务，
-  //   放进去会把同一串"上传→确认→转换"也拉开，白白吃掉 60 秒预算。
+  // 注意：**换条之前要隔一会儿**（随机 0.5–2 秒，`deps.gapMs`；先把下一条的状态存好再等，
+   // 这样即便等到一半被 60 秒硬闸掐掉，下一次也是从新那条接着走）：
+  // 验证相邻两条之间只有 33–677ms —— 那只是上一个请求的 RTT，看起来就像机器在刷；
+  // 而且上一条刚收尾、下一条立刻开工，两件事会撞在同一秒里。
+  // 这一段**故意不放进 drain**：drain 只认"一步"，分不清哪几步属于同一条任务，
+  // 放进去会把同一串"上传→确认→转换"也拉开，白白吃掉 60 秒预算。
   const gap = waitGap(deps);
   return {
     ok: true,
@@ -467,18 +481,17 @@ function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
 
 /**
  * **这一条没成** —— 记下来、跳到下一条，**不拖垮整趟**。
- *
  * 参考实现的口径（`app_task.rs` 的逐条循环）：某一条动作失败只结束那一条
  * （`continue` 下一条），整趟只有在「取消」时才停。这里原先是 `return {ok:false}`，
- * 于是 `drain` 一停 —— 一条 AI 对话没回话，后面 10 条就再没机会做（现场 2026-11-01：
+ * 于是 `drain` 一停 —— 一条 AI 对话没回话，后面 10 条就再没机会做（故障现场：
  * 三账号都停在 #609，`已完成 0 条`）。
  */
 function itemFailed(deps: TaskDeps, st: TaskState, why: string): TaskOutcome {
   const keep = (st.failed ?? []).filter((f) => f.id !== st.itemId);
   const failed = [...keep, { id: st.itemId, why }];
-  // ⚠ 手里还攥着**我们造的**文件时不能直接换条：`advance` 会重建 state、把 `fileId`
-  //   丢掉 ⇒ 那枚文件既不进回收站、也不再被 `activeAppTaskFileId` 认领（评审 2026-11-01）。
-  //   先记下"这一条没成"，再走一趟收尾。
+  // 注意：手里还攥着**插件造的**文件时不能直接换条：`advance` 会重建 state、把 `fileId`
+  // 丢掉 ⇒ 那枚文件既不进回收站、也不再被 `activeAppTaskFileId` 认领（评审）。
+  // 先记下"这一条没成"，再走一趟收尾。
   if (st.fileId !== undefined && st.fileOwned !== false) {
     save(deps, { ...st, phase: 'trash', failed, day: today(deps) });
     return { ok: true, note: `#${st.itemId}：「${why}」—— 先把这个文件收尾，再换下一条` };
@@ -519,27 +532,27 @@ export function pendingItems(deps: TaskDeps): Pending[] {
   const day = Number(deps.nowIso.slice(8, 10));
   readings.forEach((reading, gi) => {
     if (!reading) return;
-    // ⚠ 老读数（这一环补上之前落的）没有 `items` —— 那时只能当"读不出条目"，
-    //   不能当"没有待办"（后者会让这一族静默地什么都不做）。
+    // 注意：老读数（这一环补上之前落的）没有 `items` —— 那时只能当"读不出条目"，
+    // 不能当"没有待办"（后者会让该协议族静默地什么都不做）。
     for (const [ii, item] of (reading.items ?? []).entries()) {
-      // ⚠ **`continue`，不是 `return`** —— 这里在 `forEach` 的**回调**里套了一个
-      //   `for...of`，`return` 退的是**整个回调**（这一份读数里剩下的条目全被跳过 ✗）。
-      //   真机/测试里的症状：只要**第一条**是"未实现"的（548），后面全部消失 ⇒
-      //   `pendingItems` 回 `[]`，看着像"这账号没有任务"。我查了好几轮才定位到。
+      // 注意：**`continue`，不是 `return`** —— 这里在 `forEach` 的**回调**里套了一个
+      // `for...of`，`return` 退的是**整个回调**（这一份读数里剩下的条目全被跳过）。
+      // 实际环境/测试里的症状：只要**第一条**是"未实现"的（548），后面全部消失 ⇒
+      // `pendingItems` 回 `[]`，看着像"这账号没有任务"。插件查了好几轮才定位到。
       if (judgeItem(item) !== 'todo') continue;
-      // ⚠ **434 的「领20豆」档不进这台状态机**：它攒满 7/7 之后
-      //   服务端只收一发 `task/click?key=task&id=434`（抓包 2026-11-14），
-      //   再走「传文件→建外链→删外链」是白做。它由独立的 `runShareClaim` 处理。
+      // 注意：**434 的「领20豆」档不进这台状态机**：它攒满 7/7 之后
+      // 服务端只收一发 `task/click?key=task&id=434`（抓包 2026-11-14），
+      // 再走「传文件→建外链→删外链」是白做。它由独立的 `runShareClaim` 处理。
       if (isShareClaim(item)) continue;
       // 「刻意不做」的（SKIP_TASK_LIST）不算“没搬”—— 它们本来就不该点。
       if (shouldSkip(item.taskId)) continue;
-      // 月门：sign_in_3 / month、本月备份确认没开、日期 < 20 ⇒ 这一趟不动。
+      // 月门：sign_in_3 / month、本月备份确认没开、日期 < 20 ⇒ 本次运行不动。
       if (monthGateSkips({ groupId: item.groupId, marketName: reading.group }, monthBackup, day)) {
         continue;
       }
-      // ⚠ **只做"知道该做什么"的那些**（见 `stepFor` 的注释）——
-      //   第一版是"不在黑名单就打"，那是重写；真机上点了 4 条状态一条没变，
-      //   因为它们在 mcloud 的账本里全是"未实现"。
+      // 注意：**只做"知道该做什么"的那些**（见 `stepFor` 的注释）——
+      // 早期实现是"不在黑名单就打"，那是重写；实际环境上点了 4 条状态一条没变，
+      // 因为它们在 mcloud 的账本里全是"未实现"。
       const step = stepFor({
         taskId: item.taskId,
         groupId: item.groupId,
@@ -548,7 +561,7 @@ export function pendingItems(deps: TaskDeps): Pending[] {
       });
       if (step === undefined) {
         skipped.push(item.taskId ?? 0);
-        continue; // ⚠ 同上：不能 `return`（那会退掉整份读数）
+        continue; // 注意：同上：不能 `return`（那会退掉整份读数）
       }
       out.push({
         gi,
@@ -571,31 +584,32 @@ export function pendingItems(deps: TaskDeps): Pending[] {
     }
   });
   lastSkipped = skipped;
-  // ⚠ 顺序照参考实现：**taskId 升序**，但 **434 排最后**。
-  //   434（分享）消费的是"这一趟自己传上去的文件"，而它 id 比 522/106 都小 ——
-  //   按 id 排就一定排在它们前面 ⇒ 手里空着 ⇒ 每次都"没有可分享的文件"
-  //   （Rust 在 `app_task.rs:1727-1731` 用一句 `sort_by_key(task_id == 434)` 钉住这层）。
+  // 注意：顺序照参考实现：**taskId 升序**，但 **434 排最后**。
+  // 434（分享）消费的是"本次运行自己传上去的文件"，而它 id 比 522/106 都小 ——
+  // 按 id 排就一定排在它们前面 ⇒ 手里空着 ⇒ 每次都"没有可分享的文件"
+  // （Rust 在 `app_task.rs:1727-1731` 用一句 `sort_by_key(task_id == 434)` 钉住这层）。
   const rank = (id: number): number => (id === SHARE_TASK_ID ? 1 : 0);
   out.sort((a, b) => rank(a.itemId) - rank(b.itemId) || a.itemId - b.itemId);
-  // 同一个 taskId 可能在**两个市场**各出现一次（现场：522 在 `sign_in_3` 与
+  // 同一个 taskId 可能在**两个市场**各出现一次（故障现场：522 在 `sign_in_3` 与
   // `newsign_139mail` 都有）。打卡那一枪只带 `id`、不带市场 ⇒ **点一次两处都算**，
   // 所以这里按 id 去重（留先出现的那条），否则"待办 17 条"里有一条是重影。
   const seen = new Set<number>();
   return out.filter((p) => (seen.has(p.itemId) ? false : (seen.add(p.itemId), true)));
 }
 
-/** 把上传那台状态机**起起来**（只写字、不发请求）。
- *
- *  ⚠ 这一步不能省：`runUploadStep` 是"推进一步"的语义 —— 没有排队的上传时它回
- *  `idle`，于是"传文件"那条腿会**一步都不走**，而流程却以为已经传完了。 */
+/**
+ * 把上传那台状态机**起起来**（只写字、不发请求）。
+ * 注意：这一步不能省：`runUploadStep` 是"推进一步"的语义 —— 没有排队的上传时它回
+ * `idle`，于是"传文件"那条腿会**一步都不走**，而流程却以为已经传完了。
+ */
 function beginUpload(deps: TaskDeps, itemId: number, name: string): void {
-  // ⚠ 随机名 + 随机内容（mcloud 的 `random_plan_with_ext`）：固定内容会命中秒传，
-  //    固定名字会撞用户文件；这一条要的是“真的传一个文件”。
+  // 注意：随机名 + 随机内容（mcloud 的 `random_plan_with_ext`）：固定内容会命中秒传，
+  // 固定名字会撞用户文件；这一条要的是“真的传一个文件”。
   const seed = randomHex(16);
   void name;
-  // ⚠ **113「使用PC客户端」要按 PC 档发**（`UPLOAD_ONE_PC`）：头画像整组不同，
-  //   拿安卓档传的话上游当我们是手机，这条任务永远不翻（参考实现 `app_task.rs` 的
-  //   `upload_shape_for` 为它单开了一档）。
+  // 注意：**113「使用PC客户端」要按 PC 档发**（`UPLOAD_ONE_PC`）：头画像整组不同，
+  // 拿安卓档传的话上游当插件是手机，这条任务永远不翻（参考实现 `app_task.rs` 的
+  // `upload_shape_for` 为它单开了一档）。
   const shape = uploadShapeFor({ taskId: itemId });
   startUpload(deps, {
     name: `asign-${randomHex(8)}${shape?.fileExt ?? '.bin'}`,
@@ -603,25 +617,24 @@ function beginUpload(deps: TaskDeps, itemId: number, name: string): void {
     seed,
     renameMode: 'force_rename',
     parallelUpload: false,
-    // ⚠ 手动上传支**不带** localCreatedAt（备份支才带；见 Rust app_task.rs）。
+    // 注意：手动上传支**不带** localCreatedAt（备份支才带；见 Rust app_task.rs）。
     op: 'upload',
     channel: shape?.channel ?? 'android',
   });
 }
 
-/** 生成一个**小而合法**的 PDF（参考 mcloud 的 pdf_convert_runner）。
- *
- *  # 为什么故意做小
- *
- *  `体验"PDF转换"` 那条的转换后端是 **AI**，扣的是 **token**（不是"次数"）——
- *  实测同一口径：`1010010111 用户权益已经使用完` 就是当天 token 用光了。
- *  token 随**渲染面积**涨，所以页面从 612×792（Letter）缩到了 **240×240**
- *  （面积 1/8.4），仍然是 1 页 1 行字。再缩的收益要看那边按什么计（方块 vs 像素），
- *  没有样本，先停在这里。
- *
- *  ⚠ 顺带把 **xref 偏移算对**：老版本那串 `0000000223 00000 n` 是**硬编码**的，
- *  而内容流长度随 `ts` 位数变 ⇒ 偏移本来就是错的（只是阅读器都容忍）。
- *  现在按实际字节数算，`startxref` 真的指向 `xref`。 */
+/**
+ * 生成一个**小而合法**的 PDF（参考 mcloud 的 pdf_convert_runner）。
+ * # 为什么故意做小
+ * `体验"PDF转换"` 那条的转换后端是 **AI**，扣的是 **token**（不是"次数"）——
+ * 验证同一口径：`1010010111 用户权益已经使用完` 就是当天 token 用光了。
+ * token 随**渲染面积**涨，所以页面从 612×792（Letter）缩到了 **240×240**
+ * （面积 1/8.4），仍然是 1 页 1 行字。再缩的收益要看那边按什么计（方块 vs 像素），
+ * 没有样本，先停在这里。
+ * 注意：顺带把 **xref 偏移算对**：老版本那串 `0000000223 00000 n` 是**硬编码**的，
+ * 而内容流长度随 `ts` 位数变 ⇒ 偏移本来就是错的（只是阅读器都容忍）。
+ * 现在按实际字节数算，`startxref` 真的指向 `xref`。
+ */
 export function makePdf(ts: number): string {
   const text = `asign pdf ${ts}`;
   const stream = `BT\n/F1 12 Tf\n16 210 Td\n(${text}) Tj\nET\n`;
@@ -651,15 +664,15 @@ function beginPdfUpload(deps: TaskDeps): number {
   return ts;
 }
 
-/** 今天这一趟是否已经有状态。跨天的 `done` 不算 —— 否则昨天的「做完了」会把今天永远挡住。 */
+/** 当天是否已经有 App 任务状态。跨天的 `done` 不算 —— 否则昨天的「做完了」会把今天永远挡住。 */
 export function appTaskFresh(deps: TaskDeps): boolean {
   const st = load(deps);
   if (st === null || st.day !== today(deps)) return false;
   // 正在等复查：不要把它当成"没起过"再起一条，让日常去跑 settle。
   if (st.phase === 'settle') return true;
-  // 本机动过、服务端仍是待办 ⇒ 不能算"今天做完了"。
-  // ⚠ 用户口径：**不限制重试次数** —— 只要服务端没确认，下一趟就继续试。
-  //   重试次数只用于日志/诊断，不参与"今天做完了"的判断。
+  // 本机动过、服务端仍是待办 ⇒ 不能算“当日已完成”。
+  // 注意：**不限制重试次数** —— 只要服务端没确认，后续运行就继续试。
+  // 重试次数只用于日志/诊断，不参与“当日是否已完成”的判断。
   const pend = pendingItems(deps);
   const stillTodo = (id: number): boolean => pend.some((p) => p.itemId === id);
   const dead = [
@@ -671,17 +684,17 @@ export function appTaskFresh(deps: TaskDeps): boolean {
 
 /** 起一趟（**一个请求都不发**）。 */
 export function startAppTask(deps: TaskDeps): TaskOutcome {
-  // ⚠ **今天的"已点过"名单要接着用**：矩阵读数是慢的（8 个 group 轮着读），
-  //   所以同一份读数会被反复消费 —— 起新一趟时若把名单清成 `[]`，
-  //   那些今天已经点过的条目就会被**重复点**（而 `task/click` 不可回滚）。
+  // 注意：**今天的"已点过"名单要接着用**：矩阵读数是慢的（8 个 group 轮着读），
+  // 所以同一份读数会被反复消费 —— 起新一趟时若把名单清成 `[]`，
+  // 那些今天已经点过的条目就会被**重复点**（而 `task/click` 不可回滚）。
   const prev = load(deps);
-  // ⚠ 上一趟"点过"不等于成功：仍待办的必须从名单里剔掉，否则会走进
-  //   `todo.length===0` 的 idle 分支，永远不重试（106 的现场就是这样）。
+  // 注意：上一趟"点过"不等于成功：仍待办的必须从名单里剔掉，否则会走进
+  // `todo.length===0` 的 idle 分支，永远不重试（106 的故障现场就是这样）。
   const dead = prev ? clickedButIneffective(deps, prev) : [];
   const clicked = (prev ? freshClicked(prev, deps) : []).filter((id) => !dead.includes(id));
   const all = pendingItems(deps);
-  // 说人话：能替你做的一条都没有；剩下的要么得你去 App 里点，要么还没搬。
-  // ⚠ 这个数以前永远是 0（`lastSkipped` 只读不写），于是日志把“没搬”说成了“没有”。
+  // 说人话：能替调用方做的一条都没有；剩下的要么得调用方去 App 里点，要么还没搬。
+  // 注意：这个数以前永远是 0（`lastSkipped` 只读不写），于是日志把“没搬”说成了“没有”。
   const extra =
     lastSkipped.length === 0
       ? ''
@@ -793,11 +806,11 @@ function phaseOfSpecial(s: Special | undefined): TaskPhase | undefined {
       return 'portal';
     case 'share':
       return 'share';
-    // ⚠ **凡是要邮箱会话的，入口一律先 `mailLogin`**。
-    //   `st.data`（sid/rmkey）在 `advance` 换条目时就没了 —— 直接进
-    //   `sendMailAction`/`pdfUpload` 这些"用会话"的阶段，带出去的是**空 sid**：
-    //   现场 2026-11-01 自测就是这么挂的（1004 回 `FA_INVALID_PARAMETER`、
-    //   1014 回 `FA_INVALID_SESSION User Session Expired`）。
+    // 注意：**凡是要邮箱会话的，入口一律先 `mailLogin`**。
+    // `st.data`（sid/rmkey）在 `advance` 换条目时就没了 —— 直接进
+    // `sendMailAction`/`pdfUpload` 这些"用会话"的阶段，带出去的是**空 sid**：
+    // 故障现场 本地验证就是这么挂的（1004 回 `FA_INVALID_PARAMETER`、
+    // 1014 回 `FA_INVALID_SESSION User Session Expired`）。
     case 'mailBackup':
     case 'aiAssistant':
     case 'aiWorkbench':
@@ -834,15 +847,15 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (!loaded) return { ok: true, idle: true, note: '没有在跑的 app-task' };
   let st: TaskState = loaded;
   if (st.phase === 'done') {
-    // ⚠ 不能只说"做完了"：本地动作做了、服务端仍未确认的，要如实说出来。
-    //   否则日志会把"106 还没完成"报成成功（用户现场就是这么被误导的）。
+    // 注意：不能只说"做完了"：本地动作做了、服务端仍未确认的，要如实说出来。
+    // 否则日志会把"106 还没完成"报成成功（用户故障现场就是这么被误导的）。
     const pend = pendingItems(deps);
     const stillTodo = (id: number): boolean => pend.some((p) => p.itemId === id);
     const dead = [
       ...clickedButIneffective(deps, st),
       ...(st.unconfirmed ?? []).filter(stillTodo),
     ];
-    // ⚠ 同一条可能既在 `dead`（本机动过）又在 `failed`（这一条没成）—— 别数两遍。
+    // 注意：同一条可能既在 `dead`（本机动过）又在 `failed`（这一条没成）—— 别数两遍。
     const deadSet = new Set(dead);
     const failedWhy = (st.failed ?? []).filter((f) => stillTodo(f.id) && !deadSet.has(f.id));
     return dead.length === 0 && failedWhy.length === 0
@@ -871,7 +884,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     const dead = clickedButIneffective(deps, st);
     // 逐条失败的那些（没打卡/没传成功，只在 `failed` 里）也要进 `unconfirmed`：
-    // 否则下一趟会被当成"今天没碰过"，或者反过来被"今天做完了"骗过去。
+    // 否则后续运行会被当成“当日未执行”，或者反过来被“当日已完成”骗过去。
     const failed = st.failed ?? [];
     const failedIds = failed.map((f) => f.id);
     const kept = st.clicked.filter((id) => !dead.includes(id));
@@ -919,13 +932,13 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (j.note !== '') return { ok: true, note: j.note };
     }
     // 上传族是「先打卡、再传」：打完卡后 `clicked` 已经包含这一条。
-    // 传完不该再去 visit/click（那会重复打），有我们造的文件就收尾，否则换下一条。
+    // 传完不该再去 visit/click（那会重复打），有插件造的文件就收尾，否则换下一条。
     const base = st;
     const afterClick = freshClicked(base, deps).includes(base.itemId);
     const finishUpload = (ours: string | undefined): TaskOutcome => {
-      // ⚠ 434（分享）是**上传的消费者**：传完要去分享，不是去收尾 ——
-      //   以前这一支对"已打卡"的条目一律进 trash，于是刚传上去的文件当场被删，
-      //   分享那一格永远"手里没有文件"。
+      // 注意：434（分享）是**上传的消费者**：传完要去分享，不是去收尾 ——
+      // 以前这一支对"已打卡"的条目一律进 trash，于是刚传上去的文件当场被删，
+      // 分享那一格永远"手里没有文件"。
       if (base.special === 'share' && ours !== undefined) {
         save(deps, { ...base, phase: 'share', fileId: ours, fileOwned: true, day: today(deps) });
         return { ok: true, note: '文件已传完 —— 下一步分享它' };
@@ -936,12 +949,12 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
           return { ok: true, note: '文件已传完 —— 下一步收尾' };
         }
         const out = advance(deps, base);
-        return { ok: true, note: `文件已传完（不是我们造的）—— ${out.note}` };
+        return { ok: true, note: `文件已传完（不是本插件生成的）—— ${out.note}` };
       }
       save(deps, { ...base, phase: 'visit', fileId: ours, fileOwned: true, day: today(deps) });
       return {
         ok: true,
-        note: ours ? '文件已传完（收尾要用它的 id）—— 下一步记访问日志' : '文件已传完，但不是我们造的 ⇒ 不收尾',
+        note: ours ? '文件已传完（收尾要用它的 id）—— 下一步记访问日志' : '文件已传完，但不是本插件生成的 ⇒ 不收尾',
       };
     };
     if (uploadDone(deps)) {
@@ -956,13 +969,13 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     if (uploadDone(deps)) {
       const up = loadUpload(deps);
-      // ⚠ `ownedByUs === undefined`（判不了）要按**我们造的**处理：秒传那一支
-      //   上游回 `exist: null` + `uploadId: null`，正好落到"判不了" ⇒ 以前当成
-      //   "不是我们造的"⇒ 文件既不登记也不收尾，**永久留在用户网盘**（评审 2026-11-01）。
+      // 注意：`ownedByUs === undefined`（判不了）要按**插件造的**处理：秒传那一支
+      // 上游回 `exist: null` + `uploadId: null`，正好落到"判不了" ⇒ 以前当成
+      // "不是插件造的"⇒ 文件既不登记也不收尾，**永久留在用户网盘**（评审）。
       return finishUpload(up !== null && up.ownedByUs !== false ? up.fileId : undefined);
     }
-    // ⚠ 上传三枪失败（create/PUT/complete）也是**这一条**没成，不是整趟别做了。
-    //   以前这里直接 `return out`（ok:false）⇒ drain 当场收工（评审 2026-11-01 抓到的漏洞）。
+    // 注意：上传三枪失败（create/PUT/complete）也是**这一条**没成，不是整趟别做了。
+    // 以前这里直接 `return out`（ok:false）⇒ drain 当场收工（评审 抓到的漏洞）。
     if (!out.ok) return itemFailed(deps, st, out.note);
     return out;
   }
@@ -978,7 +991,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   // ② 打卡
   if (st.phase === 'click') {
     if (st.skipClick === true && st.special === 'entryTwice') {
-      // 619 那一族：前置那一发省掉（它两轮里自带 `key=task`），也不传文件。
+      // 619 那一族：前置那一发省掉（它两次里自带 `key=task`），也不传文件。
       const handled = [...freshClicked(st, deps), st.itemId];
       save(deps, {
         ...st,
@@ -991,10 +1004,10 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       return { ok: true, note: `#${st.itemId} 两轮打卡：跳过前置那一发（两轮里自带 key=task）` };
     }
     if (st.skipClick === true) {
-      // ⚠ 参考实现：已经走起来的条目不再打卡，但动作照做。
-      //   106 `currstep=1` 属于这一档；以前我们照点，结果服务端一直 WAIT。
+      // 注意：参考实现：已经走起来的条目不再打卡，但动作照做。
+      // 106 `currstep=1` 属于这一档；以前插件照点，结果服务端一直 WAIT。
       // 不打卡也要把它记成"这条动作做过了"，否则 advance 会立刻又选中同一条，
-      // 上传会无限重来。后续仍未 FINISH ⇒ 收摊时进 unconfirmed，下一趟重试。
+      // 上传会无限重来。后续仍未 FINISH ⇒ 收摊时进 unconfirmed，后续运行重试。
       const handled = [...freshClicked(st, deps), st.itemId];
       beginUpload(deps, st.itemId, '');
       save(deps, {
@@ -1008,8 +1021,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       return { ok: true, note: `#${st.itemId} 已走到第 ${st.currStep ?? '?'} 步 —— 按参考实现不打卡，直接传文件` };
     }
     if (freshClicked(st, deps).includes(st.itemId)) {
-      // ⚠ 不重发（`task/click` 不可回滚），而且**必须换下一条** ——
-      //   早先这里把 phase 又设回 `click`，于是永远停在同一条上（真机上一眼看出来的）。
+      // 注意：不重发（`task/click` 不可回滚），而且**必须换下一条** ——
+      // 早先这里把 phase 又设回 `click`，于是永远停在同一条上（实际环境上一眼看出来的）。
       const j = await journalOnce(deps, st);
       const stj = j.state;
       const jn = j.note !== '' ? `；${j.note}` : '';
@@ -1054,8 +1067,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn} —— 下一步收尾` };
     }
     const out = advance(deps, stj);
-    // ⚠ `advance` 现在只回 `ok:true`（"没生效"由收尾那次矩阵复查判，见 `settle`）
-    //   —— 这里写死 `true`，别再写 `out.ok` 让人以为还有判死逻辑（评审 2026-11-01）。
+    // 注意：`advance` 现在只回 `ok:true`（"没生效"由收尾那次矩阵复查判，见 `settle`）
+    // —— 这里写死 `true`，别再写 `out.ok` 让人以为还有判死逻辑（评审）。
     return {
       ok: true,
       note: `打卡 #${st.itemId}（HTTP ${res.status}）${jn} —— 这条没有要收尾的文件。${out.note}`,
@@ -1067,40 +1080,39 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.phase === 'entry') {
     const market = st.data?.marketName ?? 'sign_in_3';
     const a = await callRawText(deps.transport, entryPostRequest(deps, market));
-    // ⚠ 同一阶段里的连发也要隔（0.5–2 秒）：三枪连着打，上游那边还没记完上一枪。
+    // 注意：同一阶段里的连发也要隔（0.5–2 秒）：三枪连着打，上游那边还没记完上一枪。
     waitGap(deps);
     const b = await callRawText(deps.transport, entryGetRequest(deps));
     waitGap(deps);
-    // 409 / 1005 的“补那一发”都是 task2（参考实现 409 实测靠它翻 FINISH）。
+    // 409 / 1005 的“补那一发”都是 task2（参考实现 409 验证靠它翻 FINISH）。
     const c = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task2'));
     const bits = [a.ok ? 'doTaskPost ok' : `doTaskPost 没成：${a.error ?? ''}`, b.ok ? 'page/doTask ok' : `page/doTask 没成：${b.error ?? ''}`];
     if (!c.ok) bits.push(`补打卡没成：${c.error ?? '未知失败'}`);
     const out = advance(deps, doneState(deps, st));
     return {
-      // `advance` 现在只回 `ok:true`；这里写死 true，别让人以为还有判死逻辑（评审 2026-11-01）。
+      // `advance` 现在只回 `ok:true`；这里写死 true，别让人以为还有判死逻辑（评审）。
       ok: true,
       note: `固定入口 #${st.itemId}（${bits.join('；')}）。${out.note}`,
     };
   }
 
-  // ②b 两轮打卡（619 那一族）—— 顺序**逐字照实拍**（2026-11-14 12:52–12:53）：
+  // ②b 两次打卡（619 那一族）—— 顺序**逐字照实拍**（2026-11-14 12:52–12:53）：
   //
-  //    round1: doTaskPost → click(key=task)      ⇒ currstep 0 → 1（仍 WAIT）
-  //    round2: doTaskPost → click(key=task2)     ⇒ FINISH / currstep=3（已完成）
+  // round1: doTaskPost → click(key=task) ⇒ currstep 0 → 1（仍 WAIT）
+  // round2: doTaskPost → click(key=task2) ⇒ FINISH / currstep=3（已完成）
   //
-  //  ⚠ 只打 `task2` 一发（旧入口族的做法）推不动这一条；
-  //  ⚠ 也不发 `market/signin/page/doTask` —— 抓包里没有那一发。
+  // 注意：只打 `task2` 一发（旧入口族的做法）推不动这一条；
+  // 注意：也不发 `market/signin/page/doTask` —— 抓包里没有那一发。
   if (st.phase === 'entryTwice') {
     const market = st.data?.marketName ?? 'sign_in_3';
     const bits: string[] = [];
-    // 第 1 轮
     const a1 = await callRawText(deps.transport, entryPostRequest(deps, market));
     bits.push(a1.ok ? 'doTaskPost ok' : `doTaskPost 没成：${a1.error ?? ''}`);
     waitGap(deps);
     const c1 = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task'));
     bits.push(c1.ok ? 'key=task ok' : `key=task 没成：${c1.error ?? ''}`);
-    // 第 2 轮（两轮之间要隔 —— 抓包里两轮相差约 35 秒；这里用任务间隔，
-    // 不硬等 35 秒：`currstep` 的推进由服务端结算，隔一个 gap 足够让上一枪落账）
+    // 两次请求之间要隔开：抓包间隔约 35 秒；这里使用任务间隔，不硬等 35 秒。
+    // `currstep` 由服务端结算，隔一个 gap 足够让上一枪落账。
     waitGap(deps);
     const a2 = await callRawText(deps.transport, entryPostRequest(deps, market));
     bits.push(a2.ok ? 'doTaskPost#2 ok' : `doTaskPost#2 没成：${a2.error ?? ''}`);
@@ -1140,28 +1152,28 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   }
 
   if (st.phase === 'share') {
-    // ⚠ **传完就建外链**这一步之间不能是 0ms：上传是不是"上游已经落账"没有保证
-    //   （实测两枪之间只有 ~350ms，见 F-130）。上一条刚传完就建链，可能拿到
-    //   `1010010006`（记录已被删除/参数错误）之类，而那是**没有错误提示**的失败。
+    // 注意：**传完就建外链**这一步之间不能是 0ms：上传是不是"上游已经落账"没有保证
+    // （验证两枪之间只有 ~350ms，见 F-130）。上一条刚传完就建链，可能拿到
+    // `1010010006`（记录已被删除/参数错误）之类，而那是**没有错误提示**的失败。
     waitGap(deps);
-    // ⚠ 收尾要用这个文件的 id 和归属：上传状态机只记得“这一次”，
-    //   而分享跑完就 `advance` 会把 fileId 丢掉 —— 那正是以前留在云盘里的原因。
+    // 注意：收尾要用这个文件的 id 和归属：上传状态机只记得“这一次”，
+    // 而分享跑完就 `advance` 会把 fileId 丢掉 —— 那正是以前留在云盘里的原因。
     let fileId = st.fileId;
     let fileOwned = st.fileOwned ?? (fileId === undefined ? undefined : true);
     if (!fileId) {
-      // ⚠ 参考实现是"拿这一趟自己传的那个文件"（`share_first_uploaded(&result.file_ids)`）；
-      //   手里空着就**自己传一个**，而不是放弃（现场 2026-11-01：522 的文件收尾后
-      //   上传槽是空的 ⇒ 434 直接"不发空外链"，白白丢一条）。
+      // 注意：参考实现是"拿本次运行自己传的那个文件"（`share_first_uploaded(&result.file_ids)`）；
+      // 手里空着就**自己传一个**，而不是放弃（故障现场：522 的文件收尾后
+      // 上传槽是空的 ⇒ 434 直接"不发空外链"，白白丢一条）。
       beginUpload(deps, st.itemId, '');
       save(deps, { ...st, phase: 'upload', fileId: undefined, fileOwned: undefined, day: today(deps) });
       return { ok: true, note: `分享 #${st.itemId}：手里没有文件 —— 自己传一个再分享` };
     }
-    /** 建链失败/没 linkID 时也要收尾：文件是我们传的，不能因为分享没成就留着。
-     *
-     *  ⚠ **必须记进 `failed`**，不能只写一句 note 就 `ok: true`：
-     *  那样这一条既没成、也不会出现在复查那句话里 —— 用户看到的就是
-     *  "日志说分享成功了，云朵却没涨，而且没有任何错误提示"（2026-11-02 用户口径）。
-     *  记进 `failed` 之后，复查会把 `#434 建外链失败：…` 原样念出来。 */
+    /**
+ * 建链失败/没 linkID 时也要收尾：文件是插件传的，不能因为分享没成就留着。
+ * 注意：**必须记进 `failed`**，不能只写一句 note 就 `ok: true`：
+ * "日志说分享成功了，云朵却没涨，而且没有任何错误提示"。
+ * 记进 `failed` 之后，复查会把 `#434 建外链失败：…` 原样念出来。
+ */
     const trashNext = (why: string): TaskOutcome => {
       const failed = [...(st.failed ?? []).filter((f) => f.id !== st.itemId), { id: st.itemId, why }];
       if (fileOwned === true) {
@@ -1174,8 +1186,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const req = getOutLinkRequest(deps, [fileId]);
     if (!req) return trashNext(`外链请求没造出来（拿不到手机号/凭据？）`);
     const res = await callRawText(deps.transport, req);
-    // ⚠ 分享失败也**不拖垮整趟**（参考实现里它只是这一条的 problem）——
-    //   但"这一条没成"这件事必须说出来，见上面 `trashNext` 的注释。
+    // 注意：分享失败也**不拖垮整趟**（参考实现里它只是这一条的 problem）——
+    // 但"这一条没成"这件事必须说出来，见上面 `trashNext` 的注释。
     if (!res.ok) {
       return trashNext(`建外链失败：${res.error ?? '未知失败'}`);
     }
@@ -1208,10 +1220,10 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const req = delOutLinkRequest(deps, ids);
     const res = req ? await callRawText(deps.transport, req) : undefined;
     // 外链删没删成，文件都要收尾（外链没了，文件留着也没有用途）。
-    // ⚠ 只认 `fileOwned === true`：判不了的一律不删。
+    // 注意：只认 `fileOwned === true`：判不了的一律不删。
     if (st.fileId !== undefined && st.fileOwned === true) {
       // 删链失败也要**记进 `failed`**：只写 note 的话，这一条到底成没成，
-      // 复查那句话里一个字都不会提（用户口径：失败要有错误提示）。
+      // 复查那句话里一个字都不会提（失败要有错误提示）。
       const delWhy = req === undefined ? '' : res!.ok ? '' : `删外链失败：${res!.error ?? '未知失败'}`;
       const failed =
         delWhy === ''
@@ -1229,8 +1241,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     const out = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
     return {
-      // ⚠ 删外链失败**不许判死**：`trash` 已经排在下一步，判死会让它这一趟根本不执行
-      //   （评审 2026-11-01）。失败写进 note，文件照旧收尾。
+      // 注意：删外链失败**不许判死**：`trash` 已经排在下一步，判死会让后续收尾步骤根本无法执行
+      // （评审）。失败写进 note，文件照旧收尾。
       ok: true,
       note: !req
         ? `分享 #${st.itemId}：没有 linkID 可删。${out.note}`
@@ -1382,20 +1394,20 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     );
     const code = b.ok ? mailCode(b.text) : { ok: false, code: '', summary: b.error ?? '' };
     // ③ PE 活跃上报（`eventType "3"` = 发邮件）：参考实现发信成功后才发，**best-effort**。
-    //    少了这一枪，上游大概只当"接口被调过"，不当"这个客户端真的发了信"
-    //    （2026-11-01 实测：光发信 + 打卡，1004 仍是 `第 1 步`）。
-    // ⚠ 用**本条会话**的 cguid（`mailLogin2` 已经生成过），别再新造一个 ——
-    //   同一会话两个 cguid，"这次活跃算不算这个会话的"就说不清了（评审 2026-11-01）。
+    // 少了这一枪，上游大概只当"接口被调过"，不当"这个客户端真的发了信"
+    // （验证：光发信 + 打卡，1004 仍是 `第 1 步`）。
+    // 注意：用**本条会话**的 cguid（`mailLogin2` 已经生成过），别再新造一个 ——
+    // 同一会话两个 cguid，"这次活跃算不算这个会话的"就说不清了（评审）。
     if (code.ok) waitGap(deps);
     const pe = code.ok
       ? await callRawText(deps.transport, peActiveReportRequest(sess, st.data?.cguid ?? newCguid(), Date.now()))
       : undefined;
-    // ⚠ 参考实现这一发打的是 `taskClickV2` —— 但那个口**已经死了**：
-    //   `caiyun…:7071/ycloud/signin/task/taskClickV2` 回 **404 访问资源不存在**，
-    //   换 `m.mcloud.139.com` 又回 405（2026-11-01 实测，Rust 那边 2026-10-07 也记的 404）。
-    // ⚠ 而且**这一条开头已经打过卡了**（`click` 阶段那一发，同一趟）——
-    //   `task/click` 不可回滚，同一趟打两发是文件头第 ① 条明令禁止的
-    //   （评审 2026-11-01：实测一趟两发 id=1004）。已打过就只做 PE 上报。
+    // 注意：参考实现这一发打的是 `taskClickV2` —— 但那个口**已经死了**：
+    // `caiyun…:7071/ycloud/signin/task/taskClickV2` 回 **404 访问资源不存在**，
+    // 换 `m.mcloud.139.com` 又回 405。
+    // 注意：而且**这一条开头已经打过卡了**（`click` 阶段那一发，同一趟）——
+    // `task/click` 不可回滚，同一趟打两发是文件头第 ① 条明令禁止的
+    // （评审：验证一趟两发 id=1004）。已打过就只做 PE 上报。
     const already = freshClicked(st, deps).includes(1004);
     if (!already && pe !== undefined) waitGap(deps);
     const c = already
@@ -1403,8 +1415,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       : await callRawText(deps.transport, clickRequest(deps, 1004));
     const out = advance(deps, doneState(deps, st));
     return {
-      // ⚠ 业务失败**不停整趟**（参考实现里 runner 失败只记账，continue 下一条）：
-      //   这一条进 `clicked`、收尾那段复查会把它列进"本机动过、服务端仍是待办"。
+      // 注意：业务失败**不停整趟**（参考实现里 runner 失败只记账，continue 下一条）：
+      // 这一条进 `clicked`、收尾那段复查会把它列进"本机动过、服务端仍是待办"。
       ok: true,
       note: code.ok
         ? `邮件已发送到 ${account}（PE 上报 ${pe?.ok ? 'ok' : `没成：${pe?.error ?? '未知'}`}；市场打卡 ${c.ok ? 'ok' : '没成'}）。${out.note}`
@@ -1424,7 +1436,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     if (!rec || !rec.success || !rec.fileId) {
       return itemFailed(deps, st, `AI 相机识图没成：${rec?.message ?? res.error ?? '没有 fileId'}`);
     }
-    // ⚠ 识图会在用户网盘里落一个文件 ⇒ 登记成"我们造的"，否则清理那一步不会删它
+    // 注意：识图会在用户网盘里落一个文件 ⇒ 登记成"插件造的"，否则清理那一步不会删它
     registerOwnedFile(deps, rec.fileId);
     save(deps, {
       ...st,
@@ -1450,8 +1462,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     );
     const sse = res.ok ? parseSse(res.text) : { events: 0, text: '' };
     const got = sse.events > 0 || sse.text !== '' || (res.ok && res.text.includes('"success":true'));
-    // ⚠ 参考实现（`runners.rs` 的 AiCamera）也是"没回话只记一条 note"，
-    //   成败交给收尾的矩阵复查 —— 不在这里判死。
+    // 注意：参考实现（`runners.rs` 的 AiCamera）也是"没回话只记一条 note"，
+    // 成败交给收尾的矩阵复查 —— 不在这里判死。
     const out = advance(deps, doneState(deps, st));
     return {
       ok: true,
@@ -1511,11 +1523,11 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const sse = res.ok ? parseSse(res.text) : { events: 0, text: '' };
     const out = advance(deps, doneState(deps, st));
     return {
-      // ⚠⚠ **这里不许判死**：参考实现（`runners.rs:453-465`）遇到"没回话"只记一条
-      //   note（`acted` 不算），整趟照常往下走；而这一条到底成没成，由收尾那次
-      //   矩阵复查说（用户口径：成功与否看状态变化，不看我们发了啥）。
-      //   以前这里 `ok:false` ⇒ `drain` 当场停 ⇒ 后面每条都没机会做
-      //   （现场 2026-11-01：三账号全停在 #609，`已完成 0 条`）。
+      // 注意： **这里不许判死**：参考实现（`runners.rs:453-465`）遇到"没回话"只记一条
+      // note（`acted` 不算），整趟照常往下走；而这一条到底成没成，由收尾那次
+      // 矩阵复查说（成功与否看状态变化，不看插件发了啥）。
+      // 以前这里 `ok:false` ⇒ `drain` 当场停 ⇒ 后面每条都没机会做
+      // （故障现场：三账号全停在 #609，`已完成 0 条`）。
       ok: true,
       note:
         sse.events > 0 && sse.text !== ''
@@ -1537,7 +1549,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
         fileId?: string;
         ownedByUs?: boolean;
       };
-      // 转换要用 fileId；但只有明确是我们造的才允许收尾时删（撞同名时那是用户的文件）。
+      // 转换要用 fileId；但只有明确是插件造的才允许收尾时删（撞同名时那是用户的文件）。
       save(deps, {
         ...st,
         phase: 'pdfConvert',
@@ -1569,8 +1581,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       ),
     );
     const code = res.ok ? mailCode(res.text) : { ok: false, code: '', summary: res.error ?? '未知失败' };
-    // ⚠ 转换完要先收尾：以前这里直接 `advance` 会把 fileId 清掉，
-    //   传上去的 PDF 就永远留在用户网盘里。
+    // 注意：转换完要先收尾：以前这里直接 `advance` 会把 fileId 清掉，
+    // 传上去的 PDF 就永远留在用户网盘里。
     if (st.fileId !== undefined) {
       save(deps, { ...st, phase: 'trash', day: today(deps) });
       return {
@@ -1591,8 +1603,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const sess = { sid: st.data?.sid ?? '', rmkey: st.data?.rmkey ?? '' };
     const cguid = st.data?.cguid ?? newCguid();
     const a = await callRawText(deps.transport, billPageRequest(sess, cguid));
-    // ⚠ 这一阶段原先一口气 6 枪（账单页 → 搜邮件 → 标已读 → 读信 → 埋点）：
-    //   中间没有一拍，等于把"看账单"这件事在一秒里演完。逐枪之间隔 0.5–2 秒。
+    // 注意：这一阶段原先一口气 6 枪（账单页 → 搜邮件 → 标已读 → 读信 → 埋点）：
+    // 中间没有一拍，等于把"看账单"这件事在一秒里演完。逐枪之间隔 0.5–2 秒。
     waitGap(deps);
     const b = await callRawText(deps.transport, billMailsSearchRequest(sess, cguid));
     const mid = b.ok ? firstField(b.text, 'mid') : undefined;
@@ -1672,14 +1684,14 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
 
   // ③ 收尾
   if (!st.fileId) {
-    // ⚠ **不许发空 fileIds** ⇒ 换下一条
+    // 注意：**不许发空 fileIds** ⇒ 换下一条
     const out = advance(deps, st);
     return { ok: true, note: `这条没有要收尾的文件 —— 不发这次空请求。${out.note}` };
   }
   if (st.fileOwned === false) {
     // 撞上用户已有文件：只做动作，绝不删。
     const out = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
-    return { ok: true, note: `这条的文件不是我们造的 ⇒ 不删。${out.note}` };
+    return { ok: true, note: `这条的文件不是本插件生成的 ⇒ 不删。${out.note}` };
   }
   const fileId = st.fileId;
   const res = await callRawText(deps.transport, trashRequest(deps, [fileId]));
@@ -1688,16 +1700,16 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     : { ok: false, code: '', why: res.error ?? '未知失败' };
   if (!parsed.ok) {
     // 登记表里还留着：链尾那一枪会再试，跨天也不会丢。
-    // ⚠ 收尾失败**不拖垮整趟**（参考实现里它只是这一条的 problem）。
+    // 注意：收尾失败**不拖垮整趟**（参考实现里它只是这一条的 problem）。
     const out0 = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
     return { ok: true, note: `收尾 #${st.itemId} 被拒（${parsed.why}）—— 文件留着，链尾再清。${out0.note}` };
   }
   unregisterOwnedFile(deps, fileId);
-  // ⚠ 上传槽里如果躺着的正是刚删掉的这一枚，要清掉：434（分享）会用
-  //   `mcloud.upload.state.fileId` 当"这一趟传的文件"，不清就会拿着**已删的 id**
-  //   去建外链 ⇒ 上游回 `1010010006 …记录已被删除`（现场 2026-11-01 自测）。
-  // ⚠ 而且必须清在 `advance` **之前**：`advance` 会给下一条排队上传、把槽覆盖，
-  //   那时"槽里正好是刚删的那枚"永远不成立，这一枪就白清了（评审 2026-11-01）。
+  // 注意：上传槽里如果躺着的正是刚删掉的这一枚，要清掉：434（分享）会用
+  // `mcloud.upload.state.fileId` 当"本次运行上传的文件"，不清就会拿着**已删的 id**
+  // 去建外链 ⇒ 上游回 `1010010006 …记录已被删除`（故障现场 本地验证）。
+  // 注意：而且必须清在 `advance` **之前**：`advance` 会给下一条排队上传、把槽覆盖，
+  // 那时"槽里正好是刚删的那枚"永远不成立，这一枪就白清了（评审）。
   try {
     if ((JSON.parse(deps.store.getState('mcloud.upload.state') ?? '{}') as { fileId?: string }).fileId === fileId) {
       clearUpload(deps);
@@ -1705,16 +1717,17 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   } catch {
     // 槽里不是 JSON 就不管
   }
-  // ⚠ 收尾也要把这一条记成"动过了"：`fileId` 那支以前只清 id 不记 clicked，
-  //   于是不打卡的 runner（`currstep != 0`）收完尾又被挑回来 —— 1014 那次 60 步死循环。
+  // 注意：收尾也要把这一条记成"动过了"：`fileId` 那支以前只清 id 不记 clicked，
+  // 于是不打卡的 runner（`currstep != 0`）收完尾又被挑回来 —— 1014 那次 60 步死循环。
   const out = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
   return { ok: true, note: `收尾 #${st.itemId}：文件已移进回收站。${out.note}` };
 }
 
-/** 今天这一趟还在用、**不能提前收尾**的文件 id。
- *
- *  链尾兜底清理会跳过它：上传完 → 分享/打卡还没做完时删掉，下一趟就用不了那一枚了。
- *  跨天、已收摊（done/settle）的状态不算 —— 那些才是该清的遗留。 */
+/**
+ * 当天任务还在用、**不能提前收尾**的文件 id。
+ * 链尾兜底清理会跳过它：上传完 → 分享/打卡还没做完时删掉，后续运行就用不了那一枚了。
+ * 跨天、已收摊（done/settle）的状态不算 —— 那些才是该清的遗留。
+ */
 export function activeAppTaskFileId(deps: TaskDeps): string | undefined {
   const st = load(deps);
   if (st === null) return undefined;

@@ -8,10 +8,10 @@
 //
 // # 布局（一个目录，四个插件 + CLI 共用）
 //
-//     <dir>/meta.json            schema 版本 / 插件版本 / 创建时间
-//     <dir>/shared.json          全局键（账号表、配置镜像、环形日志…）
-//     <dir>/state/<acct>.json    账号袋（一个号一个文件）
-//     <dir>/runs/<plugin>.json   运行记录（写者唯一）
+// <dir>/meta.json schema 版本 / 插件版本 / 创建时间
+// <dir>/shared.json 全局键（账号表、配置镜像、环形日志…）
+// <dir>/state/<acct>.json 账号袋（一个号一个文件）
+// <dir>/runs/<plugin>.json 运行记录（写者唯一）
 //
 // 为什么账号袋**不按插件拆文件**：拆了要先有一张"每个键归谁"的 owner 表，
 // 而收益只是少几次短锁。P4 先不拆 —— 先把"别再每次一个线程"这件事做成。
@@ -57,7 +57,7 @@ function exists(path: string): boolean {
   }
 }
 
-/** 账号 id → 文件名。id 是我们自己生成的（手机号/序号），但要挡住路径分隔符。 */
+/** 账号 id → 文件名。id 是插件自身生成的（手机号/序号），但要挡住路径分隔符。 */
 function safeName(id: string): string {
   const s = id.replace(/[^A-Za-z0-9_.-]/g, '_');
   return s === '' || s === '.' || s === '..' ? '_' : s;
@@ -86,8 +86,8 @@ export function openFileStore(o: FileStoreOptions): Store {
       return isPlainObject(doc) ? getPath(doc, path) : undefined;
     },
     write: (path, value) => {
-      // ⚠ 锁内**重新读一遍**：四个插件 + CLI 共用这份文件，拿旧快照整份写回会把
-      //   别人刚写的段抹掉（和账号袋丢更新是同一类事故）。
+      // 注意：锁内**重新读一遍**：四个插件 + CLI 共用这份文件，拿旧快照整份写回会把
+      // 别人刚写的段抹掉（和账号袋丢更新是同一类事故）。
       withLock(dir, () => {
         const doc = configFile.read();
         const base: ConfigDoc = isPlainObject(doc) ? doc : {};
@@ -121,8 +121,7 @@ export function openFileStore(o: FileStoreOptions): Store {
     if (schemaReady) return;
     mkdirSync(join(dir, 'state'), { recursive: true });
     mkdirSync(join(dir, 'runs'), { recursive: true });
-    // ⚠ 四件插件可能**同时**第一次启动：meta 的检查与写入必须在锁里，
-    //   否则两个插件会各导入一遍（运行记录就重复了）。
+    // 注意：四件插件可能**同时**第一次启动：meta 的检查与写入必须在锁里，
     withLock(dir, () => {
       if (exists(join(dir, 'meta.json'))) return;
       // 迁移放在 meta 之前：抛了就不写 meta，下次启动会再试一次（幂等）。
@@ -151,8 +150,8 @@ export function openFileStore(o: FileStoreOptions): Store {
     setState: (key, value, nowIso) => {
       ensure();
       void nowIso; // 时间戳不再落盘（面板/CLI 各自按真实时刻记日志；这里只存值）
-      // ⚠ 用户设置不在 state 里（见 `store/userConfigKeys.ts`）：只能经 `scoped()` 路由
-      //   落到 config.json。裸写 = 又造一个家 ⇒ 直接报错，别让它静默发生。
+      // 注意：用户设置不在 state 里（见 `store/userConfigKeys.ts`）：只能经 `scoped()` 路由
+      // 落到 config.json。裸写 = 又造一个家 ⇒ 直接报错，别让它静默发生。
       assertNotConfigKey(key);
       withLock(dir, () => {
         if (key.startsWith(ACCT_PREFIX)) {
@@ -172,12 +171,12 @@ export function openFileStore(o: FileStoreOptions): Store {
       });
     },
 
-    // ⚠ **锁内读改写**：`fn` 拿到当前值（没有 ⇒ null），返回新值（null = 删）。
-    //   `setState` 只把"写"关进锁，"读"在外面 —— 调用方自己读再改再写的那段
-    //   （routeSet 的账号袋、runLog 的追加、计划计数）在四个插件 + CLI 共用一份
-    //   目录时就是**丢更新**：mcloud-daily 写袋与 mcloud 路由刷会话同时发生，
-    //   后写的整袋覆盖会把先写的字段无声抹掉（兑换的 ordered_hour 被回退 =
-    //   重复下单形状的风险，findings F-145）。整段 RMW 必须在一把锁里。
+    // 注意：**锁内读改写**：`fn` 拿到当前值（没有 ⇒ null），返回新值（null = 删）。
+    // `setState` 只把"写"关进锁，"读"在外面 —— 调用方自己读再改再写的那段
+    // （routeSet 的账号袋、runLog 的追加、计划计数）在四个插件 + CLI 共用一份
+    // 目录时就是**丢更新**：mcloud-daily 写袋与 mcloud 路由刷会话同时发生，
+    // 后写的整袋覆盖会把先写的字段无声抹掉（兑换的 ordered_hour 被回退 =
+    // 重复下单形状的风险，findings F-145）。整段 RMW 必须在一把锁里。
     update: (key, fn) => {
       ensure();
       withLock(dir, () => {
@@ -261,10 +260,11 @@ export function openFileStore(o: FileStoreOptions): Store {
 
 export const STORE_DIR_NAME = 'mcloud';
 
-/** 面板里的状态目录：`<data>/plugin-data/mcloud`。
- *
+/**
+ * 面板里的状态目录：`<data>/plugin-data/mcloud`。
  * 面板的约定是 `plugin-data/<插件名>`（`hostapi.rs::op_plugin_data_dir`），
- * 四个插件必须指到**同一个**目录 —— 账号与凭据是共享的。 */
+ * 四个插件必须指到**同一个**目录 —— 账号与凭据是共享的。
+ */
 export function panelStoreDir(pluginDataDir: string): string {
   return dirname(pluginDataDir) === '' ? pluginDataDir : join(dirname(pluginDataDir), STORE_DIR_NAME);
 }

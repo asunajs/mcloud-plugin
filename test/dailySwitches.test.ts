@@ -16,8 +16,10 @@ import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
 const NOW = '2026-11-25T00:00:00.000Z';
 
-/** 一整趟日常，记录**所有**请求。上游一律回"未登录"：不是要跑成，
- *  而是让整趟快速走到尾，我们只关心"某一族发没发"。 */
+/**
+ * 一整趟日常，记录**所有**请求。上游一律回"未登录"：不是要跑成，
+ * 而是让整趟快速走到尾，插件只关心"某一族发没发"。
+ */
 function depsFor(off: string[]): { deps: TaskDeps; sent: BuiltRequest[] } {
   const store = memStore();
   store.ensureSchema();
@@ -83,8 +85,8 @@ test('关掉「App 任务」⇒ 矩阵/打卡/分享领奖都不发（它们同�
   const r = await runDaily(deps);
   assert.equal(countOf(sent, 'taskListV3'), 0, '矩阵不读');
   assert.equal(countOf(sent, 'task/click'), 0, '打卡不发');
-  // ⚠ 别拿 `public/record` 当判据：那一口「待领取奖品 / 今日云朵」也在用，
-  //   它们不受这个开关管。分享领奖自己的动作是 `task/click?key=task&id=434`。
+  // 注意：别拿 `public/record` 当判据：那一口「待领取奖品 / 今日云朵」也在用，
+  // 它们不受这个开关管。分享领奖自己的动作是 `task/click?key=task&id=434`。
   assert.equal(
     sent.filter((x) => /task\/click/.test(String(x.url)) && /id=434/.test(String(x.url))).length,
     0,
@@ -99,7 +101,7 @@ test('关掉「任务拓展」⇒ 不传文件（不发 upload 那一族）', as
   const { deps, sent } = depsFor(['expansion']);
   const r = await runDaily(deps);
   assert.equal(r.steps.find((s) => s.name === '任务拓展')?.idle, true);
-  // 任务拓展与 App 任务都会上传；这一趟 App 任务也关掉才干净地数"只有拓展"
+  // 任务拓展与 App 任务都会上传；该测试 App 任务也关掉才干净地数"只有拓展"
   void sent;
 });
 
@@ -117,9 +119,9 @@ test('⚠ 调试运行：开关关着 + force ⇒ 点名的那族**照样跑**�
     '日常（只跑一个号、没 force）里关掉的族不该发请求',
   );
 
-  // 调试运行：only + force ⇒ **闸放行**（这一族的步骤真的进了 drain）。
-  // ⚠ 这里不发真请求：上游一律 90001，"放行"看的是步骤名与它的 note，
-  //   而不是"有没有打到 tokenpk"—— 那取决于票，不取决于闸。
+  // 调试运行：only + force ⇒ **闸放行**（该协议族的步骤真的进了 drain）。
+  // 注意：这里不发真请求：上游一律 90001，"放行"看的是步骤名与它的 note，
+  // 而不是"有没有打到 tokenpk"—— 那取决于票，不取决于闸。
   const dbg = depsFor([]);
   setTaskOn(dbg.deps.store, 'tokenpk', false, NOW);
   const dr = await runDaily(dbg.deps, { only: ['tokenpk'], force: true });

@@ -8,10 +8,10 @@
 //
 // 所以这里**逐字段**钉住每个渠道的 URL 与方法、以及三处"看着像笔误但不能改"的原文：
 //
-//   1. 钉钉正文前面那个**前导空格**
-//   2. Server酱的 `desp` 里换行**翻倍**
-//   3. Telegram 的 `chat_id` / `disable_web_page_preview` 是 **snake_case**
-//      （同一个配置里 `apiHost` 是 camelCase —— 混用是原文，不是笔误）
+// 1. 钉钉正文前面那个**前导空格**
+// 2. Server酱的 `desp` 里换行**翻倍**
+// 3. Telegram 的 `chat_id` / `disable_web_page_preview` 是 **snake_case**
+// （同一个配置里 `apiHost` 是 camelCase —— 混用是原文，不是笔误）
 //
 // 第三条最阴：跟着"统一成一种"改，表现是这两个字段**永远读不到**，
 // 于是"缺 chat_id"的跳过分支被误触发 —— 而跳过**不是失败**，日志里看不出来。
@@ -50,7 +50,7 @@ const req = (b: Built): BuiltRequest => {
 };
 const bodyOf = (r: BuiltRequest): Record<string, unknown> => JSON.parse(r.body ?? '{}');
 
-// ══════════════════════════════ 渠道表 ══════════════════════════════
+// 渠道表
 
 test('恰好 10 个渠道，名字与参考实现一致', async () => {
   assert.equal(CHANNELS.length, 10);
@@ -78,11 +78,11 @@ test('恰好 10 个渠道，名字与参考实现一致', async () => {
   assert.equal(DEFAULT_TITLE, '云盘任务');
 });
 
-// ══════════════════════════════ ① pushplus ② Server酱 ══════════════════════════════
+// ① pushplus ② Server酱
 
 test('pushplus：`http://`（**不是 https**）+ token/title/content', async () => {
   const r = req(buildPushplus({ token: 'T' }, '标题', '正文'));
-  // ⚠ 参考实现里就是 `http://www.pushplus.plus/send` —— 写成 https 不是"顺手改好"
+  // 注意：参考实现里就是 `http://www.pushplus.plus/send` —— 写成 https 不是"同时改好"
   assert.equal(r.url, 'http://www.pushplus.plus/send');
   assert.equal(r.method, 'POST');
   assert.deepEqual(bodyOf(r), { token: 'T', title: '标题', content: '正文' });
@@ -105,7 +105,7 @@ test('pushplus / Server酱 的 `extra` 会并进请求体（且不覆盖具名�
   assert.equal(bodyOf(r)['token'], 'T');
 });
 
-// ══════════════════════════════ ③ 企业微信（两步） ══════════════════════════════
+// ③ 企业微信（两步）
 
 test('企业微信**第一步**：corpid + corpsecret 换 access_token', async () => {
   const r = buildWorkWeixinToken({ corpid: 'C', corpsecret: 'S' });
@@ -137,7 +137,7 @@ test('企业微信机器人：一个 webhook URL', async () => {
   assert.deepEqual(bodyOf(r)['text'], { content: 'a\n\nb' });
 });
 
-// ══════════════════════════════ ⑤ Telegram ══════════════════════════════
+// ⑤ Telegram
 
 test('⚠ Telegram：`chat_id` / `disable_web_page_preview` 是 **snake_case**', async () => {
   // 跟着"统一成 camelCase"改的表现是这两个字段**永远读不到** ⇒
@@ -184,7 +184,7 @@ test('`jsTruthy`：JS 的真值口径（空串 / 0 / null / NaN 都算假）', a
   assert.equal(jsTruthy([]), true, '空数组在 JS 里是真值');
 });
 
-// ══════════════════════════════ ⑥ Bark ⑦ 回逍 ══════════════════════════════
+// ⑥ Bark ⑦ 回逍
 
 test('Bark：key 进路径，`level` 默认 `passive`；缺 key 跳过', async () => {
   const r = req(buildBark({ key: 'K' }, '标题', '正文'));
@@ -211,7 +211,7 @@ test('回逍：`key` / `sid` 走查询串，其余走请求体', async () => {
   assert.ok(r2.url.includes('plat=ios') && r2.url.includes('group=g'), r2.url);
 });
 
-// ══════════════════════════════ ⑧ 钉钉 ══════════════════════════════
+// ⑧ 钉钉
 
 test('⚠ 钉钉：正文前面那个**前导空格**是原文，别顺手删掉', async () => {
   const r = req(buildDingTalk({ token: 'T' }, '标题', '正文', 1730000000000));
@@ -231,7 +231,7 @@ test('⚠ 钉钉签名：`base64(HmacSHA256(secret, ts + "\\n" + secret))`（独
   );
   const r = req(buildDingTalk({ token: 'T', secret }, 'a', 'b', ts));
   assert.ok(r.url.includes(`&timestamp=${ts}`), r.url);
-  // ⚠ 签名要 `encodeURIComponent` 转义（base64 里有 `+` `/` `=`）
+  // 注意：签名要 `encodeURIComponent` 转义（base64 里有 `+` `/` `=`）
   assert.ok(
     r.url.includes('sign=qR6aOWev12Grv19mEIbWWABrBv9QAAe8nWTN1cgy2HE%3D'),
     `签名没转义：${r.url}`,
@@ -250,7 +250,7 @@ test('`encodeUriComponent`：空格编成 `%20` 不是 `+`（钉钉签名对不�
   assert.equal(formUrlencode([['k', 'a b'], ['j', 'x&y']]), 'k=a%20b&j=x%26y');
 });
 
-// ══════════════════════════════ ⑩ 自定义模板 ══════════════════════════════
+// ⑩ 自定义模板
 
 test('⚠ 自定义模板：URL 与请求体的替换规则**不一样**', async () => {
   // URL：只替换**第一次**，值转义
@@ -289,7 +289,7 @@ test('自定义模板：没有 URL ⇒ 跳过；`data` 优先于 `body`；method
   assert.ok(g.ok && g.request.method === 'GET', 'method 要大写');
 });
 
-// ══════════════════════════════ 投递编排 ══════════════════════════════
+// 投递编排
 
 /** 一个假宿主：记录发出去的请求，按 URL 里的关键词决定成败。 */
 function fakeDeps(failOn: string[] = []) {
@@ -353,7 +353,7 @@ test('10 个渠道全配上 ⇒ 全发到（企业微信是两步 ⇒ 11 个请�
   assert.equal(smtps[0]!['subject'], '标题');
   assert.equal(smtps[0]!['text'], '正文');
   // HTTP 请求数 = 10 个渠道 − 邮件（走 smtp）+ 企业微信多一个换 token
-  //   = 9 + 1 = 10
+  // = 9 + 1 = 10
   assert.equal(sent.length, 10, sent.map((s) => s.url).join('\n'));
   assert.equal(configuredChannels(cfg).length, 10);
 });

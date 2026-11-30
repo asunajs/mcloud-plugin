@@ -1,10 +1,10 @@
 // H5 换票的**纯协议层**（`h5session.ts`）—— 逐条对着 `session.rs` 核。
 //
 // 守的是那四个"照直觉会写错"的地方（见 h5session.ts 文件头）：
-//   · `toSourceId` 是调用方参数，不是端常量
-//   · 页面 URL 的参数**次序与有无**逐页不同（`targetSourceId` 必须排在 `token` 之后）
-//   · 两套信封（① `code` 是字符串 `"0000"`、③ 是数字 `0`）
-//   · `auth.raw` 自带 `Basic ` 前缀 —— 再加一次就是 `Basic Basic …`
+// · `toSourceId` 是调用方参数，不是端常量
+// · 页面 URL 的参数**次序与有无**逐页不同（`targetSourceId` 必须排在 `token` 之后）
+// · 两套信封（① `code` 是字符串 `"0000"`、③ 是数字 `0`）
+// · `auth.raw` 自带 `Basic ` 前缀 —— 再加一次就是 `Basic Basic …`
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -111,15 +111,15 @@ test('② 解析：数字与字符串都认，但**保持字符串**形态', asy
 });
 
 test('③ 解析：数字 0 与字符串 "0000" 都算成功；失败样本**没有 success 字段**', async () => {
-  const a = parseJwtToken('{"code":0,"msg":"success","result":{"token":"JWT","mobile":"13800000000"}}');
+  const a = parseJwtToken('{"code":0,"msg":"success","result":{"token":"JWT","mobile":"13800013800"}}');
   assert.equal(a.ok, true);
   assert.equal(a.value!.jwt, 'JWT');
-  assert.equal(a.value!.mobile, '13800000000');
+  assert.equal(a.value!.mobile, '13800013800');
 
   const b = parseJwtToken('{"code":"0000","result":{"token":"JWT"}}');
   assert.equal(b.ok, true, '字符串形式的 0 也要认');
 
-  // ⚠ 实拍失败样本：没有 `success` 字段 ⇒ 判据不能只看 success
+  // 注意：实拍失败样本：没有 `success` 字段 ⇒ 判据不能只看 success
   const c = parseJwtToken('{"code":200050409,"msg":"token 已失效"}');
   assert.equal(c.ok, false);
   assert.match(c.error!, /200050409/);
@@ -171,7 +171,7 @@ test('凭据：不管用户怎么贴，都归一成能直接当请求头的形�
 });
 
 test('凭据：贴**明文** `pc:手机号:token|…` 会自动编成 Basic', async () => {
-  const plain = 'pc:13700137001:3ybfyHGZ|1|RCS|1796100727482|abc';
+  const plain = 'pc:19900000000:3ybfyHGZ|1|RCS|1796100727482|abc';
   const r = normalizeAuthorization(plain);
   assert.equal(r.ok, true);
   assert.equal(r.value, `Basic ${Buffer.from(plain, 'utf8').toString('base64')}`);
@@ -188,10 +188,10 @@ test('`h5Headers`：`jwttoken` 只在给了票时才加，且头名小写', asyn
   assert.equal(withJwt.jwtToken, undefined, '不能驼峰化');
 });
 test('口子给**空串**（= 用真上游）时 URL 仍然是绝对的 —— 2026-10-14 实机踩出来的洞', async () => {
-  // ⚠ 背景：`loadBaseUrl()` 用 `''` 表示"没配 ⇒ 用真上游"（界面也这么显示），
-  //   而构建函数原来写 `base ?? DEFAULT` —— `??` 只挡 `undefined`，空串一路穿到底
-  //   ⇒ 拼出**相对 URL**（`/user/querySpecTokenV2`）⇒ 宿主报 `missing uri scheme`，
-  //   **换票一步都发不出去**。e2e 里口子指着 mock，所以这个洞一直被挡着。
+  // 注意：背景：`loadBaseUrl()` 用 `''` 表示"没配 ⇒ 用真上游"（界面也这么显示），
+  // 而构建函数原来写 `base ?? DEFAULT` —— `??` 只挡 `undefined`，空串一路穿到底
+  // ⇒ 拼出**相对 URL**（`/user/querySpecTokenV2`）⇒ 宿主报 `missing uri scheme`，
+  // **换票一步都发不出去**。e2e 里口子指着 mock，所以这个洞一直被挡着。
   const sign = makeSign('0000000000000');
   const cases: Array<{ name: string; url: string }> = [
     { name: 'specToken', url: specTokenRequest(SIGN_IN_RECIPE, 'Basic x', '').url },

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # 跑完之后「趣玩AI 到底成了没」—— 一条命令给出结论，不用翻界面。
-#
+
 # 为什么单独一个脚本：那一族有三种结局（做完了 / 已上报但服务端没认 / 动作链断在某一段），
 # 而它们混在几十行日常日志里。判断要连着看：日志里的那几句 + 状态里的最后一份读数。
-#
+
 # 用法：
-#   ./scripts/check-playai.sh                       # 默认看 ~/panel-3030（本机实例，示例路径）
-#   ./scripts/check-playai.sh --data-dir /path/to/data --hours 24
-#
-# ⚠ 只**读**：查面板的 logs 表 + 插件的 state 文件，不发任何请求、不碰账号。
+# ./scripts/check-playai.sh # 默认看 ~/panel-3030（本机实例，示例路径）
+# ./scripts/check-playai.sh --data-dir /path/to/data --hours 24
+
+# 注意： 只**读**：查面板的 logs 表 + 插件的 state 文件，不发任何请求、不碰账号。
 set -uo pipefail
 
 DATA_DIR="${HOME}/panel-3030/data"

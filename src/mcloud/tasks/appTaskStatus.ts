@@ -2,23 +2,23 @@
 //
 // # 为什么需要它
 //
-// 2026-11-01 删掉三条旧任务（备份好礼 / 开启通知领AI豆 / 消息推送奖励）：
-// 新版 taskList 里这些事**由服务端自己记账**，我们既不用点也不用领（挣到的云朵进
+// 删掉三条旧任务（备份好礼 / 开启通知领AI豆 / 消息推送奖励）：
+// 新版 taskList 里这些事**由服务端自己记账**，插件既不用点也不用领（挣到的云朵进
 // `receiveList`，由「领取AI豆」那一步领走）。但**用户还是要知道它们现在什么状态**：
 // 通知开了几天、备份好礼是不是本月已经领过、分享攒到几份。
 //
-// 这些答案上游已经**替我们写好在一句话里**了 —— 任务条目上的 `buttonOutText`
+// 这些答案上游已经**替插件写好在一句话里**了 —— 任务条目上的 `buttonOutText`
 // 就是 App 上那个按钮的字（`开启中` / `去开启` / `下月再来` / `已完成`），
 // 配上 `buttonOutDay`/`buttonOutTotal`（29/31）与标题里的 `1/7` 进度。
 //
-// ⚠ 所以这里**不许自己造状态词**：读不到 `buttonOutText` 就跳过这一条
-//   （"没说"不等于"没做"，编一个「待办」上去就是另一种说谎）。
+// 注意：所以这里**不许自己造状态词**：读不到 `buttonOutText` 就跳过这一条
+// （"没说"不等于"没做"，编一个「待办」上去就是另一种说谎）。
 //
-// 判据对照（2026-11-01 真机实拍，三个号两种市场）：
-//   549  备份文件领好礼          buttonOutText=下月再来        ⇒ 本月已完成，下月再来
-//   551  连续31天开启云盘APP通知  buttonOutText=开启中 day=29 total=31 ⇒ 已开启 29/31 天
-//   1021 连续31天开启邮箱APP通知  buttonOutText=去开启 day=0    ⇒ 还没开启（去 App 打开）
-//   434  分享文件领好礼           buttonOutText=已完成 + name 里 1/7 ⇒ 已完成 1/7
+// 判据对照（2026-11-01 实际环境实拍，三个号两种市场）：
+// 549 备份文件领好礼 buttonOutText=下月再来 ⇒ 本月已完成，下月再来
+// 551 连续31天开启云盘APP通知 buttonOutText=开启中 day=29 total=31 ⇒ 已开启 29/31 天
+// 1021 连续31天开启邮箱APP通知 buttonOutText=去开启 day=0 ⇒ 还没开启（去 App 打开）
+// 434 分享文件领好礼 buttonOutText=已完成 + name 里 1/7 ⇒ 已完成 1/7
 
 import { readMatrix } from './appTaskMatrix.ts';
 import { STATE_TASK } from './appTask.ts';
@@ -41,8 +41,8 @@ export const STATUS_TASKS: readonly StatusSpec[] = [
 
 /** 标题里可能带标签（`分享文件领好礼<span id='share_title'>1/7</span>`）—— 去掉标签。 */
 function plainName(raw: string): string {
-  // ⚠ 先把**带内容的**标签整块去掉：`分享文件领好礼<span id='share_title'>1/7</span>`
-  //   里的 `1/7` 应该进"进度"，不该留在标题里（否则会念成「分享文件领好礼 1/7：已完成 1/7」）。
+  // 注意：先把**带内容的**标签整块去掉：`分享文件领好礼<span id='share_title'>1/7</span>`
+  // 里的 `1/7` 应该进"进度"，不该留在标题里（否则会念成「分享文件领好礼 1/7：已完成 1/7」）。
   return raw
     .replace(/<[^>]*>[^<]*<\/[^>]*>/g, ' ')
     .replace(/<[^>]*>/g, ' ')
@@ -68,9 +68,9 @@ export function describeStatus(item: MatrixItem, title?: string): string | undef
   let body: string;
   // 「攒够 N 个」那类（522）：`buttonOutText` 永远是「去完成」，
   // 真正的进度在 `process` 里 —— 实拍 67/100。分母从名字里的「满100个」取。
-  // ⚠ `process` 这一格**每条都有**（其它任务是 0）—— 所以不能"有就播"，
-  //   否则每条都变成「已累计 0」（现场：2026-11-02 自测打出来 5 条全是「已累计 0」）。
-  //   只有两种该播：名字里写着「满 N 个」（分母已知），或者**真的攒了**（> 0）。
+  // 注意：`process` 这一格**每条都有**（其它任务是 0）—— 所以不能"有就播"，
+  // 否则每条都变成「已累计 0」（故障现场： 本地验证打出来 5 条全是「已累计 0」）。
+  // 只有两种该播：名字里写着「满 N 个」（分母已知），或者**真的攒了**（> 0）。
   const proc = item.process;
   const cap = /满(\d+)/.exec(head)?.[1];
   const meaningful = proc !== undefined && Number.isFinite(proc) && (cap !== undefined || proc > 0);
@@ -91,7 +91,7 @@ export function describeStatus(item: MatrixItem, title?: string): string | undef
   } else if (/^(去完成|立即完成|去参与|立即参与)$/.test(btn)) {
     body = '还没做';
   } else {
-    // 认不出来就**照抄上游那句**：它的原话比我们编的准。
+    // 认不出来就**照抄上游那句**：它的原始文本比插件编的准。
     body = btn;
   }
   return `${head}：${body}`;
@@ -105,10 +105,11 @@ function pickBetter(a: MatrixItem, b: MatrixItem): MatrixItem {
 }
 
 /** 播报这几条。`backupOn === false` 时给 549 补一句"备份没开"（开关不在这条任务里）。 */
-/** 今天这一趟**动过**哪几条（`mcloud.apptask.state` 里的 `day`+`clicked`）。
- *
- *  用它把"每天只算一次"的那几条（434 分享）说清楚 —— 否则用户看到 `2/7` 停在原地，
- *  以为失败了，其实今天这一趟已经记过了。`undefined` = 没有今天的记录。 */
+/**
+ * 当天**动过**哪几条（`mcloud.apptask.state` 里的 `day`+`clicked`）。
+ * 用它把"每天只算一次"的那几条（434 分享）说清楚 —— 否则界面显示 `2/7` 停在原地，
+ * 以为失败了，其实当天已经记过了。`undefined` = 没有当天的记录。
+ */
 function touchedToday(store: { getState(k: string): string | null | undefined }, nowIso: string): number[] | undefined {
   const raw = store.getState(STATE_TASK);
   if (!raw) return undefined;
@@ -144,7 +145,7 @@ export function appTaskStatusLines(
     let line = describeStatus(item, spec.title);
     if (line === undefined) continue;
     // 434：`a/b` 的分子**每天最多 +1**，今天这趟已经动过 ⇒ 明说"今天记过了"，
-    // 免得用户对着不动的那一格以为失败（2026-11-02 现场）。
+    // 免得用户对着不动的那一格以为失败。
     if (spec.id === SHARE_TASK_ID && (touched ?? []).includes(SHARE_TASK_ID)) {
       line += '（今天已记过，每天只算一次）';
     }

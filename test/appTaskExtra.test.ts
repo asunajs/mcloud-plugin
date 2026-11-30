@@ -38,13 +38,13 @@ test('mailCode：只有 S_OK 算成', async () => {
 });
 
 test('queryUserToken：解出 account/token/userDomainId，并派生 AI 鉴权', async () => {
-  const account = desEncryptBase64('13800138000', '139_mail');
+  const account = desEncryptBase64('13800013800', '139_mail');
   const body = JSON.stringify({ var: { data: { data: { account, token: 'T', userDomainId: 'D' } } } });
   const t = parseQueryUserToken(body);
   assert.ok(t);
   const auth = deriveAiAuth(t!);
   assert.ok(auth);
-  assert.equal(auth!.phone, '13800138000');
+  assert.equal(auth!.phone, '13800013800');
   assert.equal(auth!.userDomainId, 'D');
   assert.match(auth!.authorization, /^Basic /);
   assert.equal(parseQueryUserToken('{}'), undefined);
@@ -58,8 +58,8 @@ test('SSE：收 flowResult.outContent，事件数为 0 视为没成', async () =
   const empty = parseSse('');
   assert.equal(empty.events, 0);
   assert.equal(empty.text, '');
-  // ⚠ 光有 events 没用：现场 2026-11-01 只印得出「events=1」，说不出为什么没内容。
-  //   信封里的 code/message 要留下来（Rust 的 `SseChat` 就是这么留的）。
+  // 注意：光有 events 没用：故障现场 只印得出「events=1」，说不出为什么没内容。
+  // 信封里的 code/message 要留下来（Rust 的 `SseChat` 就是这么留的）。
   const err = parseSse('data: {"code":"40000001","message":"内容审核未通过"}\n\n');
   assert.equal(err.events, 1);
   assert.equal(err.text, '');
@@ -74,8 +74,8 @@ test('parseMailSession：必须同时有 sid/rmkey', async () => {
 });
 
 test('PE 活跃上报（1004 发邮件后的那一枪）：头/体照参考实现', async () => {
-  // 现场 2026-11-01：光"发信 + 打卡"，1004 一直停在第 1 步；补上这一枪才翻 FINISH。
-  // 参考实现把体 gzip 了，我们发明文 —— 实测同一个口回 S_OK（见函数注释）。
+  // 故障现场：光"发信 + 打卡"，1004 一直停在第 1 步；补上这一枪才翻 FINISH。
+  // 参考实现把体 gzip 了，插件发明文 —— 验证同一个口回 S_OK（见函数注释）。
   const req = peActiveReportRequest({ sid: 'S1', rmkey: 'R1' }, 'CG1', Date.UTC(2026, 10, 1, 6, 30, 0));
   assert.equal(req.method, 'POST');
   assert.ok(req.url.startsWith('https://pesupport.mail.10086.cn/logreport/s?func=user:activeAction'));
@@ -89,8 +89,8 @@ test('PE 活跃上报（1004 发邮件后的那一枪）：头/体照参考实�
 });
 
 test('firstField：键是**单引号**也要认（1029 账单的 mid 就长这样）', async () => {
-  // 实测 `mbox:searchMessages`：{'code':'S_OK','var':[{'mid':"d4864e…",…}]}
-  // 只认 `"mid":"…"` 的话账单那条永远"取不到 mid"（2026-11-01 现场）。
+  // 验证 `mbox:searchMessages`：{'code':'S_OK','var':[{'mid':"d4864e…",…}]}
+  // 只认 `"mid":"…"` 的话账单那条永远"取不到 mid"。
   const body = "{'code':'S_OK','var':[{'mid':\"d4864e05ed3c2dcf00000001\",'fid':1}]}";
   assert.equal(firstField(body, 'mid'), 'd4864e05ed3c2dcf00000001');
   // 标准 JSON 与 XML 那两种老形状照旧

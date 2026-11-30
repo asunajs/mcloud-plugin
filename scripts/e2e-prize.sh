@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # 领奖链（待领取 → 点领取 → 短信验证码 → 领取）在**真面板 + mock 上游**里跑一遍。
-#
+
 # 用法：
-#   ./scripts/e2e-prize.sh <面板可执行文件> [端口]
-#
+# ./scripts/e2e-prize.sh <面板可执行文件> [端口]
+
 # 它验的是**这一条链**，不是「插件能加载」：
-#   ① mock 上游给一份待领取清单（2 件 flag=1、1 件 flag=2、1 件 flag=10）
-#   ② 面板里读一次 → 必须只出 2 件、`flag` 过滤对、手机号已脱敏
-#   ③ 点「领取」等价的那一枪 → 插件**自己解 JPEG 滑块**（答案 282）→ 发码
-#      ⚠ 这一步会真跑 `src/crypto/jpeg.ts` + 轮廓匹配；mock 会拒绝偏差 >15 的偏移
-#   ④ 提交 `MD5("123456")` → mock 翻 `flag` 为 2 → 列表少一件（命中缓存，不重打上游）
-#
-# ⚠ 全程只打 mock（127.0.0.1），**绝不碰真账号**；会话是假的、短信是 mock 的。
-# ⚠ 面板要允许回环出站（`HOST_API_ALLOW_PRIVATE=1`）—— 否则会回「SSRF 防护拒绝」。
-# ⚠ 这一条链会往**账号绑定的手机**发真短信；这里发的是 mock 的"验证码"，不会真发。
+# ① mock 上游给一份待领取清单（2 件 flag=1、1 件 flag=2、1 件 flag=10）
+# ② 面板里读一次 → 必须只出 2 件、`flag` 过滤对、手机号已脱敏
+# ③ 点「领取」等价的那一枪 → 插件**自己解 JPEG 滑块**（答案 282）→ 发码
+# 注意： 这一步会真跑 `src/crypto/jpeg.ts` + 轮廓匹配；mock 会拒绝偏差 >15 的偏移
+# ④ 提交 `MD5("123456")` → mock 翻 `flag` 为 2 → 列表少一件（命中缓存，不重打上游）
+
+# 注意： 全程只打 mock（127.0.0.1），**绝不碰真账号**；会话是假的、短信是 mock 的。
+# 注意： 面板要允许回环出站（`HOST_API_ALLOW_PRIVATE=1`）—— 否则会回「SSRF 防护拒绝」。
+# 注意： 这一条链会往**账号绑定的手机**发真短信；这里发的是 mock 的"验证码"，不会真发。
 
 set -euo pipefail
 
@@ -32,7 +32,7 @@ B="http://127.0.0.1:$PANEL_PORT"
 
 cleanup() {
   if [ "${E2E_KEEP:-1}" = "0" ]; then
-    # ⚠ 不能写 `kill ${PID:-0}` —— 变量没设时 `kill 0` 会杀掉**整个进程组**
+ # 注意： 不能写 `kill ${PID:-0}` —— 变量没设时 `kill 0` 会杀掉**整个进程组**
     if [ -n "$PANEL_PID" ]; then
       kill "$PANEL_PID" 2>/dev/null || true
       sleep 0.2
@@ -43,8 +43,8 @@ cleanup() {
       sleep 0.2
       kill -9 "$MOCK_PID" 2>/dev/null || true
     fi
-    # ⚠ 本机的 `node` 是 Volta 的 shim：`$!` 拿到的是 shim，真进程是它的子进程
-    #   （shim 退出后子进程被 init 收养）。所以再按**端口**收一次尾。
+ # 注意： 本机的 `node` 是 Volta 的 shim：`$!` 拿到的是 shim，真进程是它的子进程
+ # （shim 退出后子进程被 init 收养）。所以再按**端口**收一次尾。
     if command -v lsof >/dev/null 2>&1; then
       for port in "$PANEL_PORT" "$MOCK_PORT"; do
         pids=$(lsof -ti "tcp:$port" -sTCP:LISTEN 2>/dev/null || true)
@@ -107,8 +107,8 @@ done
 echo "③ 指向 mock + 加一个假账号 + 导入假会话（带 deviceId）"
 curl -fsS "${W[@]}" -X POST -d "{\"baseUrl\":\"http://127.0.0.1:$MOCK_PORT\"}" \
   "$B/plugins/mcloud/api/config" > /dev/null
-# ⚠ 必须**先有账号**：领奖是按账号读的（没有账号时界面会说"还没选账号"）。
-#   凭据是 `Basic base64("mobile:15900000000:token")` —— mock 不校验，只用来建号。
+# 注意： 必须**先有账号**：领奖是按账号读的（没有账号时界面会说"还没选账号"）。
+# 凭据是 `Basic base64("mobile:13800013800:token")` —— mock 不校验，只用来建号。
 curl -fsS "${W[@]}" -X POST \
   -d '{"op":"add","auth":"Basic bW9iaWxlOjE1OTAwMDAwMDAwOnRva2Vu"}' \
   "$B/plugins/mcloud/api/accounts" > "$TMP/accounts.json"
@@ -142,7 +142,7 @@ assert '0.41元支付宝话费红包' in names, names
 # flag=2 / flag=10 不许进来
 assert '已经领过的会员月卡' not in names and '不知道哪一档（flag=10）' not in names, names
 for x in d['items']:
-    # ⚠ 判据是"**没有完整号码**"，不是"必须四个星"：上游自己的掩码是 `138***8000`（三个星），
+    #  判据是"**没有完整号码**"，不是"必须四个星"：上游自己的掩码是 `138****3800`（三个星），
     #   而 `maskPhoneLike` 对"已经带 `*` 的值"**原样保留**（再掩一次只会更难看）。
     #   原来这里写 `'****' in phone` ⇒ 对着真实形状永远红（2026-11-26 现场）。
     ph = x.get('phone') or ''

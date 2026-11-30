@@ -35,13 +35,12 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
           pool: readPoolSummary(liveStore(deps), localStamp(Date.parse(deps.now())), Date.parse(deps.now())),
           // 直播日程（门）：只读探针的读数 —— 门开没开、看到几间房、「下一场」在 pool 里
           gate: readGateReading(liveStore(deps)),
-          // 听弹幕（第二十三轮）：窗口里的过程事实 —— 收到几帧、几条弹幕、哪几条口令
           listen: {
             reading: loadListenState(liveStore(deps)),
             line: listenReadingLine(loadListenState(liveStore(deps))),
           },
           // 直播自动定时（mcloud 的 `live_auto`）：**下一次几点醒**。
-          // 它只有读数、没有动作 —— 定时器算时刻，听弹幕那条链到点才动。
+          // 它只有读数、没有动作 —— 定时器算时刻，听弹幕该链路到点才动。
           auto: (() => {
             const nowMs = Date.parse(deps.now());
             const plan = loadWakePlan(liveStore(deps));
@@ -74,7 +73,7 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
     },
 
 {
-      // **只读探针**：一枪 `user/info`，回答"这一族能不能通"（不记账、不写状态）。
+      // **只读探针**：一枪 `user/info`，回答"该协议族能不能通"（不记账、不写状态）。
       // 没有它，"验请求头"得先有真口令，而口令只在直播那一小时有效。
       path: `${base}/live/draw/probe`,
       method: 'POST',
@@ -158,15 +157,15 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
 
 {
       // 听弹幕推进一步（界面上的「听一拍」/ e2e 用）。
-      // ⚠ 与门那个 step 口子同样的形状（`done` + `note` + `reading`），
-      //   因为它们是**同一类**东西：一个按步骤推进的只读探针。
+      // 注意：与门那个 step 口子同样的形状（`done` + `note` + `reading`），
+      // 因为它们是**同一类**东西：一个按步骤推进的只读探针。
       path: `${base}/live/listen/step`,
       method: 'POST',
       handler: async () => {
         const st0 = loadListenState(liveStore(deps));
         if (deps.ws === undefined) {
-          // ⚠ 宿主没有长连接能力时**明确说不**，而不是走到一半才发现
-          //   （Python / Node 适配器都是"函数存在、调用时抛"）。
+          // 注意：宿主没有长连接能力时**明确说不**，而不是走到一半才发现
+          // （Python / Node 适配器都是"函数存在、调用时抛"）。
           return json(503, { error: '宿主没有长连接能力（ws_*）—— 这一族只有嵌入式 JS 宿主有' });
         }
         const out = await runLiveListen({
@@ -193,8 +192,8 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
 {
       // 调试口：原样返回小红书那个页面的 body。只读、无凭据；
       // 用户要核对“到底请求到了什么”时，不能只给字符数。
-      // ⚠ 它**每次都现发一次请求**（不是读上次的缓存）—— 所以每点一次就是一次真实流量，
-      //   没有缓存也没有节流。界面上没有入口，只能手敲 URL（2026-11-26 实测 269KB/次）。
+      // 注意：它**每次都现发一次请求**（不是读上次的缓存）—— 所以每点一次就是一次真实流量，
+      // 没有缓存也没有节流。界面上没有入口，只能手敲 URL。
       path: `${base}/live/raw`,
       method: 'GET',
       handler: async () => {
@@ -240,7 +239,7 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
         }
         const r = saveLiveCodes(liveStore(deps), raw, deps.now());
         if (!r.ok) return json(400, { error: r.error ?? '解不出口令' });
-        // ⚠ 口令不是账号凭据（它是**共享资源**，谁拿到都能用），所以这里如实回显
+        // 注意：口令不是账号凭据（它是**共享资源**，谁拿到都能用），所以这里如实回显
         deps.log(`直播口令：存了 ${r.codes.length} 条（${r.how}）`);
         return json(200, {
           saved: r.codes.length,
@@ -252,7 +251,7 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
     },
 
     {
-      // **这一趟直播走到哪了**。出问题时第一眼看这里：
+      // **本次运行直播走到哪了**。出问题时第一眼看这里：
       // 每条一步（collect/查开播 · collect/小红书主页口令 · collect/verify · account · done），
       // 带时刻、成没成、一句话、耗时。环里永远是最近那一趟（见 mcloud/liveTrace.ts）。
       path: `${base}/live/trace`,

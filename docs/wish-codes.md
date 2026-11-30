@@ -5,9 +5,8 @@
 
 实现：`src/mcloud/tasks/wishCodes.ts`（写）· `src/mcloud/tasks/cloudActs.ts`（读，5 个只读端点里含许愿主页与奖品列表）
 
----
 
-## 0. 证据来源（2026-11-27 真号实测）
+## 0. 证据来源（2026-11-27 真号验证）
 
 | 结论 | 怎么验的 |
 |---|---|
@@ -17,7 +16,6 @@
 | 豆换码真扣豆 | 余额 `10843 → 10543`、已换 `0 → 1`、剩余 `9 → 8`、码 `11 → 12` |
 | `luckybag` 全族已下线 | `task/list` / `bag/list` / `isNewUser` / `blindbox` 逐个试过，全 404 |
 
----
 
 ## 1. 端点
 
@@ -42,16 +40,15 @@ GET  /ycloud/makewish/drawing/history              开奖记录
 ```js
 // 页面 JS 原样
 getTaskList({ platform, appVersion, channel })
-// platform: 'ios' | 'android' | 'harmony'（按 UA 判，我们固定 android）
+// platform: 'ios' | 'android' | 'harmony'（按 UA 判，插件固定 android）
 // channel:  'app' | 'out'
 ```
 
-⚠ 少了它们 `task/list` 回 **404**（nginx 那种 HTML），`auto-advance` / `page/click` 同理。
-**这类 404 要怀疑参数不全，别急着说接口不存在** —— 我第一版就误判了。
+注意：少了它们 `task/list` 回 **404**（nginx 那种 HTML），`auto-advance` / `page/click` 同理。
+**这类 404 要怀疑参数不全，别急着说接口不存在** —— 早期实现就误判了。
 
----
 
-## 2. 任务表：上游自己标了"能不能替你做"
+## 2. 任务表：上游自己标了"能不能替用户做"
 
 `task/list` 的 `result.tasks[]` 每条带：
 
@@ -67,13 +64,12 @@ getTaskList({ platform, appVersion, channel })
 
 | 类别 | 任务 | 插件做不做 |
 |---|---|---|
-| `autoAdvanceable` | `DAILY_CHECKIN`（每日打卡） | ✅ 做 |
-| `clickAdvance` | `CLOUD_SIGN_IN`（云朵签到）、`PC_UPLOAD`（PC上传） | ✅ 做 |
+| `autoAdvanceable` | `DAILY_CHECKIN`（每日打卡） | 通过 做 |
+| `clickAdvance` | `CLOUD_SIGN_IN`（云朵签到）、`PC_UPLOAD`（PC上传） | 通过 做 |
 | 已完成 | `ENABLE_NOTIFICATION_V2` / `BACKUP_FILE_V2` / `UPLOAD_20` / `AI_LINGXI` / `CREATE_NOTE` | 已 `FINISH` |
-| 要进工具 | `AI_ERASE` / `AI_AVATAR` / `AI_SNAPSHOT` | ❌ 见 §5 |
+| 要进工具 | `AI_ERASE` / `AI_AVATAR` / `AI_SNAPSHOT` | 未通过 见 §5 |
 | 要真人 | `SHARE_ACTIVITY`（邀好友）、`CLOUD_EXCHANGE` | 分享不做；豆换码**默认关** |
 
----
 
 ## 3. 豆换码：缺省关（花的是用户的豆）
 
@@ -89,29 +85,28 @@ POST /ycloud/makewish/task/cloud-exchange   body: {platform,appVersion,channel}
 - 开了也只换**一张**（不循环换到没豆 —— 那会把用户的豆一次花光）；
 - 三道边界都如实说：次数用完 / 豆不够 / 上游拒绝。
 
----
 
 ## 4. 状态与界面
 
 - 快照：`mcloud.wish.reading` = `{at, ok, line}`（每趟跑完落一份）；
 - `/readings` 的 `wish` 字段给界面：`{at, ok, line, exchangeEnabled}`；
 - 数据页那张卡**只显示上次跑到的**，进页面不发请求（与趣玩AI 同一口径）；
-- ⚠ 「还没领过」与「上次没领成」必须分开：`at === ''` 时说前者。
+- 注意：「还没领过」与「上次没领成」必须分开：`at === ''` 时说前者。
 
----
 
-## 5. 做不了的那几条（**别当成"再抓一轮包就能做"**）
+## 5. 未接入任务与边界
 
 ### ① 三条要进 AI 工具的（`AI_ERASE` / `AI_AVATAR` / `AI_SNAPSHOT`）
 
 它们的 `button.link` 是 `https://yun.139.com/aiTools/#/xxx?token=#ssoToken#` —— 与趣玩AI
-那 9 件**是同一批 H5 工具**。2026-11-27 把那个 bundle 拆开看过，接口全在手里
-（`createUploadTask` / `getLastTaskRecordStatus` / AES 加密 / 各 module 的 `appKey`），
-**但登录链过不去**：要 `auth-rebuild/permission/v1.0/login`（`mcloud-client: 10805` +
-`mcloud-skey` + 短信验证码）。拿我们的 `jwttoken` 去换，回 **`05050009 非法的token！`**。
+那 9 件属于同一批 H5 工具。2026-11-27 的 bundle 静态分析已确认
+`createUploadTask`、`getLastTaskRecordStatus`、AES 加密与各 module 的 `appKey`，
+但 H5 登录链要求 `auth-rebuild/permission/v1.0/login`、`mcloud-client: 10805`、
+`mcloud-skey` 与短信验证码。使用仓库 `jwttoken` 交换会返回 `05050009 非法的token！`。
 
-详细判据见 [`play-ai.md`](play-ai.md)「会做的五件」那一节 —— 结论一样：
-**要接它们等于把图片工具本身复刻一遍**。
+趣玩 AI 已对其中 8 件实现直接算法接口；本活动未复用这些动作。详细边界见
+[`play-ai.md`](play-ai.md)「图片工具接口边界」：直接接口请求成功也不等于任务完成，
+仍须满足上游任务判据。
 
 ### ② `SHARE_ACTIVITY`
 
@@ -120,18 +115,17 @@ POST /ycloud/makewish/task/cloud-exchange   body: {platform,appVersion,channel}
 ### ③ 没许愿的号
 
 `viewAvailability: DISABLED`，两条 `page/click` 都回「**心愿记录不存在，请先许愿**」。
-⚠ 这**不是失败**，是用户还没参加活动 —— 插件如实说那句，不标红（标红会让人以为坏了）。
+注意：这**不是失败**，是用户还没参加活动 —— 插件如实说那句，不标红（标红会让人以为坏了）。
 
----
 
-## 6. 怎么自己验
+## 6. 验证方法
 
 ```bash
-# 只跑许愿码那一族（一个号）
+# 许愿码随日常执行，没有独立的 --only 族 id；以下为单账号日常运行
 MCLOUD_DATA_DIR=~/panel-3030/data/plugin-data/mcloud \
   node dist/standalone/mcloud-sign.mjs \
   --config ~/panel-3030/data/plugin-data/mcloud/config.json \
-  --account <账号 id> --only wishCodes --force
+  --account <账号 id> --force
 ```
 
 判读：
@@ -143,5 +137,5 @@ MCLOUD_DATA_DIR=~/panel-3030/data/plugin-data/mcloud \
 | `这个号还没参加许愿活动` | 没许愿，去 App 里许一次 |
 | `豆换码(-300豆)` | 换了一张（要先开那个开关） |
 
-⚠ `--only` 用的是**族 id**，许愿码这一族目前挂在日常的第 ⑫ 步，**没有独立的开关 id**
-（它跟着日常跑）。要单独测就 `--only playAI` 之外的那趟完整跑，或直接看日志。
+`--only` 只接受日常子任务开关中的族 id。许愿码挂在日常第 ⑫ 步，没有独立开关 id，
+因此验证时运行单账号日常并筛选许愿码相关日志。

@@ -22,14 +22,14 @@
 // # 没有做的（如实写出来，不假装）
 //
 // - 数字 / 字母数字 / 汉字模式（只做字节模式；URL 用字节模式是对的）
-// - 版本 11+（需要更大的 RS 块表，而我们用不到）
+// - 版本 11+（需要更大的 RS 块表，而插件用不到）
 // - 结构化追加
 //
 // 这些都不是"以后再补"，而是**按需**：载荷变了再补，现在补等于写没有测试的代码。
 
 import { utf8 } from './bytes.ts';
 
-// ══════════════════════════════ GF(256) 与 Reed-Solomon ══════════════════════════════
+// GF(256) 与 Reed-Solomon
 
 /** GF(2^8) 的乘法（本原多项式 0x11d —— **不是** AES 的 0x11b）。 */
 function gfMul(a: number, b: number): number {
@@ -45,24 +45,25 @@ function gfMul(a: number, b: number): number {
   return r & 0xff;
 }
 
-/** `α^i`（GF(2^8)，本原多项式 0x11d）。
- *
- *  ⚠ 这里**不能**图省事写 `Math.pow(2, i) & 0xff`：`i ≥ 8` 时 `2^i` 已经超出
- *  8 位，与 `0xff` 相与得 **0**，于是 `α^8 … α^(n-1)` 全变成 0 ——
- *  生成多项式退化成"多带一个 x 因子"，算出来的纠错码字整段是错的。
- *
- *  它的表现不是报错、也不是"看着不像二维码"，而是**手机扫不出来**：
- *  只影响纠错码字个数 > 8 的版本（v1 是 7 个，所以 v1 恰好是对的 ——
- *  这也是它能骗过"肉眼看着像"和"自己往返自洽"的原因，见 `docs/findings.md` F-068）。 */
+/**
+ * `α^i`（GF(2^8)，本原多项式 0x11d）。
+ * 注意：这里**不能**图省事写 `Math.pow(2, i) & 0xff`：`i ≥ 8` 时 `2^i` 已经超出
+ * 8 位，与 `0xff` 相与得 **0**，于是 `α^8 … α^(n-1)` 全变成 0 ——
+ * 生成多项式退化成"多带一个 x 因子"，算出来的纠错码字整段是错的。
+ * 它的表现不是报错、也不是"看着不像二维码"，而是**手机扫不出来**：
+ * 只影响纠错码字个数 > 8 的版本（v1 是 7 个，所以 v1 恰好是对的 ——
+ * 这也是它能骗过"肉眼看着像"和"自己往返自洽"的原因，见 `docs/findings.md` F-068）。
+ */
 function gfExp(i: number): number {
   let r = 1;
   for (let k = 0; k < i; k += 1) r = gfMul(r, 2);
   return r;
 }
 
-/** 生成多项式 `(x-α^0)(x-α^1)…(x-α^(n-1))`，系数从最高次到常数项。
- *
- *  导出是给测试用的：它的 α 指数要逐项对上规范 Annex A 公布的那张表。 */
+/**
+ * 生成多项式 `(x-α^0)(x-α^1)…(x-α^(n-1))`，系数从最高次到常数项。
+ * 导出是给测试用的：它的 α 指数要逐项对上规范 Annex A 公布的那张表。
+ */
 export function rsGenerator(n: number): number[] {
   let poly = [1];
   for (let i = 0; i < n; i += 1) {
@@ -90,12 +91,13 @@ function rsEncode(data: number[], n: number): number[] {
   return out;
 }
 
-// ══════════════════════════════ 容量表 ══════════════════════════════
+// 容量表
 
-/** 版本 1–10 在纠错级 L 下的块结构。
- *
- *  `blocks` 是 `[块数, 每块数据码字数]` 的列表 —— 分组是因为版本 10 是
- *  "2 组 68 + 2 组 69"这种形态，用一个"每块数据数"表示不了。 */
+/**
+ * 版本 1–10 在纠错级 L 下的块结构。
+ * `blocks` 是 `[块数, 每块数据码字数]` 的列表 —— 分组是因为版本 10 是
+ * "2 组 68 + 2 组 69"这种形态，用一个"每块数据数"表示不了。
+ */
 const CAPACITY: Record<number, { data: number; ecc: number; blocks: [number, number][]; align: number[] }> = {
   1: { data: 19, ecc: 7, blocks: [[1, 19]], align: [] },
   2: { data: 34, ecc: 10, blocks: [[1, 34]], align: [6, 18] },
@@ -120,7 +122,7 @@ export function byteCapacity(version: number): number {
   return cap.data - Math.ceil(overhead / 8);
 }
 
-// ══════════════════════════════ 数据编码 ══════════════════════════════
+// 数据编码
 
 /** 一个按 bit 追加的缓冲。 */
 class BitBuffer {
@@ -186,7 +188,7 @@ function encodeData(bytes: number[], version: number): number[] {
   return out;
 }
 
-// ══════════════════════════════ 矩阵 ══════════════════════════════
+// 矩阵
 
 /** 一个布尔矩阵：`true` = 深色。 */
 export interface QrMatrix {
@@ -194,11 +196,12 @@ export interface QrMatrix {
   size: number;
   /** 行主序，长度 `size * size`。 */
   dark: boolean[];
-  /** 功能图案占的格（定位/校正/定时/格式/版本）—— 这些格**不承载数据**。
-   *
-   *  导出它有两个用处：渲染时可以跳过（我们不用），以及**测试里能把码解回来**
-   *  （见 `test/qr.test.ts`）—— "编码对不对"最有力的验法是"解回来是不是原文"，
-   *  而那需要知道哪些格是数据。 */
+  /**
+ * 功能图案占的格（定位/校正/定时/格式/版本）—— 这些格**不承载数据**。
+ * 导出它有两个用处：渲染时可以跳过（插件不用），以及**测试里能把码解回来**
+ * （见 `test/qr.test.ts`）—— "编码对不对"最有力的验法是"解回来是不是原文"，
+ * 而那需要知道哪些格是数据。
+ */
   reserved: boolean[];
   /** 选中的掩码编号（0–7）。 */
   mask: number;
@@ -212,9 +215,10 @@ const VERSION_INFO: Record<number, number> = {
   10: 0x0a4d3,
 };
 
-/** 格式信息（纠错级 L + 掩码 m）：`(0b01 << 3 | m)` 过 BCH(15,5) 再异或 0x5412。
- *
- *  纠错级的两位：L=01，M=00，Q=11，H=10。 */
+/**
+ * 格式信息（纠错级 L + 掩码 m）：`(0b01 << 3 | m)` 过 BCH(15,5) 再异或 0x5412。
+ * 纠错级的两位：L=01，M=00，Q=11，H=10。
+ */
 const FORMAT_INFO: number[] = (() => {
   const out: number[] = [];
   for (let mask = 0; mask < 8; mask += 1) {
@@ -404,9 +408,8 @@ function penalty(m: boolean[], size: number): number {
   }
 
   // 规则 3：`10111010000` / `00001011101` 形态
-  // ⚠ 两条图案**各自**逐位比较。写成"一条 break 掉再试另一条"是错的：
-  //   `break` 会跳出去，于是第二条永远只比较第 0 位 —— 那等于把这条规则废掉，
-  //   而它废掉的表现是"掩码选得不是最优"，不是报错（很难发现）。
+  // 注意：两条图案**各自**逐位比较。写成"一条 break 掉再试另一条"是错的：
+  // `break` 会跳出去，于是第二条永远只比较第 0 位 —— 那等于把这条规则废掉，
   const patA = [true, false, true, true, true, false, true, false, false, false, false];
   const patB = [false, false, false, false, true, false, true, true, true, false, true];
   const match = (get: (i: number) => boolean, start: number): boolean => {
@@ -435,14 +438,15 @@ function penalty(m: boolean[], size: number): number {
   return score;
 }
 
-/** 格式信息**第一份**（左上角那条 L 形）的坐标，`[列, 行]`，第 i 项放第 i 位
- *  （位序 LSB 优先）。
- *
- *  ⚠ 这张表不能"按对称自己推"：位 0–5 在**第 8 列向下**（行 0→5），位 9–14 在
- *  **第 8 行向左**（列 5→0）。写反（把行 8 当列 8 用）得到的是**转置**过的格式信息：
- *  编码器自己读自己永远是对的（测试里那个解码器要是照抄同一套坐标也一样过），
- *  但任何真实读码器读到的掩码号与纠错级都是错的 ⇒ 整张码解不出来。
- *  坐标取自规范（同 ZXing `MatrixUtil.TYPE_INFO_COORDS`）。 */
+/**
+ * 格式信息**第一份**（左上角那条 L 形）的坐标，`[列, 行]`，第 i 项放第 i 位
+ * （位序 LSB 优先）。
+ * 注意：这张表不能"按对称自己推"：位 0–5 在**第 8 列向下**（行 0→5），位 9–14 在
+ * **第 8 行向左**（列 5→0）。写反（把行 8 当列 8 用）得到的是**转置**过的格式信息：
+ * 编码器自己读自己永远是对的（测试里那个解码器要是照抄同一套坐标也一样过），
+ * 但任何真实读码器读到的掩码号与纠错级都是错的 ⇒ 整张码解不出来。
+ * 坐标取自规范（同 ZXing `MatrixUtil.TYPE_INFO_COORDS`）。
+ */
 const FORMAT_COORDS: readonly [number, number][] = [
   [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
   [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
@@ -465,8 +469,8 @@ function placeFormat(dark: boolean[], size: number, mask: number): void {
 
 /** 编码：载荷 → 矩阵。 */
 export function encodeQr(payload: string): QrMatrix {
-  // ⚠ 用本仓的 `utf8`，**不是** `TextEncoder` —— 插件沙箱里没有后者
-  //   （用它的表现是运行时 `TextEncoder is not defined`）
+  // 注意：用仓库的 `utf8`，**不是** `TextEncoder` —— 插件沙箱里没有后者
+  // （用它的表现是运行时 `TextEncoder is not defined`）
   const bytes = Array.from(utf8(payload));
   const version = chooseVersion(bytes.length);
   const codewords = encodeData(bytes, version);
@@ -483,7 +487,7 @@ export function encodeQr(payload: string): QrMatrix {
         if (MASKS[mask]!(r, c)) m[r * size + c] = !m[r * size + c];
       }
     }
-    // ⚠ 格式信息**不参与掩码**，所以要在掩码之后再写
+    // 注意：格式信息**不参与掩码**，所以要在掩码之后再写
     placeFormat(m, size, mask);
     const score = penalty(m, size);
     if (best === null || score < best.score) best = { dark: m, score, mask };
@@ -492,10 +496,11 @@ export function encodeQr(payload: string): QrMatrix {
   return { version, size, dark: best!.dark, reserved: base.reserved, mask: best!.mask };
 }
 
-/** 渲染成 SVG（含 4 模块静默区）。
- *
- *  ⚠ 静默区**不能省**：少了它，深色主题下码的边缘会和背景糊在一起，
- *  扫码成功率明显下降。 */
+/**
+ * 渲染成 SVG（含 4 模块静默区）。
+ * 注意：静默区**不能省**：少了它，深色主题下码的边缘会和背景糊在一起，
+ * 扫码成功率明显下降。
+ */
 export function qrSvg(payload: string, opts: { quiet?: number; scale?: number } = {}): string {
   const quiet = opts.quiet ?? 4;
   const scale = opts.scale ?? 6;

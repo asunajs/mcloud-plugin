@@ -1,6 +1,6 @@
 // 旧 `asign.json` → 统一配置文件（`config:import`）。
 //
-// 用户口径：旧配置「可以使用命令/导出的函数调用，迁移到新的文件」。所以这里既测
+// 旧配置「可以使用命令/导出的函数调用，迁移到新的文件」。所以这里既测
 // 导出的函数（`importLegacyConfig`），也测命令行那条路（`runConfigImport` 从 argv 取参）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import { importLegacyConfig, argvValue, runConfigImport } from '../src/standalon
 import { loadConfig } from '../src/standalone/config.ts';
 import { SCHEMA_VERSION } from '../src/store/userConfigKeys.ts';
 
-const AUTH = 'Basic ' + Buffer.from('pc:13800138000:' + 'x'.repeat(201)).toString('base64');
+const AUTH = 'Basic ' + Buffer.from('pc:13800013800:' + 'x'.repeat(201)).toString('base64');
 
 function legacyAsign(): string {
   const dir = mkdtempSync(join(tmpdir(), 'mcloud-import-'));
@@ -51,7 +51,7 @@ test('导入：账号进 shared.json，CLI 旋钮进 config.json', async () => {
   const shared = JSON.parse(readFileSync(join(storeDir, 'shared.json'), 'utf8')) as Record<string, string>;
   const accounts = JSON.parse(shared['mcloud.accounts']!) as { id: string }[];
   assert.equal(accounts.length, 1);
-  assert.equal(accounts[0]!.id, '13800138000');
+  assert.equal(accounts[0]!.id, '13800013800');
 });
 
 test('导入：幂等（第二次不重复建号、不重复写）', async () => {

@@ -5,10 +5,10 @@
 // P3 把端口整体改成 Promise 之后，这层桥就没有理由了：CLI 跑在 Node 上，
 // `fetch` 本来就是异步的。所以 worker、SharedArrayBuffer、临时文件全删。
 //
-// 保留下来的两个细节（都是踩过的）：
-//   · body 的编码要按**内容**判：全是 `\u0000-\u00ff` 说明是二进制（latin1 承载），
-//     否则是 JSON（UTF-8）。一律 UTF-8 会把上传字节改写坏。
-//   · 响应 body 只留前 1 MiB：CLI 的用法都是读 JSON，几 MB 的页面只会占内存。
+// 保留下来的两个细节（都是已知问题的）：
+// · body 的编码要按**内容**判：全是 `\u0000-\u00ff` 说明是二进制（latin1 承载），
+// 否则是 JSON（UTF-8）。一律 UTF-8 会把上传字节改写坏。
+// · 响应 body 只留前 1 MiB：CLI 的用法都是读 JSON，几 MB 的页面只会占内存。
 
 import type { FetchError, FetchOptions, FetchResult } from '../ports/io.ts';
 import type { HttpConfig } from './config.ts';
@@ -56,8 +56,8 @@ export function makeNodeFetcher(
     if (options.body !== undefined && method !== 'GET' && method !== 'HEAD') {
       init.body = bodyBuffer(options.body);
     }
-    // ⚠ 自签证书：`fetch` 没有"只对这一次跳过校验"的口子，只能整个进程关掉校验。
-    //   CLI 是**一次性进程**（跑完就退），所以这个全局开关不会溢出到别处。
+    // 注意：自签证书：`fetch` 没有"只对这一次跳过校验"的口子，只能整个进程关掉校验。
+    // CLI 是**一次性进程**（跑完就退），所以这个全局开关不会溢出到别处。
     if (cfg.insecure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
     try {
       const res = await fetch(url, init);

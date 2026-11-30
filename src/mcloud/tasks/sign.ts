@@ -30,6 +30,14 @@ export async function runSign(deps: TaskDeps): Promise<TaskOutcome> {
       query: deviceId ? `client=app&deviceId=${encodeURIComponent(deviceId)}` : 'client=app',
       isDeviceId: !!deviceId,
       stateKey: STATE_SIGN,
+      // 签到幂等：票失效时换一张再发一次，用户无感。
+      replayOnAuthError: true,
+      retryRequest: (fresh) => ({
+        query: fresh.deviceId
+          ? `client=app&deviceId=${encodeURIComponent(fresh.deviceId)}`
+          : 'client=app',
+        isDeviceId: !!fresh.deviceId,
+      }),
     },
     (env) => {
       const r = (env.result ?? {}) as { todaySignIn?: unknown; signInPoints?: unknown };

@@ -1,32 +1,28 @@
 // aiTools（`ai.yun.139.com`）—— 趣玩AI 里那 9 件 **H5 工具任务**的接口。
 //
-// ⚠ 这是**另一个子系统**，和 `funai`（`m.mcloud.139.com/ycloud/funai/*`）不是一套：
-//   · `funai` 管"任务清单 / 是否完成"（`page/getmodule` 的 `isComplete`）；
-//   · `aiTools` 管"真的把那张图生成出来"。
-//   两边通过 **taskId** 对上（`getmodule` 的 `id` = 这边的 `command` / `algorithmCode`）。
+// 注意：这是**另一个子系统**，和 `funai`（`m.mcloud.139.com/ycloud/funai/*`）不是一套：
+// · `funai` 管"任务清单 / 是否完成"（`page/getmodule` 的 `isComplete`）；
+// · `aiTools` 管"真的把那张图生成出来"。
+// 两边通过 **taskId** 对上（`getmodule` 的 `id` = 这边的 `command` / `algorithmCode`）。
 //
-// ═══════════════════════════════════════════════════════════════════════
 // 鉴权：**不用自己带**
-// ═══════════════════════════════════════════════════════════════════════
 //
 // 这些接口在 `ai.yun.139.com`，属于 `*.yun.139.com` 族 ⇒ 传输层的
 // `authorizeRequest`（`cloudUpload.ts`，`AUTH_DOMAINS` 含 `yun.139.com`）
 // 会自动注入 `Authorization: <mcloud.h5.auth>`。
 //
-// ⚠ 2026-11-27 踩过：手写 `fetch` 去试这个头，绕过了自己的传输层，
-//   试了 `jwttoken` / `ssoToken` / `Bearer` / 不带 —— 全回 `01000002 鉴权失败`，
-//   白折腾半天。**验票一律走本仓 `Transport`。**
-//   选票口径：`docs/auth-families.md` §5。
+// 注意： 已知问题：手写 `fetch` 去试这个头，绕过了自己的传输层，
+// 试了 `jwttoken` / `ssoToken` / `Bearer` / 不带 —— 全回 `01000002 鉴权失败`，
+// 白折腾半天。**验票一律走仓库 `Transport`。**
+// 选票口径：`docs/auth-families.md` §5。
 //
-// ═══════════════════════════════════════════════════════════════════════
 // 状态机（四步）
-// ═══════════════════════════════════════════════════════════════════════
 //
 // ```text
-// ① 生成  POST /api/image/<后缀>       → data.taskId（19 位数字串）
-// ② 轮询  POST /api/outer/async/task/result {"taskId"} → data.status 1 → 2 → 3
-// ③ 完成  status === 3（progress 100）→ resultList[0].fileUrlList[0] 是签名 URL（24h）
-// ④ 翻位  回读 funai 的 page/getmodule → 那条任务 isComplete 变 1
+// ① 生成 POST /api/image/<后缀> → data.taskId（19 位数字串）
+// ② 轮询 POST /api/outer/async/task/result {"taskId"} → data.status 1 → 2 → 3
+// ③ 完成 status === 3（progress 100）→ resultList[0].fileUrlList[0] 是签名 URL（24h）
+// ④ 翻位 回读 funai 的 page/getmodule → 那条任务 isComplete 变 1
 // ```
 //
 // 取证与 9 件的路径表：`mcloud-capture/mcloud/upstream/aitools.md`。
@@ -58,15 +54,15 @@ export const AITOOLS_AVATAR_SOURCE = '170420';
 /** 智能抠图那个工具的 `sourceId`（`getmodule` 的 `innerLink` 里）。 */
 export const AITOOLS_MATTING_SOURCE = '170423';
 
-/** 「哪件任务走哪个生成口」——**只登记验过的**。
- *
- *  ⚠ 2026-11-27 拿同一个 7 字段 body 挨个打过（详见 `mcloud-capture/mcloud/upstream/aitools.md`）：
- *   · `003` 智能抠图 → `/edit/portraitMatting` ✅ 生成成功、回读翻位；
- *   · `004` AI漫画风 → `/edit/faceAnime` 提交成功但**算法侧失败**（status=4）⇒ 不登记；
- *   · `006` 智能消除 → 回「Mask图不能为空」（要用户圈选，做不了）；
- *   · `008` / `009` → 回「该功能尚未开发，敬请期待」——**上游自己没做**；
- *   · `031` 表情包 → 回「贴纸URL不能为空」（要贴纸素材，不是人像照）；
- *   · `034` / `3Drenou` → 「参数错误」，路径还没定。
+/**
+ * 「哪件任务走哪个生成口」——**只登记验过的**。
+ * 注意： 拿同一个 7 字段 body 挨个打过（详见 `mcloud-capture/mcloud/upstream/aitools.md`）：
+ * · `003` 智能抠图 → `/edit/portraitMatting` 生成成功、回读翻位；
+ * · `004` AI漫画风 → `/edit/faceAnime` 提交成功但**算法侧失败**（status=4）⇒ 不登记；
+ * · `006` 智能消除 → 回「Mask图不能为空」（要用户圈选，做不了）；
+ * · `008` / `009` → 回「该功能尚未开发，敬请期待」——**上游自己没做**；
+ * · `031` 表情包 → 回「贴纸URL不能为空」（要贴纸素材，不是人像照）；
+ * · `034` / `3Drenou` → 「参数错误」，路径还没定。
  */
 /** 两种 body 形态。**别想着"统一"** —— 它们连字段名都不一样。 */
 export type AiToolBodyKind = 'plain' | 'faceswap' | 'emoji';
@@ -76,17 +72,20 @@ export interface AiToolRoute {
   source: string;
   /** 请求体形态。`plain` = 那 7 个字段（多数工具）；`faceswap` = `personList` + `extJson`（AI快照）。 */
   kind: AiToolBodyKind;
-  /** **唯一真正要紧的字段**（2026-11-27 实测）：同一个 `restore` 路径，
-   *  `supplierType: 4` 回「该功能尚未开发」、`8` 就正常生成。
-   *  它决定"用哪家的算法"，填错的表现是**像上游没做**，最容易误判。
-   *
-   *  ⚠ 类型**不统一**：多数件是数字（4 / 8 / 0），3D 人偶是**字符串 `"7"`**。
-   *  逐字照抄，别"统一"。 */
+  /**
+   * **唯一真正要紧的字段**：同一个 `restore` 路径，
+   * `supplierType: 4` 回「该功能尚未开发」、`8` 就正常生成。
+   * 它决定"用哪家的算法"，填错的表现是**像上游没做**，最容易误判。
+   * 注意：类型**不统一**：多数件是数字（4 / 8 / 0），3D 人偶是**字符串 `"7"`**。
+   * 逐字照抄，别"统一"。
+  */
   supplierType: number | string;
-  /** 风格。各工具不同，而且**类型和含义都不统一**：
-   *  · 头像是 `"001"`、老图修复是 `0`（数字）、AI快照用模板的 `templateId`；
-   *  · **3D 人偶是风格名**：`"plastic_bubble_figure"`。
-   *  按抓包原样存，别"统一"。 */
+  /**
+   * 风格。各工具不同，而且**类型和含义都不统一**：
+   * · 头像是 `"001"`、老图修复是 `0`（数字）、AI快照用模板的 `templateId`；
+   * · **3D 人偶是风格名**：`"plastic_bubble_figure"`。
+   * 按抓包原样存，别"统一"。
+  */
   style: string | number;
   /** 只在 3D 人偶的抓包里见过（`true`）。别的件不带这一格。 */
   addWatermark?: boolean | undefined;
@@ -96,20 +95,19 @@ export interface AiToolRoute {
   templateAdpostid?: string | undefined;
 }
 
-/** 「哪件任务走哪个生成口」——**只登记验过的**。
- *
- *  ⚠ `imageExt` 与 base64 前缀**实测不重要**（同一路径下 `png`/`jpeg`、
- *  带不带 `data:image/jpeg;base64,` 前缀，都能出 taskId）⇒ 统一用 `png` + 裸 base64。
- *
- *  ⚠ 2026-11-27 挨个打过的结论：
- *   · `003` → `/edit/portraitMatting` ✅ 生成 + 回读翻位；
- *   · `007` → `/avatar/cartoon` ✅ 同上；
- *   · `008` → `/edit/restore`（`supplierType:8`）✅ 同上；
- *   · `009` → `/edit/qualityRestore`（`supplierType:8`）✅ 同上；
- *   · `004` → `/edit/faceAnime`：参数对了仍回 `10022001 该功能尚未开发` ⇒ **上游没做**；
- *   · `006` → 回「Mask图不能为空」（要用户圈选区域）；
- *   · `031` → 回「贴纸URL不能为空」（要贴纸素材，不是人像照）；
- *   · `034` / `3Drenou` → 「参数错误」，路径还没定。
+/**
+ * 「哪件任务走哪个生成口」——**只登记验过的**。
+ * 注意：`imageExt` 与 base64 前缀**验证不重要**（同一路径下 `png`/`jpeg`、
+ * 带不带 `data:image/jpeg;base64,` 前缀，都能出 taskId）⇒ 统一用 `png` + 裸 base64。
+ * 注意： 挨个打过的结论：
+ * · `003` → `/edit/portraitMatting` 生成 + 回读翻位；
+ * · `007` → `/avatar/cartoon` 同上；
+ * · `008` → `/edit/restore`（`supplierType:8`） 同上；
+ * · `009` → `/edit/qualityRestore`（`supplierType:8`） 同上；
+ * · `004` → `/edit/faceAnime`：参数对了仍回 `10022001 该功能尚未开发` ⇒ **上游没做**；
+ * · `006` → 回「Mask图不能为空」（要用户圈选区域）；
+ * · `031` → 回「贴纸URL不能为空」（要贴纸素材，不是人像照）；
+ * · `034` / `3Drenou` → 「参数错误」，路径还没定。
  */
 export const AITOOLS_ACTION_ROUTES: Record<string, AiToolRoute> = {
   aiToolsAvatar: {
@@ -129,9 +127,9 @@ export const AITOOLS_ACTION_ROUTES: Record<string, AiToolRoute> = {
   aiToolsRestore: { kind: 'plain', path: '/api/image/edit/restore', source: '170425', supplierType: 8, style: 0 },
   // AI表情包（`031`）：`/api/image/emo`。**第三种 body 形态** ——
   // 要 `templateUrl`（= 模板的 **`templateSamp`**，一个 `.mov`）、`templateId`、`mediaMode`。
-  // ⚠ `addEmoSticker` 是**第二步**（给生成好的视频加贴纸，`sendType:1` + `fileExt:"MP4"`），
-  //   不是主生成口；主生成用 `emo`。
-  // ⚠ `templateUrl` 填模板的 `templatePic`/`emojiUrl` 会 `status=4`，只有 `templateSamp` 能过。
+  // 注意：`addEmoSticker` 是**第二步**（给生成好的视频加贴纸，`sendType:1` + `fileExt:"MP4"`），
+  // 不是主生成口；主生成用 `emo`。
+  // 注意：`templateUrl` 填模板的 `templatePic`/`emojiUrl` 会 `status=4`，只有 `templateSamp` 能过。
   aiToolsEmoji: {
     kind: 'emoji',
     path: '/api/image/emo',
@@ -141,8 +139,8 @@ export const AITOOLS_ACTION_ROUTES: Record<string, AiToolRoute> = {
     templateAdpostid: '66344',
   },
   // 智能消除（`006`）：要多送一张 `maskBase64`（涂抹蒙版）。
-  // ⚠ `supplierType` 必须是 **8** —— 用 4 会一直回「Mask图不能为空」，
-  //   看着像"缺参数"，其实2是供应商填错了（2026-11-27 查 `_buildEliminateParams()` 才发现）。
+  // 注意：`supplierType` 必须是 **8** —— 用 4 会一直回「Mask图不能为空」，
+  // 看着像"缺参数"，其实2是供应商填错了（查 `_buildEliminateParams()` 才发现）。
   aiToolsEraser: {
     kind: 'plain',
     path: '/api/image/edit/erasure',
@@ -152,8 +150,8 @@ export const AITOOLS_ACTION_ROUTES: Record<string, AiToolRoute> = {
     needsMask: true,
   },
   // 3D 人偶（`3Drenou`）：和 AI漫画风**共用** `/edit/faceAnime` 路径，靠下面三格区分：
-  //   `supplierType: "7"`（注意是**字符串**）、`style: "plastic_bubble_figure"`（风格**名**）、`addWatermark: true`。
-  //   2026-11-27 实测：生成成功、`status=3`、`algorithmCode` 回的是 **"004"**（上游那两件确实撞号）。
+  // `supplierType: "7"`（注意是**字符串**）、`style: "plastic_bubble_figure"`（风格**名**）、`addWatermark: true`。
+  // 验证：生成成功、`status=3`、`algorithmCode` 回的是 **"004"**（上游那两件确实撞号）。
   aiToolsDoll: {
     kind: 'plain',
     path: '/api/image/edit/faceAnime',
@@ -173,7 +171,7 @@ export const AITOOLS_ACTION_ROUTES: Record<string, AiToolRoute> = {
   },
 };
 
-/** 轮询多久算超时。实测头像 2 次（≈6 秒）就好；留到 60 秒够慢网。 */
+/** 轮询多久算超时。验证头像 2 次（≈6 秒）就好；留到 60 秒够慢网。 */
 export const AITOOLS_WAIT_MS = 60_000;
 /** 两次轮询之间隔多久（抓包里是 3 秒）。 */
 export const AITOOLS_POLL_MS = 3_000;
@@ -188,23 +186,23 @@ function jsonHeaders(): Record<string, string> {
   };
 }
 
-/** ① 生成 AI 头像。
- *
- *  ⚠ **七个字段一个都不能少**（2026-11-27 踩过）：只发 `{sendType, base64}` 会回
- *  `01000001 参数错误`，看上去像"图不合格"，实际是少了 `imageExt` / `style` /
- *  `supplierType` / `channelId` / `context` 这五个。
- *
- *  `photoB64` 是**图片原始字节的 base64**（JPEG 以 `/9j/` 开头），不是 URL。 */
-// ── AI快照的**模板**：不是写死的，是页面从广告位接口拉的 ─────────────
+/**
+ * ① 生成 AI 头像。
+ * 注意：**七个字段一个都不能少**：只发 `{sendType, base64}` 会回
+ * `01000001 参数错误`，看上去像"图不合格"，实际是少了 `imageExt` / `style` /
+ * `supplierType` / `channelId` / `context` 这五个。
+ * `photoB64` 是**图片原始字节的 base64**（JPEG 以 `/9j/` 开头），不是 URL。
+ */
+// AI快照的**模板**：不是写死的，是页面从广告位接口拉的
 //
-// 2026-11-27 从 `aiPhotoStudioOffice` 的 chunk 里挖出：
-//   `getPhotoStudioTemplateList()` → `getAdInfos({adpostid})`
-//   `single: "66391"`（单人写真）/ `multi: "66392"`（多人合照）
+// 从 `aiPhotoStudioOffice` 的 chunk 里挖出：
+// `getPhotoStudioTemplateList()` → `getAdInfos({adpostid})`
+// `single: "66391"`（单人写真）/ `multi: "66392"`（多人合照）
 // 响应 `body[]` 每项是 `{templateId, materialList:[{materialUrl}], adposname, …}`。
 //
-// ⚠ **`style` 就是 `templateId`**：抓包里 `style:1009` 正对应列表里
-//   `templateId=1009` / `…/20250116/1737015803541.png` 那一项（已核对）。
-//   写死一个 URL 的做法在模板轮换后会失效（表现是 `status` 到不了 3，不是参数错）。
+// 注意：**`style` 就是 `templateId`**：抓包里 `style:1009` 正对应列表里
+// `templateId=1009` / `…/20250116/1737015803541.png` 那一项（已核对）。
+// 写死一个 URL 的做法在模板轮换后会失效（表现是 `status` 到不了 3，不是参数错）。
 //
 // 默认取列表**第一个**——页面自己的兜底也是 `onSelectTemplate(t[0])`。
 export const ADVERT_BASE = 'https://ad.mcloud.139.com';
@@ -269,14 +267,16 @@ export function parseTemplates(body: string): PhotoTemplate[] {
 export function aiToolsGenRequest(
   photoB64: string,
   route: AiToolRoute = AITOOLS_ACTION_ROUTES['aiToolsAvatar']!,
-  /** AI快照用：**当趟从广告位拉到的**模板（`style` 就是 `templateId`）。
-   *  不传就退到空——`faceswap` 那支会返回 `undefined` 让调用方先拉模板。 */
+  /**
+   * AI快照用：**当趟从广告位拉到的**模板（`style` 就是 `templateId`）。
+   * 不传就退到空——`faceswap` 那支会返回 `undefined` 让调用方先拉模板。
+  */
   template?: PhotoTemplate | undefined,
 ): BuiltRequest | undefined {
   if (route.kind === 'faceswap') {
     if (template === undefined) return undefined;
-    // ⚠ 形态完全不同：外层 `personList` 数组里放**一张脸**，模板走 `extJson.templateImg`。
-    //   实测 `imageExt` 这里不是 `webp` 也行（JPEG 直接过）。
+    // 注意：形态完全不同：外层 `personList` 数组里放**一张脸**，模板走 `extJson.templateImg`。
+    // 验证 `imageExt` 这里不是 `webp` 也行（JPEG 直接过）。
     return {
       url: AITOOLS_BASE + route.path,
       method: 'POST',
@@ -292,7 +292,7 @@ export function aiToolsGenRequest(
         ],
         channelId: AITOOLS_CHANNEL_ID,
         supplierType: route.supplierType,
-        // ⚠ `style` **就是**模板的 `templateId`，不是另一套编号
+        // 注意：`style` **就是**模板的 `templateId`，不是另一套编号
         style: Number(template.templateId) || template.templateId,
         poseIdList: [0],
         extJson: JSON.stringify({ templateImg: template.materialUrl }),
@@ -302,7 +302,7 @@ export function aiToolsGenRequest(
   }
   if (route.kind === 'emoji') {
     if (template === undefined) return undefined;
-    // ⚠ 模板那几条里只有 `templateSamp` 能当 `templateUrl`（`templatePic`/`emojiUrl` 都 status=4）
+    // 注意：模板那几条里只有 `templateSamp` 能当 `templateUrl`（`templatePic`/`emojiUrl` 都 status=4）
     return {
       url: AITOOLS_BASE + route.path,
       method: 'POST',
@@ -313,13 +313,13 @@ export function aiToolsGenRequest(
         imageExt: 'jpeg',
         base64: photoB64,
         supplierType: route.supplierType,
-        // ⚠ 用**样例**（`templateSamp`）；`materialUrl`（模板图）会被算法判失败
+        // 注意：用**样例**（`templateSamp`）；`materialUrl`（模板图）会被算法判失败
         templateUrl: template.sampleUrl ?? template.materialUrl,
         templateId: template.templateId,
-        // ⚠ 抓包里是 **0**（成年人像）。用 1 会被当"动物"，算法直接失败。
+        // 注意：抓包里是 **0**（成年人像）。用 1 会被当"动物"，算法直接失败。
         animalFlag: 0,
         mediaMode: 1,
-        // ⚠ 这一格**不能空**：它是模板的 `templatePic`（贴纸图）。给空串会卡在 progress=99。
+        // 注意：这一格**不能空**：它是模板的 `templatePic`（贴纸图）。给空串会卡在 progress=99。
         stickerUrl: template.stickerUrl ?? '',
         stickerText: '',
         context: JSON.stringify({ source: route.source }),
@@ -333,17 +333,17 @@ export function aiToolsGenRequest(
     body: JSON.stringify({
       sendType: 2,
       base64: photoB64,
-      // ⚠ `imageExt` / base64 前缀**都不影响成败**（实测），统一 png + 裸 base64。
+      // 注意：`imageExt` / base64 前缀**都不影响成败**（验证），统一 png + 裸 base64。
       imageExt: 'png',
       style: route.style,
-      // ⚠ **这一格是真的要紧**：改错一侧（4 vs 8）上游就回「功能尚未开发」。
+      // 注意：**这一格是真的要紧**：改错一侧（4 vs 8）上游就回「功能尚未开发」。
       supplierType: route.supplierType,
       channelId: AITOOLS_CHANNEL_ID,
       // 只有 3D 人偶带这一格（抓包里是 `true`）；别给别的件硬塞
       ...(route.addWatermark === undefined ? {} : { addWatermark: route.addWatermark }),
       // 只有智能消除带这一格
       ...(route.needsMask === true ? { maskBase64: ERASE_MASK } : {}),
-      // ⚠ 这一格**是字符串**（里面又套了一层 JSON），不是对象。
+      // 注意：这一格**是字符串**（里面又套了一层 JSON），不是对象。
       context: JSON.stringify({ source: route.source }),
     }),
   };
@@ -376,7 +376,7 @@ export function lastRecordRequest(taskId: string): BuiltRequest {
   };
 }
 
-/** 从生成的回执里取 `taskId`。`code !== "0000"` ⇒ `undefined`（调用方负责把原话写进日志）。 */
+/** 从生成的回执里取 `taskId`。`code !== "0000"` ⇒ `undefined`（调用方负责把原始文本写进日志）。 */
 export function parseGenTask(body: string): string | undefined {
   let v: unknown;
   try {

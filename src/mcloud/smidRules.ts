@@ -1,14 +1,14 @@
 // smid 上报用的**纯数据**：指纹配置 + 25 条字段加密改名规则。
 //
-// ⚠ **这一份是从 `mcloud-sign/packages/shared/src/smid/index.ts`（TS 版）原样抽出来的**，
-// 不是我照 Rust 重抄的。理由：这 147 行全是数据（`{cipher, is_encrypt, key, obfuscated_name}`），
+// 注意：**这一份是从 `mcloud-sign/packages/shared/src/smid/index.ts`（TS 版）原样抽出来的**，
+// 不是插件按照 Rust 重抄的。理由：这 147 行全是数据（`{cipher, is_encrypt, key, obfuscated_name}`），
 // 而**手抄错一条的表现是"某个字段解出来是乱码"** —— 上游只会回一句参数错误，
 // 看不出是哪一条。能原样搬就原样搬。
 //
 // 权威源：`~/mobile/workspace/mcloud-sign/packages/shared/src/smid/index.ts`
 // （第 6-162 行），与 Rust 侧的 `mcloud/crates/mcloud-upstream/src/smid.rs:415-593` 同源。
 //
-// ⚠ `key` 是**加密密钥**，逐字照抄，别"顺手换个更像密码的"：
+// 注意：`key` 是**加密密钥**，逐字照抄，别"同时换个更像密码的"：
 // 服务端按同一套规则解密，换一个就解不出来。
 
 export const SKLAND_SM_CONFIG = {
@@ -177,8 +177,10 @@ export interface DesRule {
   obfuscated_name: string;
 }
 
-/** ⚠ 是 `Readonly`：源表是 `as const` 的。写成可变的 `Record` 编译不过 ——
- *  而"为了过编译把 `as const` 去掉"会丢掉逐字字面量类型（那正是它的价值）。 */
+/**
+ * 注意：是 `Readonly`：源表是 `as const` 的。写成可变的 `Record` 编译不过 ——
+ * 而"为了过编译把 `as const` 去掉"会丢掉逐字字面量类型（那正是它的价值）。
+ */
 export type DesRules = Readonly<Record<string, DesRule>>;
 
 /** 规则表里**要加密**的那几条（Rust 侧的 `RULES` 也是这么分的）。 */
@@ -186,8 +188,10 @@ export function encryptedFields(rules: DesRules = DES_RULE): string[] {
   return Object.keys(rules).filter((k) => rules[k]!.is_encrypt === 1);
 }
 
-/** 规则表里**只改名不加密**的那几条 —— 这批最容易被漏掉（不加密 ⇒ 看着像"没规则"，于是
- *  忘了改名，字段名就原样发出去了）。 */
+/**
+ * 规则表里**只改名不加密**的那几条 —— 这批最容易被漏掉（不加密 ⇒ 看着像"没规则"，于是
+ * 忘了改名，字段名就原样发出去了）。
+ */
 export function renamedOnlyFields(rules: DesRules = DES_RULE): string[] {
   return Object.keys(rules).filter((k) => rules[k]!.is_encrypt !== 1);
 }

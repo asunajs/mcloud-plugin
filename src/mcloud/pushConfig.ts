@@ -9,9 +9,9 @@
 // # 配置里**有秘密**
 //
 // token / corpsecret / pass 全在配置里。所以：
-//   · 这一层存**原样**（要拿去发请求）
-//   · 给界面看的读数一律走 `maskPushConfig()`（见文件末尾）
-//   · 日志里**一行都不打**配置内容
+// · 这一层存**原样**（要拿去发请求）
+// · 给界面看的读数一律走 `maskPushConfig()`（见文件末尾）
+// · 日志里**一行都不打**配置内容
 //
 // 这条界线与 `accounts.ts` 的 `maskAuth` 是同一条。
 
@@ -22,17 +22,15 @@ import { CHANNELS, type PushChannel, type PushConfig } from './push.ts';
 /** 推送配置落在这一格（JSON）。 */
 export const STATE_PUSH_CONFIG = 'mcloud.push.config';
 
-/** 「哪个任务用哪条规则」。
- *
- *  # 为什么先做"每个任务挑一条"
- *
- *  参考实现里推送规则是一套完整的编排（`PushRule` + 行为绑定 + 节流 +
- *  按日志级别过滤）。那套东西要的界面是"规则编辑器"，而**用户看不懂规则编辑器** ——
- *  这正是这一版要解决的问题。
- *
- *  所以先做最简模型：**每个任务（日常/兑换/直播）各选一条规则**，
- *  规则就是"这组渠道 + 一个最低级别"。界面上是三行下拉框，不是编辑器。
- *  要更细的粒度再加，而不是先把编辑器摆出来让人猜。 */
+/**
+ * 「哪个任务用哪条规则」。
+ * # 为什么先做"每个任务挑一条"
+ * 参考实现里推送规则是一套完整的编排（`PushRule` + 行为绑定 + 节流 +
+ * 按日志级别过滤）。那套东西要的界面是"规则编辑器"，而**用户看不懂规则编辑器** ——
+ * 所以先做最简模型：**每个任务（日常/兑换/直播）各选一条规则**，
+ * 规则就是"这组渠道 + 一个最低级别"。界面上是三行下拉框，不是编辑器。
+ * 要更细的粒度再加，而不是先把编辑器摆出来让人猜。
+ */
 export const STATE_PUSH_RULES = 'mcloud.push.rules';
 
 /** 一条推送规则：一组渠道 + 一个最低级别。 */
@@ -70,7 +68,6 @@ function parse<T>(raw: string | null | undefined, fallback: T): T {
     const v = JSON.parse(raw) as T;
     return typeof v === 'object' && v !== null ? v : fallback;
   } catch {
-    // 库里那段坏了（手改过 / 老版本写的）⇒ 当作"没配"，
     // 而不是让整个界面 500
     return fallback;
   }
@@ -106,9 +103,10 @@ export function savePushBindings(store: Store, b: PushBindings, nowIso: string):
   store.setState(STATE_PUSH_BINDINGS, JSON.stringify(b), nowIso);
 }
 
-/** 只给界面看的形状：**秘密一律换成掩码**。
- *
- *  规则与绑定的形状照原样给（界面要拿它渲染下拉框）。 */
+/**
+ * 只给界面看的形状：**秘密一律换成掩码**。
+ * 规则与绑定的形状照原样给（界面要拿它渲染下拉框）。
+ */
 export interface PushReading {
   configured: PushChannel[];
   channels: { id: PushChannel; label: string; configured: boolean; hint: string }[];
@@ -118,10 +116,11 @@ export interface PushReading {
   fields: Record<string, Record<string, string>>;
 }
 
-/** 一个字段的掩码：短值全遮，长值留头尾。
- *
- *  ⚠ 短值**全遮**而不是"留前 2 后 2" —— 一个 6 字符的 token 留 4 个字符
- *  等于没遮。 */
+/**
+ * 一个字段的掩码：短值全遮，长值留头尾。
+ * 注意：短值**全遮**而不是"留前 2 后 2" —— 一个 6 字符的 token 留 4 个字符
+ * 等于没遮。
+ */
 export function maskSecret(v: unknown): string {
   if (typeof v !== 'string' || v === '') return '';
   if (v.length <= 8) return '（已配）';

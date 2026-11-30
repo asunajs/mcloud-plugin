@@ -1,10 +1,10 @@
 // 最后四条任务：sign（三段式）/ receive（逐条队列）/ multiple（门槛）/ revival（不可逆 + 已领取）。
 //
 // 这里最有价值的断言都是**负向**的：
-//   · multiple 门槛不成立时**一个请求都不发**（每月一次的机会，发错就是白白消耗）
-//   · revival 晚太久时**一个请求都不发**（不可逆）
-//   · sign 在"提交了但状态没变"时必须**如实报失败**（不能自己安慰自己说成功了）
-//   · sign 的成功判据是**回查** infoV3，不是 startSignIn 的响应
+// · multiple 门槛不成立时**一个请求都不发**（每月一次的机会，发错就是白白消耗）
+// · revival 晚太久时**一个请求都不发**（不可逆）
+// · sign 在"提交了但状态没变"时必须**如实报失败**（不能自己安慰自己说成功了）
+// · sign 的成功判据是**回查** infoV3，不是 startSignIn 的响应
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,12 +19,15 @@ import {
   runRevival,
 } from '../src/mcloud/tasks/revival.ts';
 import { parseInfoV3 } from '../src/mcloud/tasks/info.ts';
-import { SESSION_KEY } from '../src/store/types.ts';
+import { STATE_AUTH } from '../src/mcloud/sessionExchange.ts';
+import { SESSION_KEY, loadSession } from '../src/store/types.ts';
 import { memStore } from '../src/store/memory.ts';
-import type { Transport } from '../src/mcloud/client.ts';
+import type { HostFetchResult, Transport } from '../src/mcloud/client.ts';
+import type { BuiltRequest } from '../src/mcloud/h5.ts';
 
 const NOW = '2026-10-13T08:05:00.000Z';
 const SESSION = { cookie: 'c=1', jwt: 'J', deviceId: 'dev-1', savedAt: NOW };
+const AUTH = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2Vu';
 
 function seeded() {
   const store = memStore();
@@ -85,6 +88,48 @@ function router(table: Array<[RegExp, () => string]>): {
   };
 }
 
+/** 动作首次回 90001，换票四步成功后重发；成功响应带 cookie，用于检查旧会话不被写回。 */
+function authReplayUpstream(action: RegExp, successBody: string): {
+  transport: Transport;
+  sent: BuiltRequest[];
+} {
+  const sent: BuiltRequest[] = [];
+  let actionCalls = 0;
+  const transport: Transport = async (req): Promise<HostFetchResult> => {
+    sent.push(req);
+    if (action.test(req.url)) {
+      actionCalls += 1;
+      if (actionCalls === 1) {
+        return { status: 200, headers: {}, body: JSON.stringify({ code: 90001, msg: '未登录' }) };
+      }
+      return { status: 200, headers: { 'set-cookie': 'fresh=1' }, body: successBody };
+    }
+    if (req.url.includes('querySpecTokenV2')) {
+      return { status: 200, headers: {}, body: JSON.stringify({ success: true, code: '0000', data: { token: 'SSO' } }) };
+    }
+    if (req.url.includes('/api/timestamp')) {
+      return { status: 200, headers: {}, body: JSON.stringify({ code: 0, result: 1700000000000 }) };
+    }
+    if (req.url.includes('/deviceprofile/v4')) {
+      return { status: 200, headers: {}, body: JSON.stringify({ code: 1100, detail: { deviceId: 'MOCKDEV' } }) };
+    }
+    if (req.url.includes('tyrzLogin')) {
+      return { status: 200, headers: {}, body: JSON.stringify({ code: 0, msg: 'ok', result: { token: 'JWT-NEW' } }) };
+    }
+    if (req.url.includes('infoV3')) return { status: 200, headers: {}, body: infoOk({ backup: true, used: false }) };
+    return { status: 404, headers: {}, body: '{}' };
+  };
+  return { transport, sent };
+}
+
+function seededForReplay(): { store: ReturnType<typeof memStore>; nowIso: string } {
+  const store = seeded();
+  const nowIso = new Date().toISOString();
+  store.setState(SESSION_KEY, JSON.stringify({ cookie: 'c=1', jwt: 'OLD', savedAt: nowIso }), nowIso);
+  store.setState(STATE_AUTH, AUTH, nowIso);
+  return { store, nowIso };
+}
+
 test('parseInfoV3：形状来自夹具，认不出来时给保守值', async () => {
   const i = parseInfoV3({
     todaySignIn: true,
@@ -122,7 +167,6 @@ test('sign：每次执行都提交，判据是日历「今天」那一格（curr
   assert.match(out.note, /签到成功，获得 3 云朵/);
   assert.equal(r.sent.filter((u) => /startSignIn/.test(u)).length, 1, '一次执行提交一次');
 
-  // 第二次执行：**照样提交**（没有"今天已签就跳过"的本地记录）
   r.sent.length = 0;
   const again = await runSign({ store, transport: r.transport, nowIso: NOW, lateMs: 0, settleMs: 0 });
   assert.equal(again.ok, true);
@@ -304,10 +348,10 @@ test('revival：不可逆 —— 晚太久不发；「已领取」算完成不�
 });
 
 test('receive：清单入队 → 逐条领（一次一条，两种 cloudType 各走对端点）', async () => {
-  // ⚠ 第一条必须是 `cloudType: 0`（当前可领）。这里原来写的是 `2`，而 `2` 是
-  //   **下月可领** —— H5 对它一个请求都不发（参考实现 `mcloud` 的 `signin.rs`）。
-  //   旧代码把 `2` 也送去 `receiveV3`，于是每天发一枪注定 `receive: 0` 的请求，
-  //   再把清单上的 `cloudNum` 说成"领到了"（用户 2026-10-19 报的 bug）。
+  // 注意：第一条必须是 `cloudType: 0`（当前可领）。这里原来写的是 `2`，而 `2` 是
+  // **下月可领** —— H5 对它一个请求都不发（参考实现 `mcloud` 的 `signin.rs`）。
+  // 旧代码把 `2` 也送去 `receiveV3`，于是每天发一枪注定 `receive: 0` 的请求，
+  // 再把清单上的 `cloudNum` 说成"领到了"（用户 报的 bug）。
   let list: unknown[] = [{ recordId: 'r1', cloudType: 0 }, { recordId: 'r2', cloudType: 1 }];
   const received: string[] = [];
   const expansionCalled: string[] = [];
@@ -439,4 +483,63 @@ test('receiveV3 的请求体：cloudType 缺省是**空串**而不是 0', async 
     receiveV3Body('cid', 0, 'dev'),
     '{"client":"app","cloudId":"cid","cloudType":0,"deviceId":"dev"}',
   );
+});
+
+test('幂等领奖：receiveV3 在 90001 后换票，用新 deviceId 重发并保留新会话', async () => {
+  const { store, nowIso } = seededForReplay();
+  store.setState(STATE_QUEUE, JSON.stringify([{ recordId: 'r1', cloudType: 0 }]), nowIso);
+  const up = authReplayUpstream(
+    /page\/receiveV3/,
+    JSON.stringify({ code: 0, msg: 'success', result: { receive: 7 } }),
+  );
+  const out = await runReceive({ store, transport: up.transport, nowIso, lateMs: 0 });
+  assert.equal(out.ok, true, out.note);
+  const calls = up.sent.filter((r) => /page\/receiveV3/.test(r.url));
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(calls[0]!.body ?? '{}').deviceId, '');
+  assert.equal(JSON.parse(calls[1]!.body ?? '{}').deviceId, 'BMOCKDEV');
+  assert.equal(up.sent.filter((r) => r.url.includes('querySpecTokenV2')).length, 1);
+  const session = loadSession(store)!;
+  assert.equal(session.jwt, 'JWT-NEW');
+  assert.equal(session.deviceId, 'BMOCKDEV');
+  assert.match(session.cookie, /fresh=1/);
+});
+
+test('幂等领奖：延期领取在 90001 后换票重发', async () => {
+  const { store, nowIso } = seededForReplay();
+  store.setState(STATE_QUEUE, JSON.stringify([{ recordId: 'r2', cloudType: 1 }]), nowIso);
+  const up = authReplayUpstream(
+    /page\/receiveTaskExpansion/,
+    JSON.stringify({ code: 0, msg: 'success', result: {} }),
+  );
+  const out = await runReceive({ store, transport: up.transport, nowIso, lateMs: 0 });
+  assert.equal(out.ok, true, out.note);
+  assert.match(out.note, /延期领取已完成/);
+  assert.equal(up.sent.filter((r) => /page\/receiveTaskExpansion/.test(r.url)).length, 2);
+});
+
+test('幂等领奖：月度翻倍在 90001 后换票重发', async () => {
+  const { store, nowIso } = seededForReplay();
+  const up = authReplayUpstream(
+    /page\/multiple/,
+    JSON.stringify({ code: 0, msg: 'success', result: { multiple: 2 } }),
+  );
+  const out = await runMultiple({ store, transport: up.transport, nowIso, lateMs: 0 });
+  assert.equal(out.ok, true, out.note);
+  assert.match(out.note, /已领取翻倍/);
+  assert.equal(up.sent.filter((r) => /page\/multiple/.test(r.url)).length, 2);
+});
+
+test('签到重试：query 里的 deviceId 也随换票结果更新', async () => {
+  const { store, nowIso } = seededForReplay();
+  const up = authReplayUpstream(
+    /page\/startSignIn/,
+    JSON.stringify({ code: 0, msg: 'success', result: { todaySignIn: true } }),
+  );
+  const out = await runSign({ store, transport: up.transport, nowIso, lateMs: 0, settleMs: 0 });
+  assert.equal(out.ok, true, out.note);
+  const calls = up.sent.filter((r) => /page\/startSignIn/.test(r.url));
+  assert.equal(calls.length, 2);
+  assert.doesNotMatch(calls[0]!.url, /deviceId=/);
+  assert.match(calls[1]!.url, /deviceId=BMOCKDEV/);
 });

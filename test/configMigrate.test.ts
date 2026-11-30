@@ -15,7 +15,7 @@ import { migrateUserConfig } from '../src/host/fs/configMigrate.ts';
 import { SCHEMA_VERSION } from '../src/store/userConfigKeys.ts';
 
 const NOW = '2026-11-19T02:00:00.000Z';
-const AUTH = 'Basic ' + Buffer.from('pc:13800138000:' + 'x'.repeat(201)).toString('base64');
+const AUTH = 'Basic ' + Buffer.from('pc:13800013800:' + 'x'.repeat(201)).toString('base64');
 
 /** 造一份「重构前」的目录：四份插件 config.json + shared.json 里的旧 state 键。 */
 function legacyDir(): string {
@@ -30,14 +30,14 @@ function legacyDir(): string {
   writeFileSync(
     join(store, 'shared.json'),
     JSON.stringify({
-      'mcloud.accounts': JSON.stringify([{ id: '13800138000', label: '小号', auth: AUTH, disabled: false }]),
+      'mcloud.accounts': JSON.stringify([{ id: '13800013800', label: '小号', auth: AUTH, disabled: false }]),
       'mcloud.live.listen_seconds.task': '90',
       'mcloud.push.bindings': JSON.stringify({ daily: 'r1' }),
       'mcloud.session': '{"jwt":"留着"}',
     }),
   );
   mkdirSync(join(store, 'state'), { recursive: true });
-  writeFileSync(join(store, 'state', '13800138000.json'), JSON.stringify({ 'mcloud.live.listen_room': '147606' }));
+  writeFileSync(join(store, 'state', '13800013800.json'), JSON.stringify({ 'mcloud.live.listen_room': '147606' }));
   writeFileSync(join(store, 'meta.json'), JSON.stringify({ schema: 1, plugin: 'mcloud', createdAt: NOW }));
   return store;
 }
@@ -54,7 +54,7 @@ test('迁移：四份旧配置 + 旧 state 键合成一份', async () => {
   assert.equal((doc['live'] as Record<string, unknown>)['listen_seconds'], 90, '旧 state 键覆盖默认值');
   assert.deepEqual((doc['push'] as Record<string, unknown>)['bindings'], { daily: 'r1' }, 'json 类原样');
   const accts = doc['accounts'] as Record<string, Record<string, unknown>>;
-  assert.equal(accts['13800138000']!['listen_room'], '147606', '账号级旧设置进 accounts.<id>');
+  assert.equal(accts['13800013800']!['listen_room'], '147606', '账号级旧设置进 accounts.<id>');
 });
 
 test('迁移：旧 state 键被删干净（state 里不许再有同名字段）', async () => {
@@ -66,7 +66,7 @@ test('迁移：旧 state 键被删干净（state 里不许再有同名字段）'
   assert.equal(shared['mcloud.push.bindings'], undefined);
   assert.equal(shared['mcloud.session'], '{"jwt":"留着"}', '运行期状态一个字节不动');
   assert.ok(shared['mcloud.accounts'] !== undefined, '账号表（跨仓契约）必须还在 shared.json');
-  const bag = JSON.parse(readFileSync(join(dir, 'state', '13800138000.json'), 'utf8')) as Record<string, string>;
+  const bag = JSON.parse(readFileSync(join(dir, 'state', '13800013800.json'), 'utf8')) as Record<string, string>;
   assert.equal(bag['mcloud.live.listen_room'], undefined, '账号袋里的旧设置也要删');
 });
 

@@ -3,18 +3,18 @@
 // 判据顺序：**抓包优先**（`mcloud-capture/.../app-tokenpk-playai-samples.txt` §8.2/§8.6），
 // 抓包没有的分支照参照实现（`caiyun/tasks/tokenpk.go::planTokenPKActions`）。
 //
-// # 状态与动作（两轮实拍出来的）
+// # 状态与动作（两次实拍出来的）
 //
 // ```text
-//   WAIT ──click──► WAIT(currstep=1) ──原生动作──► SUCCESS(currstep=2) ──receivePrize──► FINISH(currstep=3)
-//   WAIT(RESERVE) ──reserve──► SUCCESS(currstep=1)          ← 预约不是"领"，也不再领
-//   WAIT ──click──► SUCCESS（openUrl 这一类：只有 click，没有原生信号）
-//   FINISH ──► 跳过
+// WAIT ──click──► WAIT(currstep=1) ──原生动作──► SUCCESS(currstep=2) ──receivePrize──► FINISH(currstep=3)
+// WAIT(RESERVE) ──reserve──► SUCCESS(currstep=1) ← 预约不是"领"，也不再领
+// WAIT ──click──► SUCCESS（openUrl 这一类：只有 click，没有原生信号）
+// FINISH ──► 跳过
 // ```
 //
-// ⚠ **`taskType=RESERVE` 的两种状态都要单独判**：
-//   · `WAIT` ⇒ 预约（走 `step/reserve`，不走 `click`）；
-//   · `SUCCESS` ⇒ **什么都不做**（页面在这里直接 return：预约成功不是奖品，别去领）。
+// 注意：**`taskType=RESERVE` 的两种状态都要单独判**：
+// · `WAIT` ⇒ 预约（走 `step/reserve`，不走 `click`）；
+// · `SUCCESS` ⇒ **什么都不做**（页面在这里直接 return：预约成功不是奖品，别去领）。
 
 /** 任务表里的一条（只收判据用得到的格子；原始对象见 `tokenPk.ts::parseTaskList`）。 */
 export interface PkTask {
@@ -50,7 +50,7 @@ export interface PkPlan {
   skipped: number;
 }
 
-/** 能让插件自己造证据的动作词（抓包实测到的 7 个 + 静态面看到的 `openAlbum`）。 */
+/** 能让插件自己造证据的动作词（抓包验证到的 7 个 + 静态面看到的 `openAlbum`）。 */
 export const RUN_KEYS: readonly string[] = [
   'backup',
   'uploadPhoto',
@@ -173,7 +173,7 @@ export function summaryOf(c: PkCounts): string {
   return parts.join('；');
 }
 
-// ── 原始响应 → 窄形状（纯）────────────────────────────────────────────
+// 原始响应 → 窄形状（纯）────────────────────────────────────────────
 
 function asRecord(v: unknown): Record<string, unknown> | undefined {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -191,10 +191,11 @@ function str(v: unknown, d = ''): string {
   return typeof v === 'string' ? v : d;
 }
 
-/** `task/list` 的 `result` → 任务表。**只收判据用得到的格子**（原始对象不落库）。
- *
- *  ⚠ `prizes[].available` 在 2026-11-01 的实拍里有：页面自己按它过滤（`available` 为真才算）。
- *  老形状（2026-10-24）没有这格 ⇒ 没有就照收，别把奖品全过滤掉。 */
+/**
+ * `task/list` 的 `result` → 任务表。**只收判据用得到的格子**（原始对象不落库）。
+ * 注意：`prizes[].available` 在 2026-11-01 的实拍里有：页面自己按它过滤（`available` 为真才算）。
+ * 老形状（2026-10-24）没有这格 ⇒ 没有就照收，别把奖品全过滤掉。
+ */
 export function tasksFrom(result: unknown): PkTask[] {
   if (!Array.isArray(result)) return [];
   const out: PkTask[] = [];

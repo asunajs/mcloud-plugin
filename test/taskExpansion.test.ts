@@ -1,14 +1,14 @@
 // 任务拓展 —— 读状态 → （严格读到 false 才）传文件+快照触发备份 → 清理 → **复查**。
 //
-// 四条边界是这一族真正的重点：
-//   ① 严格判据：`curMonthBackup === false` 才传（`undefined` 不算 —— 否则上游一改字段
-//      就会**白发一堆上传**）
-//   ② 「已完成」的判据是**复查读到备份已开启**，不是"步骤走完了"：
-//      现场 2026-11-01 三个号都是快照被上游打回 `04000003`、而状态照样写 `done`
-//      ⇒ 数据页显示「本月备份：未开启（任务拓展：已完成）」（自相矛盾）。
-//   ③ **任务隔离**：上传那台状态机按任务分槽，App 任务传完的文件不能被当成
-//      任务拓展传完了（反之亦然）—— 否则"到底是谁传的、传完没有"判不出来。
-//   ④ **账号隔离**：A 的完成标记不能挡 B，也不能被 B 读到。
+// 四条边界是该协议族真正的重点：
+// ① 严格判据：`curMonthBackup === false` 才传（`undefined` 不算 —— 否则上游一改字段
+// 就会**白发一堆上传**）
+// ② 「已完成」的判据是**复查读到备份已开启**，不是"步骤走完了"：
+// 故障现场 三个号都是快照被上游打回 `04000003`、而状态照样写 `done`
+// ⇒ 数据页显示「本月备份：未开启（任务拓展：已完成）」（自相矛盾）。
+// ③ **任务隔离**：上传那台状态机按任务分槽，App 任务传完的文件不能被当成
+// 任务拓展传完了（反之亦然）—— 否则"到底是谁传的、传完没有"判不出来。
+// ④ **账号隔离**：A 的完成标记不能挡 B，也不能被 B 读到。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,10 +80,11 @@ function mkDeps(routes: Record<string, RouteBody>, opts: MkOpts = {}) {
 const expandState = (store: Store): { step: string; [k: string]: unknown } =>
   JSON.parse(store.getState(STATE_EXPAND)!) as { step: string };
 
-/** 一次把状态机推到**终局**（done/blocked/unknown），返回那一步的结果。
- *
- *  ⚠ 判"停"看的是**状态**，不是返回值：快照失败那一步回 ok:true（只是记下了原因），
- *  真正下结论的是链尾那一步（cleanup）。看错就会把"还没下结论"当成"已经没成"。 */
+/**
+ * 一次把状态机推到**终局**（done/blocked/unknown），返回那一步的结果。
+ * 注意：判"停"看的是**状态**，不是返回值：快照失败那一步回 ok:true（只是记下了原因），
+ * 真正下结论的是链尾那一步（cleanup）。看错就会把"还没下结论"当成"已经没成"。
+ */
 async function drainTo(deps: TaskDeps, n = 14): Promise<{ note: string; ok: boolean }> {
   let last = { note: '', ok: true };
   for (let i = 0; i < n; i += 1) {
@@ -135,7 +136,7 @@ test('起一趟**一个请求都不发**', async () => {
 
 test('⚠ 当天 done 不重跑；跨天必须重新起（不能永久 done）', async () => {
   const { deps, store } = mkDeps({});
-  // ⚠ 真·完成要带 `backupOn: true` —— 只有 step=done 的那种是旧版本留下的谎（见下面那条）。
+  // 注意：真·完成要带 `backupOn: true` —— 只有 step=done 的那种是旧版本留下的谎（见下面那条）。
   store.setState(STATE_EXPAND, JSON.stringify({ step: 'done', day: NOW.slice(0, 10), backupOn: true }), NOW);
   const same = startExpansion(deps);
   assert.equal(same.idle, true);
@@ -210,8 +211,8 @@ test('⚠ 撞上用户已有同名文件（exist:true）⇒ 不建快照、不�
   const out = await drainTo(deps); // 读 → 建（exist:true）→ 等 → 复查 → 清理（跳过）→ 下结论
   assert.equal(out.ok, false, out.note);
   assert.equal(expandState(store).step, 'blocked', '备份没开 ⇒ 不是完成');
-  assert.equal(sent.filter((x) => x.url.includes('backup/createSnapshot')).length, 0, '不是我们的文件，不建快照');
-  assert.equal(sent.filter((x) => x.url.includes('batchTrash')).length, 0, '不是我们的文件，绝不删');
+  assert.equal(sent.filter((x) => x.url.includes('backup/createSnapshot')).length, 0, '不是本插件生成的文件，不建快照');
+  assert.equal(sent.filter((x) => x.url.includes('batchTrash')).length, 0, '不是本插件生成的文件，绝不删');
 });
 
 test('读那一步没读到 `curMonthBackup` ⇒ 一枪不发、结论是"判不了"', async () => {
@@ -278,8 +279,8 @@ test('⚠ 账号隔离：A 的完成标记不挡 B，B 也读不到 A 的槽位'
   const store = memStore();
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'J', savedAt: NOW }), NOW);
-  const a = upsertAccount(store, `Basic ${Buffer.from('mobile:19900000001:t').toString('base64')}`, NOW, 'A').account;
-  const b = upsertAccount(store, `Basic ${Buffer.from('mobile:19900000002:t').toString('base64')}`, NOW, 'B').account;
+  const a = upsertAccount(store, `Basic ${Buffer.from('mobile:13800013800:t').toString('base64')}`, NOW, 'A').account;
+  const b = upsertAccount(store, `Basic ${Buffer.from('mobile:19900000000:t').toString('base64')}`, NOW, 'B').account;
   const oneA = scoped(rawStoreOf(store), a.id);
   const oneB = scoped(rawStoreOf(store), b.id);
   const day = NOW.slice(0, 10);
@@ -333,7 +334,7 @@ test('⚠ 只读复查翻成 true ⇒ 直接记 done（这就是"备份自己完
   const { deps, store, sent } = mkDeps({
     taskExpansion: { code: 0, result: { curMonthBackup: true, curMonthTaskRecordCount: 6 } },
   });
-  // 现场：12:52 传完读到 false；13:40 再读就是 true（中间没人做任何事）
+  // 故障现场：12:52 传完读到 false；13:40 再读就是 true（中间没人做任何事）
   store.setState(
     STATE_EXPAND,
     JSON.stringify({ step: 'blocked', day, backupOn: false, attempted: true, blockedWhy: '凑过一次备份，重读仍是「未开启」' }),

@@ -27,13 +27,14 @@ function argOf(argv: readonly string[], name: string): string | undefined {
   return eq === undefined ? undefined : eq.slice(name.length + 1);
 }
 
-/** 跑日常。`argv` 里认三个调试参数（与面板「调试」页同一份 `parseTaskRunParams`）：
+/**
+ * 跑日常。`argv` 里认三个调试参数（与面板「调试」页同一份 `parseTaskRunParams`）：
  *
- *  ```text
- *    --only tokenpk,redpack      只跑这几族（名字见 `--help`）
- *    --account <id|label>        只跑这一个号
- *    --force                     忽略子任务开关与账号停用（**只**放宽这两层）
- *  ```
+ * ```text
+ * --only tokenpk,redpack      只跑这几族（名字见 `--help`）
+ * --account <id|label>        只跑这一个号
+ * --force                     忽略子任务开关与账号停用（**只**放宽这两层）
+ * ```
  */
 export async function run(configPath?: string, argv: readonly string[] = []): Promise<void> {
   const onlyRaw = argOf(argv, '--only');
@@ -52,11 +53,11 @@ export async function run(configPath?: string, argv: readonly string[] = []): Pr
   const rt = await await createRuntime({ configPath });
   const log = createCliLogger({ colorize: colorizeFrom(rt.config.common) });
   try {
-    // ⚠⚠ 账号要从 **store** 里读，不能读 `rt.config.accounts`（2026-11-26 修）。
-    //   统一配置模式（`--config …/plugin-data/mcloud/config.json`）下账号**不在配置里**，
-    //   而在同目录的 `shared.json` —— `createRuntime` 建 store 时已经把它们读进去了。
-    //   原来这里看 `rt.config.accounts`（统一模式下**恒为空数组**）⇒ 指到面板数据目录时
-    //   永远报「配置里没有账号」，而那几个号好好地躺在 shared.json 里。
+    // 注意： 账号要从 **store** 里读，不能读 `rt.config.accounts`。
+    // 统一配置模式（`--config …/plugin-data/mcloud/config.json`）下账号**不在配置里**，
+    // 而在同目录的 `shared.json` —— `createRuntime` 建 store 时已经把它们读进去了。
+    // 原来这里看 `rt.config.accounts`（统一模式下**恒为空数组**）⇒ 指到面板数据目录时
+    // 永远报「配置里没有账号」，而那几个号好好地躺在 shared.json 里。
     const accounts = loadAccounts(rt.rawStore);
     if (accounts.length === 0) {
       log.error(
@@ -96,7 +97,7 @@ export async function run(configPath?: string, argv: readonly string[] = []): Pr
       // 任务行去掉 `[账号]` 前缀 —— 段头已经说明了是谁；
       // 类型沿用面板那套判据（success/fail/warn/info/debug），只是这里由 CLI 着色。
       for (const line of r.detail) log[lineLevel(line)](line);
-      // mcloud-sign 没有「15 步全部完成…」这行；账号完成句就是这一趟的收尾。
+      // mcloud-sign 没有「15 步全部完成…」这行；账号完成句就是本次运行的收尾。
       log.info(`账号 ${i + 1} 执行完成`);
       if (!r.ok) bad += 1;
     }
@@ -128,10 +129,11 @@ export async function drawRedFlower(codes: string[], configPath?: string): Promi
   }
 }
 
-/** `config:import` —— 把旧 `asign.json` 搬进统一配置文件（见 `configImport.ts`）。
- *
- *  ⚠ 它是**子命令**，所以要在 `run()` 之前分派：`run()` 的第一件事是建 runtime，
- *    而迁移恰恰要在「旧格式 → 新格式」之间做，不能先按旧格式建 runtime。 */
+/**
+ * `config:import` —— 把旧 `asign.json` 搬进统一配置文件（见 `configImport.ts`）。
+ * 注意：它是**子命令**，所以要在 `run()` 之前分派：`run()` 的第一件事是建 runtime，
+ * 而迁移恰恰要在「旧格式 → 新格式」之间做，不能先按旧格式建 runtime。
+ */
 export async function configImport(argv: string[]): Promise<void> {
   const { runConfigImport } = await import('./configImport.ts');
   const log = createCliLogger();
@@ -157,11 +159,12 @@ function configFromArgv(argv: string[]): string | undefined {
   return eq === undefined ? undefined : eq.slice('--config='.length);
 }
 
-/** 这一组参数要干什么。**纯函数**，不读文件、不联网 —— 这样"契约里那几个开关在不在"
- *  能被单测直接钉住（不必先 build 出 CLI 产物）。
- *
- *  契约（`panel-plugins/AGENTS.md` §2）：CLI 至少支持 `--help` / `--version` / `--config`。
- *  `--config` 不是"一种动作"，它是 `run` 的参数，所以不在这张表里。 */
+/**
+ * 这一组参数要干什么。**纯函数**，不读文件、不联网 —— 这样"契约里那几个开关在不在"
+ * 能被单测直接钉住（不必先 build 出 CLI 产物）。
+ * 契约（`panel-plugins/AGENTS.md` §2）：CLI 至少支持 `--help` / `--version` / `--config`。
+ * `--config` 不是"一种动作"，它是 `run` 的参数，所以不在这张表里。
+ */
 export type CliAction = 'help' | 'version' | 'config-import' | 'run';
 export function cliAction(argv: readonly string[]): CliAction {
   if (argv.includes('--help') || argv.includes('-h')) return 'help';
@@ -175,7 +178,7 @@ if (isMain) {
   const argv = process.argv.slice(2);
   try {
     if (cliAction(argv) === 'help') {
-      // ⚠ 合法的族 id 从 `TASK_SWITCHES` 里取（单一事实源），别在这里再列一份
+      // 注意：合法的族 id 从 `TASK_SWITCHES` 里取（单一事实源），别在这里再列一份
       createCliLogger().info(
         '用法：mcloud-sign [--config <path>] [--only <族,…>] [--account <id|label>] [--force]\n'
           + `  族：${TASK_SWITCHES.map((t) => t.id).join(' / ')}\n`
@@ -186,8 +189,8 @@ if (isMain) {
       );
       process.exitCode = 0;
     } else if (cliAction(argv) === 'version') {
-      // ⚠ 契约要求（`panel-plugins/AGENTS.md` §2）：CLI 至少支持 `--help` / `--version` / `--config`。
-      //   这里**只打版本号本身**（不带 `[info] 时间` 前缀）—— `--version` 是给脚本读的。
+      // 注意：契约要求（`panel-plugins/AGENTS.md` §2）：CLI 至少支持 `--help` / `--version` / `--config`。
+      // 这里**只打版本号本身**（不带 `[info] 时间` 前缀）—— `--version` 是给脚本读的。
       process.stdout.write(`${PLUGIN_VERSION}\n`);
       process.exitCode = 0;
     } else if (cliAction(argv) === 'config-import') {

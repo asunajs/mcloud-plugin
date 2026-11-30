@@ -2,7 +2,7 @@ name: Release
 
 # 打一个**面板能直接装**的 0.4 形状 zip，挂到 GitHub Release 上。
 #
-# ⚠ 2026-11-14 改成「只手动触发」：
+#  2026-11-14 改成「只手动触发」：
 #   · 这条仓现在只面向 0.4（见 README「面板契约（0.4）」R5），产物是
 #     `dist/panel-llrt/mcloud-plugin-<version>-panel<NN>.zip`（`npm run pack`）；
 #   · 发布动作由维护者从**干净 worktree + tag** 跑（`git worktree add` → `pack`），
@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ inputs.tag }}"
-          # ⚠ 原来写的是 `ZIP=$(ls dist/*-panel<NN>.zip)` —— `<NN>` 是**文档里的占位符**，
+          #  原来写的是 `ZIP=$(ls dist/*-panel<NN>.zip)` —— `<NN>` 是**文档里的占位符**，
           #   真放进 shell 里就是个字面量，glob 匹配不到 ⇒ `ls` 报错、`set -e` 直接退出
           #   （或者 ZIP 为空、下一步 `gh release upload ""` 失败）。按版本号取才对。
           VERSION=$(node -p "require('./package.json').version")

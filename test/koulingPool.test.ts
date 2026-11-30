@@ -1,17 +1,17 @@
 // 口令池（业务档）—— 逐条对着 mcloud 的 `mcloud-core/src/kouling.rs` 的用例核。
 //
-// 这里守的是**四条会被人"顺手改好"的判据**（每一条 mcloud 都吃过亏）：
+// 这里守的是**四条会被人"同时改好"的判据**（每一条 mcloud 都吃过亏）：
 //
 // ```text
-//   ① 已知无效的口令不许再进池   —— 弹幕里有人复读，让它进池 = "够 2 条"永远凑不够
-//   ② 有效只升不降               —— 别的账号领过只会回"已领过"，不该退回未知
-//   ③ 过期算无效、但原因留着     —— 界面上要能看出"口令错"还是"过期了"
-//   ④ 门关 + 宽限才封场          —— 门会因网络抖动闪一下，立刻封场会把一场直播切碎
+// ① 已知无效的口令不许再进池 —— 弹幕里有人复读，让它进池 = "够 2 条"永远凑不够
+// ② 有效只升不降 —— 别的账号领过只会回"已领过"，不该退回未知
+// ③ 过期算无效、但原因留着 —— 界面上要能看出"口令错"还是"过期了"
+// ④ 门关 + 宽限才封场 —— 门会因网络抖动闪一下，立刻封场会把一场直播切碎
 // ```
 //
-// ⚠ 时刻一律是**毫秒数**（与 mcloud 的 `i64` 同口径），不是 ISO 串：
+// 注意：时刻一律是**毫秒数**（与 mcloud 的 `i64` 同口径），不是 ISO 串：
 // 这个池要在"5 小时""10 分钟""180 秒"这些量上做减法。
-// ⚠ 所有断言都用**固定毫秒**（`T0 + n`），不依赖运行机器的时钟或时区（F-019 的教训）。
+// 注意：所有断言都用**固定毫秒**（`T0 + n`），不依赖运行机器的时钟或时区（F-019 的教训）。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,13 +58,12 @@ import type { ProbeRoom } from '../src/mcloud/koulingPool.ts';
 import { memStore } from '../src/store/memory.ts';
 
 /**
- * 基准时刻：**必须落在直播窗口内**（本机 2026-09-21 10:00）。
- *
- * ⚠ 用 `new Date(y, m, d, h)` 按**本地时区**构造，不要写死 epoch 常量：
+ * 基准时刻：**必须落在直播窗口内**（本机）。
+ * 注意：用 `new Date(y, m, d, h)` 按**本地时区**构造，不要写死 epoch 常量：
  * `sessionKeyOf()` 用的是 `getHours()`（本地时间），窗口是 09:30–12:00 / 14:30–17:00。
  * 以前写死 `1_790_000_000_000`，在 UTC 跑（GitHub Actions）落在 14:13 ——
  * 刚好在第二个窗口的余量边界外，`T0 + 120s` 就跨进窗口、`sessionKey` 一变就封场，
- * 「宽限期内不散场」那条断言当场红（2026-11-21 CI 连红四次，就是它）。
+ * 「宽限期内不散场」那条断言当场红。
  */
 const T0 = new Date(2026, 8, 21, 10, 0, 0).getTime();
 const ACC_A = 'acc-a';
@@ -85,7 +84,7 @@ function room(over: Partial<ProbeRoom> = {}): ProbeRoom {
   };
 }
 
-// ══════════════════════════ 口令进出池 ══════════════════════════
+// 口令进出池
 
 test('抓到的口令进池是**未知**状态，且去重', async () => {
   const pool = emptyPool();
@@ -146,7 +145,7 @@ test('⚠ "有效"只升不降：别的账号领过（已兑换）不该把它�
   assert.equal(pool.codes.find((c) => c.value === '甲')?.validAtMs, T0, '有效时刻取**第一次**验出来的那次');
 });
 
-test('手工口令**验证后进池**（用户口径：与抓到的同等待遇）', async () => {
+test('手工口令**验证后进池**（与抓到的口令同等待遇）', async () => {
   const pool = emptyPool();
   assert.equal(pool.codes.length, 0);
   noteClaim(pool, ACC_A, '手抄来的口令', 'claimed', T0);
@@ -162,7 +161,7 @@ test('池有上限（防呆：弹幕里什么都可能被当成口令）', async
   assert.equal(pool.codes.length, MAX_POOL_CODES);
 });
 
-// ══════════════════════════ 周期与门 ══════════════════════════
+// 周期与门
 
 test('5 小时 TTL 到点翻篇：口令与领取记录**一起清**', async () => {
   const pool = emptyPool();
@@ -237,7 +236,7 @@ test('场次只留最近 MAX_SESSIONS 条（不无限长）', async () => {
   assert.equal(pool.sessions.length, MAX_SESSIONS);
 });
 
-// ══════════════════════════ 日程与「下一场」══════════════════════════
+// 日程与「下一场」══════════════════════════
 
 test('日程保留**门会筛掉**的房间（预告/回放）—— "日程不能跟着丢"', async () => {
   const pool = emptyPool();
@@ -300,7 +299,7 @@ test('快照里的「下一场」三个字段**同源**（要么都有，要么�
   assert.equal(none.scheduleAtMs, null, '没探测过 ⇒ null（界面要能说"还没探测过"）');
 });
 
-// ══════════════════════════ 节流 ══════════════════════════
+// 节流
 
 test('抓取去重：一次抓取窗口内只放行一趟（空池天然放行、跨重启也成立）', async () => {
   const pool = emptyPool();
@@ -308,7 +307,7 @@ test('抓取去重：一次抓取窗口内只放行一趟（空池天然放行�
   noteScrape(pool, T0);
   assert.equal(scrapeReady(pool, T0 + SCRAPE_MIN_INTERVAL_MS - 1), false);
   assert.equal(scrapeReady(pool, T0 + SCRAPE_MIN_INTERVAL_MS), true);
-  // ⚠ 跨重启也成立：这是**持久化**字段，不是进程内标志（用户口径：一个实例只需要一个抓取）
+  // 注意：跨重启也成立：这是**持久化**字段，不是进程内标志（一个实例只需要一个抓取）
   noteScrape(pool, T0);
   assert.equal(scrapeReady(parsePool(serializePool(pool)).pool, T0 + 2000), false, '读盘后仍在窗口内');
 });
@@ -328,7 +327,7 @@ test('翻篇**不重置**限速（那是防封的节流，不是这一场的数�
   normalize(pool, T0);
   noteXhs(pool, T0);
   noteScrape(pool, T0);
-  // ⚠ 这里**不能**用 5 小时 TTL 来验：那时候限速窗口（30 分钟）早就过了，
+  // 注意：这里**不能**用 5 小时 TTL 来验：那时候限速窗口（30 分钟）早就过了，
   // 无论清没清都是"可以请求" ⇒ 断言成了**恒真**。改用"门关 + 宽限"让它 ~10 分钟
   // 就翻篇 —— 此时仍在 30 分钟窗口内，才验得出来。（mcloud 的用例同款理由。）
   noteGate(pool, true, T0);
@@ -339,11 +338,10 @@ test('翻篇**不重置**限速（那是防封的节流，不是这一场的数�
   assert.equal(pool.codes.length, 0, '先确认：口令确实清了');
   assert.equal(xhsReady(pool, t + 1), false, '翻篇不该把限速一起清掉');
   // 抓取去重那个窗口只有 180 秒，t 时早就过了 ⇒ 这里只断言**时间戳没被清**
-  // （拿 `scrapeReady` 断言会得到一个恒真的句子，等于没测）
   assert.equal(pool.lastScrapeAtMs, T0, '抓取去重的时间戳也不该被翻篇清掉');
 });
 
-// ══════════════════════════ 落盘 ══════════════════════════
+// 落盘
 
 test('落盘往返：形状不变（这是**跨重启**的唯一依据）', async () => {
   const pool = emptyPool();
@@ -389,12 +387,12 @@ test('store 适配层：写进去能读回来', async () => {
   assert.equal(codeState(loadPoolFrom(store).pool, '甲'), 'unknown');
 });
 
-// ══════════════════════════ 账号键 ══════════════════════════
+// 账号键
 
 test('账号键：稳定、不落手机号原文', async () => {
-  const a = accountKey('13800000000');
-  assert.equal(a, accountKey('13800000000'), '同号同键');
-  assert.notEqual(a, accountKey('13900000001'), '不同号不同键');
+  const a = accountKey('13800013800');
+  assert.equal(a, accountKey('13800013800'), '同号同键');
+  assert.notEqual(a, accountKey('19900000000'), '不同号不同键');
   assert.ok(!a.includes('138'), '键里不许出现手机号本身');
   assert.match(a, /^[0-9a-f]{16}$/);
   assert.equal(accountKey(''), 'default', '拿不到手机号 ⇒ 如实退化成一个常量键');
@@ -403,12 +401,12 @@ test('账号键：稳定、不落手机号原文', async () => {
 test('⚠ 账号键**不跟着凭据换票变**（否则池会把同一个账号当成两个人）', async () => {
   // 键取的是手机号（凭据里唯一稳定的那一段）的哈希，**不是**整串凭据的指纹：
   // 换票会改写 Authorization ⇒ 指纹会变 ⇒ "领过的口令"会被再投一次。
-  const before = accountKey('13800000000');
-  const after = accountKey('13800000000'); // 同一份手机号、换过 token
+  const before = accountKey('13800013800');
+  const after = accountKey('13800013800'); // 同一份手机号、换过 token
   assert.equal(before, after);
 });
 
-// ══════════════════════════ 时刻串 ══════════════════════════
+// 时刻串
 
 test('本地时刻串：格式对得上上游（**不断言具体值** —— 它跟机器时区走，F-019 的教训）', async () => {
   assert.match(localStamp(T0), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);

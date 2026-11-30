@@ -48,7 +48,7 @@ test('runDaily.detail 带「清理临时文件」和「今日云朵」', async (
   } as TaskDeps;
 
   const r = await runDaily(deps);
-  // 原生 token 的续期必须**排在所有任务之前**：到期那天先续，当前这一趟才用得上新 token。
+  // 原生 token 的续期必须**排在所有任务之前**：到期那天先续，当前该测试才用得上新 token。
   assert.equal(r.steps[0]?.name, '凭据续期', r.steps.map((s) => s.name).join(' → '));
   assert.ok(r.detail.some((l) => l.startsWith('清理临时文件：')), r.detail.join('\n'));
   assert.ok(r.detail.some((l) => l.startsWith('今日云朵：')), r.detail.join('\n'));
@@ -66,7 +66,7 @@ test('runDaily 带「App 任务状态」那几行；旧的三条任务**不再�
   const nowIso = '2026-11-01T07:00:00.000Z';
   const transport = (() => ({ status: 200, headers: {}, body: JSON.stringify({ code: 90001, msg: '未登录' }) })) as never;
   store.setState(SESSION_KEY, JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: nowIso }), nowIso);
-  // 矩阵读数（就是「App 任务矩阵」那一步落的格）—— 里面放 2026-11-01 真机那四条
+  // 矩阵读数（就是「App 任务矩阵」那一步落的格）—— 里面放 实际环境那四条
   const items = [
     { taskId: 549, name: '备份文件领好礼', state: 'WAIT', buttonOutText: '下月再来' },
     { taskId: 551, name: '连续31天开启云盘APP通知', state: 'WAIT', buttonOutText: '开启中', buttonOutDay: '29', buttonOutTotal: '31' },

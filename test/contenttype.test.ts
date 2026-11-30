@@ -1,4 +1,4 @@
-// 传输层补默认 `content-type` —— 守着 F-015 那条真机实测抓到的规则。
+// 传输层补默认 `content-type` —— 守着 F-015 那条验证抓到的规则。
 //
 // 这条规则的位置很要紧：它在**传输层**，不在构造器里。散在构造器里就会漏，
 // 而漏的表现是一个**看起来像"路径不存在"**的 404（线上网关按 content-type 路由）。
@@ -47,10 +47,10 @@ test('不改原对象（纯函数）', async () => {
 
 test('逐条按真实现的形状过一遍：哪几个该补、哪几个不该', async () => {
   const cases: [string, boolean][] = [
-    ['user/info', true], //  构造器不设 ⇒ 传输层补（**真机实测过**：不补这条它回 404/90001 家族）
-    ['tyrzLogin', true], //  同上 —— 就是这一条在真机上先回 404
+    ['user/info', true], // 构造器不设 ⇒ 传输层补（**验证过**：不补这条它回 404/90001 家族）
+    ['tyrzLogin', true], // 同上 —— 就是这一条在实际环境上先回 404
     ['journaling', false], // 自己声明了表单类型
-    ['draw', false], //      无体
+    ['draw', false], // 无体
     ['firstParticipate/give', false], // 无体
   ];
   const built: Record<string, ReturnType<typeof userInfoRequest>> = {
@@ -63,7 +63,7 @@ test('逐条按真实现的形状过一遍：哪几个该补、哪几个不该',
   for (const [name, shouldAdd] of cases) {
     const src = built[name]!;
     const out = applyDefaultContentType(src);
-    // ⚠ 判据是"**被补了没有**"，不是"有没有 content-type" ——
+    // 注意：判据是"**被补了没有**"，不是"有没有 content-type" ——
     // `journaling` 自己声明了表单类型，它有 content-type 但不是被补的
     const added =
       src.headers['content-type'] === undefined && out.headers['content-type'] === CONTENT_TYPE_JSON;
@@ -71,14 +71,14 @@ test('逐条按真实现的形状过一遍：哪几个该补、哪几个不该',
   }
 });
 
-// ── hostFetchOptions：`tls` 只对 https 生效（e2e 能在默认构建上跑的原因）──────
+// hostFetchOptions：`tls` 只对 https 生效（e2e 能在默认构建上跑的原因）──────
 
 test("hostFetchOptions：https + tls ⇒ 带上；http + tls ⇒ **丢掉**", async () => {
-  // ⚠ 这条守卫不是"顺手":宿主对 `tls:"native"` 是**先校验选项再发请求**
-  //   （面板 `hostapi::parse_tls_choice`）⇒ 给 http 请求填它，在没有 `legacy-tls`
-  //   的宿主上会直接报错，连"反正用不上"的机会都没有。
-  //   而本仓 e2e 全程只打 mock（`http://127.0.0.1`）—— 这条守卫正是
-  //   「e2e 可以在默认构建的面板上跑」的原因。
+  // 注意：这条守卫不是"同时":宿主对 `tls:"native"` 是**先校验选项再发请求**
+  // （面板 `hostapi::parse_tls_choice`）⇒ 给 http 请求填它，在没有 `legacy-tls`
+  // 的宿主上会直接报错，连"反正用不上"的机会都没有。
+  // 而仓库 e2e 全程只打 mock（`http://127.0.0.1`）—— 这条守卫正是
+  // 「e2e 可以在默认构建的面板上跑」的原因。
   const base = { method: 'POST', headers: {}, body: 'x' } as const;
 
   const https = hostFetchOptions({ ...base, url: 'https://v.cmcc-cs.cn/a', tls: 'native' }, 1500);

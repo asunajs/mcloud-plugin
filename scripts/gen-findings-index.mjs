@@ -5,11 +5,11 @@
 // 只能全文搜 —— 而搜到之后还得自己判断哪条是当时那条。
 //
 // 用法：
-//   node scripts/gen-findings-index.mjs          # 重写文件里的目录
-//   node scripts/gen-findings-index.mjs --check   # 只检查（CI / 测试用），不一致就非零退出
+// node scripts/gen-findings-index.mjs # 重写文件里的目录
+// node scripts/gen-findings-index.mjs --check # 只检查（CI / 测试用），不一致就非零退出
 //
-// ⚠ 目录写在两个标记之间，**别手改那一段** —— 手改会被下一次生成覆盖，
-//   而且 `test/docs.test.ts` 会红（它跑的就是这里的 `buildIndex`）。
+// 注意：目录写在两个标记之间，**别手改那一段** —— 手改会被下一次生成覆盖，
+// 而且 `test/docs.test.ts` 会红（它跑的就是这里的 `buildIndex`）。
 
 import fs from 'node:fs';
 

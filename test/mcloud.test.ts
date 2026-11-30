@@ -1,9 +1,9 @@
 // M1 上游层的测试：签名公式、响应信封、H5 头画像、调用层与 cookie。
 //
-// 原则和密码学那层一致：**尽量用独立信源**，而不是「跟我自己算的一样」。
-//   - 签名的期望值是**用 Node 的 md5 从字面拼接串现算**的（公式独立于我的实现）
-//   - 用带前导零的时间戳钉死「timestamp 不做数值归一化」这条（`007` 不是 `7`）
-//   - 信封的用例来自上游实拍的两种形状（原实现注释里写着的那些）
+// 原则和密码学那层一致：**尽量用独立信源**，而不是「跟插件自身算的一样」。
+// - 签名的期望值是**用 Node 的 md5 从字面拼接串现算**的（公式独立于实现）
+// - 用带前导零的时间戳钉死「timestamp 不做数值归一化」这条（`007` 不是 `7`）
+// - 信封的用例来自上游实拍的两种形状（原实现注释里写着的那些）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,10 +23,11 @@ import type { Transport } from '../src/mcloud/client.ts';
 
 const nodeMd5 = (s: string) => createHash('md5').update(s, 'utf8').digest('hex');
 
-/** 把签名公式**独立地**重述一遍，用来算期望值。
- *
- *  第一版我是在每个断言里手拼字符串，结果漏了 id 那一段、还以为是实现错了 ——
- *  手拼长串这种事写一次就会错一次，所以固定成这个函数：公式只在这里出现一次。 */
+/**
+ * 把签名公式**独立地**重述一遍，用来算期望值。
+ * 早期实现是在每个断言里手拼字符串，结果漏了 id 那一段、还以为是实现错了 ——
+ * 手拼长串这种事写一次就会错一次，所以固定成这个函数：公式只在这里出现一次。
+ */
 const wantSign = (saltKey: number, id: string, ts: string, nonce: string, other = '') => {
   const salt = saltKey === 2 ? 'sekaMdYYLIZfbCfm' : 'seedMdYYLIZfbCxg';
   return nodeMd5(`${salt}${id}${ts}${nonce}${other}${salt}`);
@@ -56,8 +57,8 @@ test('签名公式：salt 包裹两次，other 在尾盐之前', async () => {
 });
 
 test('timestamp 参与拼接时**不做数值归一化**（前导零必须保留）', async () => {
-  // 这条钉的是一个很容易「顺手优化掉」的行为：把 '007' 当数字处理会变成 '7'，
-  // 签名就对不上，而上游只会回一句「签名错误」，在真机上很难查。
+  // 这条钉的是一个很容易「同时优化掉」的行为：把 '007' 当数字处理会变成 '7'，
+  // 签名就对不上，而上游只会回一句「签名错误」，在实际环境上很难查。
   assert.equal(generateSignature('id', '007', 'n', 1, ''), wantSign(1, 'id', '007', 'n'));
   assert.notEqual(
     generateSignature('id', '007', 'n', 1, ''),
@@ -95,7 +96,7 @@ test('签到信封：数字 code、字符串 code、msg/message 两种键名都�
   assert.equal(b.ok, true);
   assert.equal(b.message, 'ok');
 
-  // 业务失败：ok=false，但要带上游原话
+  // 业务失败：ok=false，但要带上游原始文本
   const c = parseSignInEnvelope('{"code":1001,"msg":"已签到"}');
   assert.equal(c.ok, false);
   assert.equal(c.message, '已签到');
@@ -112,7 +113,7 @@ test('签到信封：数字 code、字符串 code、msg/message 两种键名都�
 
 test('result 形状不同就各取各的，不做「两种都吃」的兼容', async () => {
   // 原实现特意强调过：写一个「数组和对象都能吃」的解析器，
-  // 上游改形状时这条链不会响。这里用两个取值函数把选择权交给调用方。
+  // 上游改形状时该链路不会响。这里用两个取值函数把选择权交给调用方。
   const arr = parseSignInEnvelope('{"code":0,"result":[{"id":1}]}');
   assert.equal(resultArray(arr).length, 1);
   assert.deepEqual(resultObject(arr), {});
@@ -211,10 +212,10 @@ test('调用层：成功 / HTTP 失败 / 非 JSON / 传输层抛异常，都不�
 });
 
 test('调用层：宿主失败返回的是 {"error":…}（没有 body）—— 不能当成正常结果', async () => {
-  // ⚠️ 这三条是被真面板打出来的。宿主 `http_fetch` 失败时返回 `{"error": msg}`，
+  // 注意：这三条是被真面板打出来的。宿主 `http_fetch` 失败时返回 `{"error": msg}`，
   // 而不是 `{status, headers, body}` —— 文档里只写了成功形状。
   // 它**长得像正常结果**，于是 `res.body.length` 抛 TypeError，报错位置在插件里，
-  // 看起来像插件自己的 bug。第一版的我就是这么找上门的（见 docs/findings.md F-006）。
+  // 看起来像插件自己的 bug。早期实现的插件就是这么找上门的（见 docs/findings.md F-006）。
   const hostErr: Transport = async () => ({ error: '请求失败: connection refused' });
   const r1 = await callOnce(hostErr, { url: 'u', method: 'GET', headers: {}, body: undefined });
   assert.equal(r1.ok, false);

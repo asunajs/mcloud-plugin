@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# 提交前门禁：文件与提交信息都不许出现手机号。
+#
+# 为什么要有这一道：手机号一旦进 git，就只能靠改历史收回；提交信息尤其麻烦 ——
+# 它不在工作区里，改完文件看不见，等推上去才发现就已经晚了一步。
+#
+# 装法（每个仓各装一次，不提交到仓库）：
+#     ln -sf ../../scripts/pre-commit .git/hooks/pre-commit
+#
+# 跳过（仅限明知故犯，比如清理历史本身）：
+#     SKIP_PHONE_GATE=1 git commit ...
+set -uo pipefail
+[ "${SKIP_PHONE_GATE:-0}" = "1" ] && exit 0
+
+# 钩子装在 .git/hooks/ 下（软链），直接 `cd $(dirname $0)/..` 只会到 .git；
+# 用 git 自己问仓库根，装在哪都对。
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
+cd "$ROOT" || exit 1
+
+# 文件扫描：暂存区里已跟踪的文本文件
+if ! node scripts/check-phone-leak.mjs >/dev/null 2>&1; then
+  node scripts/check-phone-leak.mjs || true
+  echo "" >&2
+  echo "✗ 文件里有手机号泄露，提交被拦下。" >&2
+  echo "  确实要提交请先清理；清理历史本身可用 SKIP_PHONE_GATE=1。" >&2
+  exit 1
+fi
+
+# 提交信息扫描：把即将写入的 message 临时落盘再查
+MSG_FILE="${1:-}"
+if [ -n "$MSG_FILE" ] && [ -f "$MSG_FILE" ]; then
+  if node -e '
+    const fs = require("node:fs");
+    const t = fs.readFileSync(process.argv[1], "utf8");
+    const RE = /(?<![0-9])(?:1[3-9][0-9]{9}|1[3-9][0-9]{0,8}\*{2,}[0-9]{0,4}|\*{2,}[0-9]{4})(?![0-9])/;
+    const hit = t.match(RE);
+    if (hit) { console.error("✗ 提交信息里有号码：" + hit[0]); process.exit(1); }
+  ' "$MSG_FILE"; then
+    :
+  else
+    echo "" >&2
+    echo "✗ 提交信息是零号码区 —— 完整号、号段掩码、挂尾号掩码、合成号全都不行。" >&2
+    echo "  要指代就写「某号」「1 个号」。提交被拦下。" >&2
+    exit 1
+  fi
+fi
+
+exit 0

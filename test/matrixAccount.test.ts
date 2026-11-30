@@ -18,8 +18,8 @@ const exploding: Transport = async () => {
 function seeded() {
   const store = memStore();
   store.ensureSchema();
-  const a = upsertAccount(store, auth('19900000001'), NOW, 'A').account;
-  const b = upsertAccount(store, auth('19900000002'), NOW, 'B').account;
+  const a = upsertAccount(store, auth('13800013800'), NOW, 'A').account;
+  const b = upsertAccount(store, auth('19900000000'), NOW, 'B').account;
   selectAccount(store, b.id, NOW);
   const reading = (name: string): string =>
     JSON.stringify({

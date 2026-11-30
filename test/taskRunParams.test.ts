@@ -1,9 +1,9 @@
 // 「调试运行」的参数解析（`parseTaskRunParams`）—— 面板 `POST …/run` 的 `{params}`。
 //
 // 这一层的判据只有三条，但每条都容易写坏：
-//   · 空数组**不等于**全跑（那是静默反直觉）；
-//   · 账号**只接受一个**（调试一次跑一个号；多个号请用「日常」页）；
-//   · `force` 只放宽"子任务开关 / 账号停用"这两层门 —— 它不是"随便跑"。
+// · 空数组**不等于**全跑（那是静默反直觉）；
+// · 账号**只接受一个**（调试一次跑一个号；多个号请用「日常」页）；
+// · `force` 只放宽"子任务开关 / 账号停用"这两层门 —— 它不是"随便跑"。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,9 +45,9 @@ test('不认识的族 id ⇒ 错误并列出合法 id', () => {
 });
 
 test('账号：只接受一个；两个就是错误（调试一次跑一个号）', () => {
-  const ok = parseTaskRunParams({ accounts: ['13800138000'] });
+  const ok = parseTaskRunParams({ accounts: ['13800013800'] });
   assert.ok(!('error' in ok));
-  assert.equal(ok.account, '13800138000');
+  assert.equal(ok.account, '13800013800');
 
   const two = parseTaskRunParams({ accounts: ['a', 'b'] });
   assert.ok('error' in two);
@@ -74,7 +74,7 @@ test('params 不是对象 ⇒ 错误', () => {
 });
 
 test('⚠ 族开关的条数不许在注释/文案里写死（加族时最容易被忘掉的就是它）', async () => {
-  // 2026-11-26：`taskSwitches.ts` 的注释写着"五个 id"，而实际早就是**六个**（加了趣玩AI）；
+  // `taskSwitches.ts` 的注释写着"五个 id"，而实际早就是**六个**（加了趣玩AI）；
   // `webui` 里也有四处"那五格"。这类写死的条数不会报错，只会让下一个人数一遍再怀疑自己。
   const { readdirSync, readFileSync } = await import('node:fs');
   const { join } = await import('node:path');

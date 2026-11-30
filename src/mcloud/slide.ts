@@ -2,8 +2,8 @@
 //
 // # 为什么必须本地解
 //
-// 下单是**不可逆消耗**（这一族没有幂等键，`oid` 由服务端生成）。
-// ⚠ mcloud 那里写的是「拿 `0` 或上一次的答案去凑，是拿真豆去赌」—— 这个说法**不准确**：
+// 下单是**不可逆消耗**（该协议族没有幂等键，`oid` 由服务端生成）。
+// 注意：mcloud 那里写的是「拿 `0` 或上一次的答案去凑，是拿真豆去赌」—— 这个说法**不准确**：
 // offset 错了那一枪回 `514`，**不成交、也不扣豆**，代价只是白耗一次题面。
 // 所以"算不出来就不发"的理由是**它不可能成功**（确定失败的一枪没有意义），
 // 而不是"省豆" —— 何况**扣豆正是成交的标志**（扣了 = 拿到奖品了），那是目标不是损失。
@@ -20,13 +20,13 @@
 //
 // 判据只有"哪个平移量让轮廓落在边缘最多"，没有拟合、没有阈值 ——
 // 所以**底图边缘稀疏时它会退化**（峰值不突出）。`confidence` 就是为此留的：
-// 峰均值比。真机上要拿它判断"这次算的数能不能用"。
+// 峰均值比。实际环境上要拿它判断"这次算的数能不能用"。
 //
 // # 与 Rust 那份的关系
 //
 // mcloud 的 `mcloud_crypto/src/slide.rs`（582 行）是**另一套口径**（双口径交叉验证、
 // 不平滑判定、拟合 R²），比这份重得多。这里先用 `mcloud-sign` 这份：它是能跑的 TS，
-// 且与抓包同源。⚠ 两份的答案可能差 1-2 像素（Rust 的注释里记了"实拍分歧恰好是 1"），
+// 且与抓包同源。注意：两份的答案可能差 1-2 像素（Rust 的注释里记了"实拍分歧恰好是 1"），
 // 而那个量级在滑块的容差里。
 
 import { decodeImage } from '../crypto/png.ts';
@@ -34,8 +34,10 @@ import { decodeJpeg, isJpeg } from '../crypto/jpeg.ts';
 import { fromBase64 } from '../crypto/bytes.ts';
 import type { DecodedImage } from '../crypto/png.ts';
 
-/** ⚠ 不透明阈值：`alpha > 128` 才算不透明（**`128` 本身算透明**）。
- *  边界归属照抄 —— 改一个像素就会让轮廓多/少一圈点。 */
+/**
+ * 注意：不透明阈值：`alpha > 128` 才算不透明（**`128` 本身算透明**）。
+ * 边界归属照抄 —— 改一个像素就会让轮廓多/少一圈点。
+ */
 export const ALPHA_OPAQUE_THRESHOLD = 128;
 
 export interface SlideMatchResult {
@@ -100,7 +102,7 @@ export function matchSlide(
 
   // ③ 模板匹配
   const numContours = contourX.length;
-  // ⚠ 一个轮廓点都没有 ⇒ 返回 0 并**带 0 置信度**。调用方必须靠 confidence 判断，
+  // 注意：一个轮廓点都没有 ⇒ 返回 0 并**带 0 置信度**。调用方必须靠 confidence 判断，
   // 不能只看 offsetX（`0` 在这里既可能是"真的不用滑"，也可能是"没算出来"）
   if (numContours === 0) return { offsetX: 0, confidence: 0 };
 
@@ -127,17 +129,16 @@ export function matchSlide(
   return { offsetX: bestOffset, confidence: avgScore > 0 ? bestScore / avgScore : 0 };
 }
 
-/** 一张题面图（base64）⇒ 像素。**按魔数选解码器**。
- *
- *  # 为什么不能只认 PNG
- *
- *  兑换那条链的 `getSlide` 两张都是 PNG；而**领奖**那条（`getSlidePuzzle`）的
- *  底图 `picture` 是 **JPEG 680×400**、拼图切片才是 PNG（2026-10-31 实拍）。
- *  只认 PNG 的实现会在领奖那条上直接抛"PNG 签名不对" —— 而那句看起来像
- *  "题面坏了"，实际是我们只写了一半。
- *
- *  ⚠ 按**文件头**判，不按调用方传的 `picType`：实拍里 `picType` 说的是拼图切片
- *  那一种（`"png"`），不是底图那一种；拿它当全图的格式会判反。 */
+/**
+ * 一张题面图（base64）⇒ 像素。**按魔数选解码器**。
+ * # 为什么不能只认 PNG
+ * 兑换该链路的 `getSlide` 两张都是 PNG；而**领奖**那条（`getSlidePuzzle`）的
+ * 底图 `picture` 是 **JPEG 680×400**、拼图切片才是 PNG（2026-10-31 实拍）。
+ * 只认 PNG 的实现会在领奖那条上直接抛"PNG 签名不对" —— 而那句看起来像
+ * "题面坏了"，实际是插件只写了一半。
+ * 注意：按**文件头**判，不按调用方传的 `picType`：实拍里 `picType` 说的是拼图切片
+ * 那一种（`"png"`），不是底图那一种；拿它当全图的格式会判反。
+ */
 export function decodeSlideImage(bytes: Uint8Array): DecodedImage {
   if (isJpeg(bytes)) return decodeJpeg(bytes);
   // PNG 八字节签名。两个都认不出时给一句**说得清**的话 —— 别让上层的
@@ -159,14 +160,18 @@ export function calcSlideOffset(puzzleBase64: string, pictureBase64: string): Sl
   return matchSlide(picture, puzzle, picture.width, picture.height, puzzle.width, puzzle.height);
 }
 
-/** 老的入口（兑换那条链在用）：语义同 {@link calcSlideOffset}。
- *  留着这个名字是为了不让调用点跟着改；行为已经能认 JPEG。 */
+/**
+ * 老的入口（兑换该链路在用）：语义同 {@link calcSlideOffset}。
+ * 留着这个名字是为了不让调用点跟着改；行为已经能认 JPEG。
+ */
 export function calcPuzzleOffset(puzzleBase64: string, pictureBase64: string): SlideMatchResult {
   return calcSlideOffset(puzzleBase64, pictureBase64);
 }
 
-/** 置信度下限。⚠ **这个值是待实测的** —— 真机上要用几张实际题面标定。
- *  在那之前它只用于"别把 0 当答案"：静默返回 0 的那条路径一定带 0 置信度。 */
+/**
+ * 置信度下限。注意：**这个值是待验证的** —— 实际环境上要用几张实际题面标定。
+ * 在那之前它只用于"别把 0 当答案"：静默返回 0 的那条路径一定带 0 置信度。
+ */
 export const MIN_CONFIDENCE = 1.5;
 
 /** 这次算出来的能不能用。 */

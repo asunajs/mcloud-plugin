@@ -79,7 +79,7 @@ test('落地：账号进表、开关写账号层、公共层进 config.json', ()
 
   // 公共层进了统一配置文件：直接问端口（`read(path)` 是"读某一格"）
   assert.ok(report.settings.includes('task_redpack'));
-  // ⚠ 端口读到的是**配置文件里的原值**（布尔），不是 state 那层 `'1'/'0'`
+  // 注意：端口读到的是**配置文件里的原值**（布尔），不是 state 那层 `'1'/'0'`
   assert.equal(store.userConfig?.read('task_redpack'), false, 'common 里写的是关 ⇒ 公共层关');
 });
 
@@ -111,24 +111,24 @@ test('不是对象 / 缺 auth ⇒ 报清楚', () => {
 });
 
 test('预览要列出**账号级开关**（用户最想确认的就是"我那几族开着的会不会丢"）', async () => {
-  // 2026-11-26 实测：CLI 的 `config:import --dry-run` 只说"账号表 1 个、N 格设置"，
+  // 验证：CLI 的 `config:import --dry-run` 只说"账号表 1 个、N 格设置"，
   // 而旧文件里的 `红包派对.开启` / `算力大作战.开启` 其实会写进账号袋 —— 预览里一个字没提。
   const { parseLegacyAsign, describePlanSwitches } = await import('../src/mcloud/legacyImport.ts');
   const plan = parseLegacyAsign({
     caiyun: [
-      { phone: '13900139000', auth: 'Basic ZmFrZQ==', nickname: '假号', 红包派对: { 开启: true }, 算力大作战: { 开启: false } },
+      { phone: '13800013800', auth: 'Basic ZmFrZQ==', nickname: '假号', 红包派对: { 开启: true }, 算力大作战: { 开启: false } },
     ],
   });
   const got = describePlanSwitches(plan);
   assert.ok(got.some((x) => x.includes('红包派对=开')), got.join(' | '));
   assert.ok(got.some((x) => x.includes('算力大作战=关')), got.join(' | '));
   // 没写开关的号不该冒出来
-  const plan2 = parseLegacyAsign({ caiyun: [{ phone: '13900139003', auth: 'Basic ZmFrZQ==' }] });
+  const plan2 = parseLegacyAsign({ caiyun: [{ phone: '19900000000', auth: 'Basic ZmFrZQ==' }] });
   assert.deepEqual(describePlanSwitches(plan2), []);
 });
 
 test('面板预览的 note 里要**看得见是哪几个开关**（界面只显示 note）', async () => {
-  // 2026-11-26：只往响应里加 `switches` 字段没用 —— 界面渲染的是 `r.note`。
+  // 只往响应里加 `switches` 字段没用 —— 界面渲染的是 `r.note`。
   // 所以 note 本身要列出开关（超过 4 个就折成"等 N 个"）。
   const { mcloudRoutes } = await import('../src/mcloud/routes.ts');
   const { memStore } = await import('../src/store/memory.ts');
@@ -148,7 +148,7 @@ test('面板预览的 note 里要**看得见是哪几个开关**（界面只显�
   const route = routes.find((r) => r.path.endsWith('/config/import'))!;
   const doc = {
     caiyun: [
-      { phone: '13900139003', auth: 'Basic ZmFrZQ==', nickname: '假号', 红包派对: { 开启: true } },
+      { phone: '19900000000', auth: 'Basic ZmFrZQ==', nickname: '假号', 红包派对: { 开启: true } },
     ],
   };
   const res = await route.handler({

@@ -2,9 +2,9 @@
 // 外加底座那条「错过太久就不做」的策略。
 //
 // 两条是**行为断言**（不是功能断言），它们才是这里真正的价值：
-//   ① 手动触发（`lateMs` 负数）**不能**被跳过策略当成"晚" —— 否则点「立即执行」
-//      反而什么都不做（面板 F-001 的连带影响）
-//   ② 每个请求的 query 逐字正确（params 抄错是最容易犯、最难查的错）
+// ① 手动触发（`lateMs` 负数）**不能**被跳过策略当成"晚" —— 否则点「立即执行」
+// 反而什么都不做（面板 F-001 的连带影响）
+// ② 每个请求的 query 逐字正确（params 抄错是最容易犯、最难查的错）
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -166,7 +166,7 @@ test('③ 底座：错过太久就跳过，但**手动触发（负数）不算�
   assert.equal(out2.skipped, undefined);
   assert.equal(out2.ok, true);
 
-  // ⚠️ 关键：手动触发时面板给的 lateMs 是**负数**（F-001）—— 不能当成"晚"
+  // 注意：关键：手动触发时面板给的 lateMs 是**负数**（F-001）—— 不能当成"晚"
   const s3 = seeded();
   const out3 = await runTask({ store: s3, transport: ok({}), nowIso: NOW, lateMs: -290918 }, spec, judge);
   assert.equal(out3.skipped, undefined, '手动触发必须照做');
@@ -184,7 +184,6 @@ test('底座：失败原因落盘，成功时清掉；没有会话不发请求',
   assert.equal(okOut.ok, true);
   assert.equal(store.getState('mcloud.last_error.prizes'), '', '成功后要清掉上次的失败');
 
-  // 没有会话
   const empty = memStore();
   empty.ensureSchema();
   let n = 0;

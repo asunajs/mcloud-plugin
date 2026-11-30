@@ -2,10 +2,10 @@
 // `mcloud-capture/mcloud/capture/app-share-434-claim-samples.txt`。
 //
 // 钉住四件事：
-//   ① 判据来自服务端（currstep=22 / 按钮「领N豆」），不自己算 7 天
-//   ② 只发一发 `GET task/click?key=task&id=434`，只有 `code=0 && result.num>0` 算到账
-//   ③ 按月幂等（不可回滚的东西绝不重发）
-//   ④ 领奖档不进 appTask 那台「传文件→建外链→删外链」状态机
+// ① 判据来自服务端（currstep=22 / 按钮「领N豆」），不自己算 7 天
+// ② 只发一发 `GET task/click?key=task&id=434`，只有 `code=0 && result.num>0` 算到账
+// ③ 按月幂等（不可回滚的东西绝不重发）
+// ④ 领奖档不进 appTask 那台「传文件→建外链→删外链」状态机
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -108,7 +108,7 @@ function mkDepsWithMatrix(
   return { deps, sent };
 }
 
-// ── ① 判据（纯函数，零 IO） ────────────────────────────────────────────
+// ① 判据（纯函数，零 IO）
 
 test('判据：currstep=22 与「领20豆」都认，攒份数那档不认', async () => {
   const parsed = parseMatrixItem(RAW_CLAIM_ROW)!;
@@ -130,7 +130,7 @@ test('判据：currstep=22 与「领20豆」都认，攒份数那档不认', asy
   assert.equal(SHARE_TASK_ID, 434);
 });
 
-// ── ② 到账豆数只认 result.num ──────────────────────────────────────────
+// ② 到账豆数只认 result.num
 
 test('claimedBeans 只认 result.num（数字串也认，缺了/0 不算）', async () => {
   assert.equal(claimedBeans(parseSignInEnvelope(OK_20)), 20);
@@ -140,7 +140,7 @@ test('claimedBeans 只认 result.num（数字串也认，缺了/0 不算）', as
   assert.equal(claimedBeans(parseSignInEnvelope('{"code":0,"result":null}')), undefined);
 });
 
-// ── ③ 没有领奖档 / 幂等 ────────────────────────────────────────────────
+// ③ 没有领奖档 / 幂等
 
 test('没攒到领奖档 ⇒ 不发请求', async () => {
   const row = parseMatrixItem({ ...RAW_CLAIM_ROW, currstep: 3, button: { app: { text: '已完成' } } });
@@ -216,7 +216,7 @@ test('换了月份 ⇒ 可以再领', async () => {
   assert.equal(sent.filter((q) => q.url === CLICK_URL).length, 2);
 });
 
-// ── ④ 服务端没认 ⇒ 不伪造成功、不记幂等（下一趟能重试） ────────────────
+// ④ 服务端没认 ⇒ 不伪造成功、不记幂等（后续运行能重试）
 
 for (const [name, body] of [
   ['code 非 0', '{"code":11029,"msg":"活动太火爆了","result":{"num":20}}'],
@@ -248,7 +248,7 @@ test('请求都没发出去 ⇒ 不记幂等', async () => {
   assert.notEqual(store.getState(STATE_SHARE_CLAIM_DONE), MONTH);
 });
 
-// ── ⑤ 领奖档不许进 appTask 的分享状态机 ────────────────────────────────
+// ⑤ 领奖档不许进 appTask 的分享状态机
 
 test('领奖档被 pendingItems 排除（不再传文件/建外链）', async () => {
   const store = storeWith([parseMatrixItem(RAW_CLAIM_ROW)]);
@@ -263,7 +263,7 @@ test('还在攒份数的 434 照样是分享待办（别把正常那一档也挡
   assert.deepEqual(pendingItems(deps).map((p) => p.itemId), [434]);
 });
 
-// ── ⑥ 日常链真的接上了（runDaily 全链） ────────────────────────────────
+// ⑥ 日常链真的接上了（runDaily 全链）
 
 test('runDaily 有「分享领奖」这一步，且领奖档真发出那一发', async () => {
   const { runDaily } = await import('../src/mcloud/dailyRun.ts');

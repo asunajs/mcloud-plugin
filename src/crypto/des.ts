@@ -3,15 +3,15 @@
 // 权威源：`mcloud/crates/mcloud-crypto/src/des.rs`（`des_encrypt_b64`）+ mcloud-sign 的
 // `smid/index.ts`（它走 crypto-js 的 `DES/ECB/NoPadding`）。两者同口径：
 //
-//   fit_key8(key) = key[0..8] 截断 + 用 **\0** 补齐
-//   明文补到 8 的整数倍 —— **零填充**（⚠ 不是 PKCS7；AES 那边才是 PKCS7）
-//   逐 8 字节块 ECB
-//   输出 **base64**（⚠ AES 那边输出的是 hex）
-//   空明文 ⇒ 返回**空串**（无块可加密），不是错误
+// fit_key8(key) = key[0..8] 截断 + 用 **\0** 补齐
+// 明文补到 8 的整数倍 —— **零填充**（注意：不是 PKCS7；AES 那边才是 PKCS7）
+// 逐 8 字节块 ECB
+// 输出 **base64**（注意：AES 那边输出的是 hex）
+// 空明文 ⇒ 返回**空串**（无块可加密），不是错误
 //
-// ⚠ 算法与五张表都是照 **crypto-js** 的形态来的（表见 `desTables.ts`），
+// 注意：算法与五张表都是照 **crypto-js** 的形态来的（表见 `desTables.ts`），
 // 尤其是 `SBOX_P` 那种"已合并 S 盒 + P 置换"的对象映射 —— 见那个文件的注释。
-// 验收用 FIPS 的已知答案（`test/des.test.ts`），不测"跟我自己算的一样"。
+// 验收用 FIPS 的已知答案（`test/des.test.ts`），不测"跟插件自身算的一样"。
 
 import { fromBase64, fromUtf8, toBase64, utf8 } from './bytes.ts';
 import { BIT_SHIFTS, PC1, PC2, SBOX_MASK, SBOX_P } from './desTables.ts';
@@ -24,10 +24,11 @@ export function fitKey8(key: string): Uint8Array {
   return out;
 }
 
-/** 明文补到 8 的整数倍：**零填充**。
- *
- *  ⚠ 长度正好是整数倍时**不补**（与 AES 的 PKCS7 相反 —— 那边要补一整块）。
- *  这条差异抄错的表现是"最后一块多出 8 个 0 字节"，而 base64 串只是长了一截。 */
+/**
+ * 明文补到 8 的整数倍：**零填充**。
+ * 注意：长度正好是整数倍时**不补**（与 AES 的 PKCS7 相反 —— 那边要补一整块）。
+ * 这条差异抄错的表现是"最后一块多出 8 个 0 字节"，而 base64 串只是长了一截。
+ */
 export function zeroPadToBlock(msg: Uint8Array, blockSize: number): Uint8Array {
   const rem = msg.length % blockSize;
   if (rem === 0) return msg;
@@ -61,7 +62,7 @@ export function desSubKeys(key: Uint8Array): number[][] {
       const left = keyBits[((PC2[i]! - 1) + bitShift) % 28]! << (31 - (i % 6));
       const right = keyBits[28 + (((PC2[i + 24]! - 1) + bitShift) % 28)]! << (31 - (i % 6));
       const a = (i / 6) | 0;
-      // ⚠ `subKey[a]` 第一次是 `undefined`；JS 里 `undefined | x === x`，
+      // 注意：`subKey[a]` 第一次是 `undefined`；JS 里 `undefined | x === x`，
       // 但 TS 不允许这么写 —— 显式兜 0，语义一样
       subKey[a] = (subKey[a] ?? 0) | left;
       subKey[4 + a] = (subKey[4 + a] ?? 0) | right;
@@ -105,7 +106,7 @@ export function desCryptBlock(
     const sk = subKeys[round]!;
     let f = 0;
     for (let i = 0; i < 8; i += 1) {
-      // ⚠ `& SBOX_MASK[i]` 的结果可能是负数（掩码最高位是 1），所以必须 `>>> 0`
+      // 注意：`& SBOX_MASK[i]` 的结果可能是负数（掩码最高位是 1），所以必须 `>>> 0`
       // 变成无符号 —— `SBOX_P` 的键是**无符号**值，用负数查会全部落空（查不到就是 0），
       // 而那样得到的是一份"结构完整但完全错"的密文
       const idx = ((R ^ sk[i]!) & SBOX_MASK[i]!) >>> 0;
@@ -136,7 +137,7 @@ export function desCryptBlock(
 export function desEcbEncrypt(key: Uint8Array, msg: Uint8Array): Uint8Array {
   if (key.length !== 8) throw new Error(`DES: 密钥必须是 8 字节（得到 ${key.length}）`);
   const padded = zeroPadToBlock(msg, 8);
-  // ⚠ 空明文 ⇒ 无块可加密 ⇒ 输出也是空（不是"一个全零块"）
+  // 注意：空明文 ⇒ 无块可加密 ⇒ 输出也是空（不是"一个全零块"）
   if (padded.length === 0) return new Uint8Array(0);
   const subKeys = desSubKeys(key);
   const out = new Uint8Array(padded.length);
@@ -191,11 +192,11 @@ export function desEcbDecrypt(key: Uint8Array, cipher: Uint8Array): Uint8Array {
 export function desDecryptBase64(cipherB64: string, key: string): string {
   const raw = desEcbDecrypt(fitKey8(key), fromBase64(cipherB64));
   let end = raw.length;
-  // ⚠ **PKCS#5/7 去填充**：上游（`disk:queryUserToken` 的 `account`）是**带填充**的。
-  //   不去掉的话解出来是 `13700137001\x05\x05\x05\x05\x05`，而那个值会被拿去拼
-  //   AI 域的 `Authorization: Basic mobile:<手机号>:<token>` ⇒ 服务端回
-  //   **`01000002 鉴权失败`**（现场 2026-11-01 自测：609/1057 两条 AI 对话全挂在这）。
-  //   参考实现 `mcloud/crypto` 的 `des_decrypt_b64` 就是按"最后一个字节给长度"去的 ✓。
+  // 注意：**PKCS#5/7 去填充**：上游（`disk:queryUserToken` 的 `account`）是**带填充**的。
+  // 不去掉的话解出来是 `13800013800\x05\x05\x05\x05\x05`，而那个值会被拿去拼
+  // AI 域的 `Authorization: Basic mobile:<手机号>:<token>` ⇒ 服务端回
+  // **`01000002 鉴权失败`**（故障现场 本地验证：609/1057 两条 AI 对话全挂在这）。
+  // 参考实现 `mcloud/crypto` 的 `des_decrypt_b64` 就是按"最后一个字节给长度"去的。
   const pad = end === 0 ? 0 : raw[end - 1]!;
   if (pad >= 1 && pad <= 8 && pad <= end) {
     let allPad = true;

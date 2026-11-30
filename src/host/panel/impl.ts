@@ -1,11 +1,11 @@
 // panel:host 的**唯一**使用者。
 //
 // 把面板的 async op 收成端口：
-//   · 日志   → info / warn / error（async，发出去就不等：日志是旁路）
-//   · Http   → fetch（异步 op；P3 之后只剩它，http_fetch 不再用）
-//   · 存储   → sqlite_*_sync（P4 换成本地 JSON，这一条就没了）
-//   · 注册   → register_cron / register_web / sidebar / set_job_*
-//   · 配置   → self_config
+// · 日志 → info / warn / error（async，发出去就不等：日志是旁路）
+// · Http → fetch（异步 op；P3 之后只剩它，http_fetch 不再用）
+// · 存储 → sqlite_*_sync（P4 换成本地 JSON，这一条就没了）
+// · 注册 → register_cron / register_web / sidebar / set_job_*
+// · 配置 → self_config
 //
 // 这里不写任何业务判断，也不 import 业务代码 —— 它只做"形状翻译"。
 
@@ -28,8 +28,10 @@ function text(msg: unknown): string {
   }
 }
 
-/** 面板的日志 op 是 async；调用方是同步代码 ⇒ 发出去就不管。
- *  日志失败不该让插件炸掉（面板的语义也是"日志是旁路"）。 */
+/**
+ * 面板的日志 op 是 async；调用方是同步代码 ⇒ 发出去就不管。
+ * 日志失败不该让插件炸掉（面板的语义也是"日志是旁路"）。
+ */
 function emit(op: string, msg: string): void {
   try {
     void Promise.resolve(host[op](msg)).catch(() => {});
@@ -66,14 +68,14 @@ export function panelLogger(level: LogLevel, msg: string): void {
   }
 }
 
-// ── I/O（同步 op；P3/P4 会缩到只剩 ws + smtp）────────────────────────
+// I/O（同步 op；P3/P4 会缩到只剩 ws + smtp）────────────────────────
 
 export const panelIo: Io = {
   async fetch(url, opts) {
     try {
       // options 整包透传：tls:'native' 会走面板的平台 TLS（只有它能谈 CBC 套件）。
-      // ⚠ 用**异步** op fetch（rquickjs 的 Async），不是 http_fetch ——
-      //   后者背后是 sync_bridge（新起线程 + 新 runtime，并阻塞整个插件线程）。
+      // 注意：用**异步** op fetch（rquickjs 的 Async），不是 http_fetch ——
+      // 后者背后是 sync_bridge（新起线程 + 新 runtime，并阻塞整个插件线程）。
       const r = await host.fetch(url, opts ?? {});
       return { status: r?.status ?? 0, headers: r?.headers ?? {}, body: r?.body ?? '' } as FetchOutcome;
     } catch (e) {
@@ -88,7 +90,7 @@ export const panelIo: Io = {
     return host.sqlite_exec_sync(sql, params ?? []);
   },
   smtp(opts) {
-    // 面板的 smtp_send 是同步 op，形状 { ok, response }；失败抛错（文本是服务器原话）
+    // 面板的 smtp_send 是同步 op，形状 { ok, response }；失败抛错（文本是服务器原始文本）
     const r = host.smtp_send(opts as SmtpOptions);
     return { ok: r?.ok === true, response: String(r?.response ?? '') };
   },
@@ -106,7 +108,7 @@ export const panelIo: Io = {
   },
 };
 
-// ── 路由：面板只给「一个插件的兜底 handler」，路径分派在插件侧 ──────────
+// 路由：面板只给「一个插件的兜底 handler」，路径分派在插件侧
 
 interface RouteEntry {
   path: string;
@@ -171,7 +173,7 @@ function jobCall(op: string, ...args: unknown[]): void {
   }
 }
 
-// ── 任务 ───────────────────────────────────────────────────────────
+// 任务
 
 /** 面板的 handler 表（引擎建好的那个全局对象）。**只有 task.ts 用**。 */
 export function handlersTable(): Record<string, (e: PanelEvent) => unknown> {
@@ -191,12 +193,12 @@ export const panel: PanelHost = {
     try {
       await host.register_cron(def.name, def.cron, def.budget_ms, Object.keys(opts).length > 0 ? opts : undefined);
     } catch (e) {
-      // ⚠ **要抛**：register_cron 的失败只有三种 —— cron 写错（开发者的错）、
-      //   lead_ms 超限（同）、调度器已退出（面板正在关）。哪种都意味着这条任务
-      //   **永远不会跑也不会重试**，而吞掉的话插件看起来装好了、卡片也写了，
-      //   只有日志里一条 error（F-143 之前的启动期 6 条 warn 就是这种混在里面）。
-      //   抛出去 = 插件加载失败 = /readyz 的 failed_plugins 里看得见
-      //   （F-142 的教训：静默失败要让它显形，deploy 脚本抓的就是这个）。
+      // 注意：**要抛**：register_cron 的失败只有三种 —— cron 写错（开发者的错）、
+      // lead_ms 超限（同）、调度器已退出（面板正在关）。哪种都意味着这条任务
+      // **永远不会跑也不会重试**，而吞掉的话插件看起来装好了、卡片也写了，
+      // 只有日志里一条 error（F-143 之前的启动期 6 条 warn 就是这种混在里面）。
+      // 抛出去 = 插件加载失败 = /readyz 的 failed_plugins 里看得见
+      // （F-142 的教训：静默失败要让它显形，deploy 脚本抓的就是这个）。
       emit('error', '注册任务 ' + def.name + '（' + def.cron + '）失败: ' + text(e));
       throw e;
     }
@@ -232,7 +234,7 @@ export const panel: PanelHost = {
 
   async selfConfig(): Promise<Record<string, unknown>> {
     try {
-      // 面板的垫片已经 JSON.parse 过了；字符串那支留给别家宿主（踩过：只认字符串 ⇒ 永远 {}）
+      // 面板的垫片已经 JSON.parse 过了；字符串那支留给别家宿主（已知问题：只认字符串 ⇒ 永远 {}）
       const v = (await host.self_config()) as unknown;
       const obj = typeof v === 'string' ? (JSON.parse(v) as unknown) : v;
       return obj !== null && typeof obj === 'object' && !Array.isArray(obj)

@@ -29,8 +29,8 @@ export function makeZip(entries) {
   const chunks = [];
   const central = [];
   let offset = 0;
-  // ⚠ 固定 DOS 时间戳（1980-01-01 00:00）：同一份输入打出**同一个字节流**，
-  //   这样 release 里的 sha256 才可复现、可对比（默认用当前时间就做不到）。
+  // 注意：固定 DOS 时间戳（1980-01-01 00:00）：同一份输入打出**同一个字节流**，
+  // 这样 release 里的 sha256 才可复现、可对比（默认用当前时间就做不到）。
   const dosTime = 0;
   const dosDate = (1 << 5) | 1; // 1980-01-01
 

@@ -2,9 +2,9 @@
 //
 // # 为什么要单独一层
 //
-// 这一族的"该不该打一枪写请求"只看一个数：任务表里那条的 `userStatus`。
+// 该协议族的"该不该打一枪写请求"只看一个数：任务表里那条的 `userStatus`。
 // 把它写成纯函数，才能在零抓包的情况下把判据**钉死**（`test/redpackRules.test.ts`），
-// 而真账号第一次跑只需要验"上游给的码我认不认识"，不需要再验一次分支逻辑。
+// 而真账号第一次跑只需要验"上游给的码插件识别不认识"，不需要再验一次分支逻辑。
 //
 // # 四档，其中一档是**刻意**的
 //
@@ -12,12 +12,12 @@
 // （2、5、99 …）落第四档 `unknown`：
 //
 // * 参照实现会把陌生码当成"未完成"照样去打写请求（`Number(task.userStatus ?? 0)`
-//   之后直接走"去完成"）；
+// 之后直接走"去完成"）；
 // * 这里**不发**。理由不是"更严谨"这种姿态，而是一条具体的钱：陌生码完全可能是
-//   "已经领过了"的另一句说法，对它再打一枪就是对一条可能已经到账的任务重复领。
-//   少做一条的代价是少挣几分钱，多做一条的代价是**上游账目对不上**而我们说不清。
-// * ⚠ **缺** `userStatus` 那一格与"读到陌生码"是两回事：缺格按 0（未完成）走，
-//   这是参照实现自己定下的（`?? 0`），也是任务表里"没发过的新条目"的正常形状。
+// "已经领过了"的另一句说法，对它再打一枪就是对一条可能已经到账的任务重复领。
+// 少做一条的代价是少挣几分钱，多做一条的代价是**上游账目对不上**而插件说不清。
+// * 注意：**缺** `userStatus` 那一格与"读到陌生码"是两回事：缺格按 0（未完成）走，
+// 这是参照实现自己定下的（`?? 0`），也是任务表里"没发过的新条目"的正常形状。
 //
 // # 钱数怎么念
 //
@@ -110,10 +110,10 @@ export function parseTaskList(data: unknown): RedpackTaskList {
       .map(toTask)
       .filter((t): t is RedpackTask => t !== undefined),
   }));
-  // ⚠ **只认 `isToday === 1` 那一格**，没有今天那一格就是"今天没有签到"。
-  //   参照实现也是 `find(item => item.isToday === 1)` 之后 `if (!today) return`，
-  //   不拿第一条兜底 —— 第一条完全可能是**昨天**那格，拿它的状态说今天的事，
-  //   日志里那句「已完成: 每日签到」就是假结论。
+  // 注意：**只认 `isToday === 1` 那一格**，没有今天那一格就是"今天没有签到"。
+  // 参照实现也是 `find(item => item.isToday === 1)` 之后 `if (!today) return`，
+  // 不拿第一条兜底 —— 第一条完全可能是**昨天**那格，拿它的状态说今天的事，
+  // 日志里那句「已完成: 每日签到」就是假结论。
   const today = rpArr(data, 'configTaskSignList').find((x) => rpNum(x, 'isToday') === 1);
   return {
     sign: redpackIsRecord(today)
@@ -133,9 +133,11 @@ export function findTask(list: RedpackTaskList, taskCode: string): RedpackTask |
   return list.tasks.find((t) => t.taskCode === taskCode);
 }
 
-/** 编号能不能原样发出去。活动站的 `id` 有时是数字、有时是数字串 —— 照它给的形式发回，
- *  但**别的形状一律不收**（`null` / 对象 / 空串发出去只会得到一个含糊的错误码，
- *  而那句错误码在日志里看起来像"活动站坏了"）。 */
+/**
+ * 编号能不能原样发出去。活动站的 `id` 有时是数字、有时是数字串 —— 照它给的形式发回，
+ * 但**别的形状一律不收**（`null` / 对象 / 空串发出去只会得到一个含糊的错误码，
+ * 而那句错误码在日志里看起来像"活动站坏了"）。
+ */
 export function sendableId(id: unknown): string | number | undefined {
   if (typeof id === 'number') return Number.isFinite(id) ? id : undefined;
   if (typeof id === 'string' && id.trim() !== '') return id;
@@ -148,7 +150,7 @@ export function amountSuffix(task: Pick<RedpackTask, 'amount'>): string {
   return task.amount === undefined ? '' : ` (${t})`;
 }
 
-// ───────────────────────── 三张码表 ─────────────────────────
+// 三张码表
 
 /** 先登记、等一会儿、再报"浏览过了"（参照实现 `BROWSE_TASKS`）。 */
 export const BROWSE_TASKS: readonly string[] = ['NOVICE_2', 'NOVICE_3', 'MONTHLY_1'];
@@ -157,7 +159,7 @@ export const DIRECT_TASKS: readonly string[] = ['MONTHLY_4', 'MONTHLY_5'];
 /** 规则上只能人工做的那几条与它的原因。 */
 export const MANUAL_TASKS: Readonly<Record<string, string>> = { NOVICE_1: '需跳转领取定向流量' };
 
-/** 每日使用云机（要真的进云机用过才算，我们只能把登记那一枪发出去）。 */
+/** 每日使用云机（要真的进云机用过才算，插件只能把登记那一枪发出去）。 */
 export const CLOUD_USE_CODE = 'DAILY_1';
 /** 在云手机里安装应用（会**往用户的云机里装包**）。 */
 export const INSTALL_CODE = 'MONTHLY_2';
@@ -182,12 +184,13 @@ export function manualReason(taskCode: string): string {
   return MANUAL_TASKS[taskCode] ?? '未知任务';
 }
 
-// ───────────────────────── 题库 ─────────────────────────
+// 题库
 
-/** 参照实现写死的题面 → 答案对照表（15 条，逐条照抄）。
- *
- *  ⚠ 这是上游题面与答案的对照，**不是**我们推出来的。题面哪天改字，这里就查不到
- *  ⇒ 走「未知题目 ⇒ 需手动完成」，而不是瞎猜一个字母。 */
+/**
+ * 参照实现写死的题面 → 答案对照表（15 条，逐条照抄）。
+ * 注意：这是上游题面与答案的对照，**不是**插件推出来的。题面哪天改字，这里就查不到
+ * ⇒ 走「未知题目 ⇒ 需手动完成」，而不是瞎猜一个字母。
+ */
 export const KNOWN_ANSWERS: Readonly<Record<string, string>> = {
   '如何查看并更新移动云手机客户端最新版本？': "进入'我的'-点击'关于云手机'-点击'检查新版本'",
   '移动云手机可领取定向流量，每月赠送的定向流量是（  ）。': '30GB',
@@ -253,7 +256,7 @@ export function answerLetter(topic: RedpackTopic): string | undefined {
   return ANSWER_LETTERS[at];
 }
 
-// ───────────────────────── 云手机 ─────────────────────────
+// 云手机
 
 export interface RedpackPhone {
   instanceId: string;
@@ -271,8 +274,10 @@ function toPhone(v: unknown): RedpackPhone | undefined {
   };
 }
 
-/** 两档（ACTIVE / PENDING）读回来的云机合成一条列表。
- *  形状照参照实现：`data.data` 是对象时取它，否则取 `data`，再取 `subscribeDetails`。 */
+/**
+ * 两档（ACTIVE / PENDING）读回来的云机合成一条列表。
+ * 形状照参照实现：`data.data` 是对象时取它，否则取 `data`，再取 `subscribeDetails`。
+ */
 export function parsePhones(data: unknown): RedpackPhone[] {
   const nested = redpackIsRecord(data) && redpackIsRecord(data.data) ? data.data : data;
   return rpArr(nested, 'subscribeDetails')
@@ -290,7 +295,7 @@ export function phoneUsable(phone: RedpackPhone | undefined): boolean {
   return phone !== undefined && phone.instanceId !== '' && !phone.locked;
 }
 
-// ───────────────────────── 应用列表 / 装机进度 ─────────────────────────
+// 应用列表 / 装机进度
 
 export interface RedpackApp {
   /** 上报装机结果用这个 */
@@ -313,8 +318,10 @@ export function parseApps(data: unknown): RedpackApp[] {
     .filter((a) => a.packageName !== '');
 }
 
-/** 从 `instanceApkInstallStatus` 的响应里读装机状态。
- *  参照实现：`data` 是数组就用它，否则取 `data.list`，再取 `[0].instanceList[0].installStatus`。 */
+/**
+ * 从 `instanceApkInstallStatus` 的响应里读装机状态。
+ * 参照实现：`data` 是数组就用它，否则取 `data.list`，再取 `[0].instanceList[0].installStatus`。
+ */
 export function readInstallStatus(data: unknown): number | undefined {
   const list = Array.isArray(data) ? data : redpackIsRecord(data) && Array.isArray(data.list) ? data.list : [];
   const first = list[0];
@@ -346,7 +353,7 @@ export function readInstallProgress(data: unknown): number | undefined {
   return rpNum(data, 'taskStatus');
 }
 
-// ───────────────────────── 余额 / 奖励 ─────────────────────────
+// 余额 / 奖励
 
 export function readBalance(data: unknown): { can: number | undefined; total: number | undefined } {
   const info = redpackIsRecord(data) && redpackIsRecord(data.info) ? data.info : {};

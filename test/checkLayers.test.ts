@@ -1,6 +1,6 @@
 // 分层门禁自己的判据：`importsOf` 要认得**三种 import 形状**。
 //
-// 2026-11-26 实测的坑：原来只查 `from 'node:`，我往 `src/mcloud/rand.ts` 加一行
+// 验证的坑：原来只查 `from 'node:`，向 `src/mcloud/rand.ts` 加一行
 // `import 'node:fs';`（副作用形式）—— **门禁照样通过**。只认一种写法的门禁等于没有。
 
 import { test } from 'node:test';

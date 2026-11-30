@@ -1,6 +1,6 @@
-// 时间戳：界面上凡是说「上一轮」的地方都要能回答「上一轮是什么时候」。
+// 时间戳：界面上凡是说「此前」的地方都要能回答「此前是什么时候」。
 //
-// 2026-11-17 用户原话：「为啥是具体时间，因为说上一轮，也没人知道上一轮是什么时候」。
+// 「为啥是具体时间，因为说此前，也没人知道此前是什么时候」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memStore } from '../src/store/memory.ts';

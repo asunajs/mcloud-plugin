@@ -3,13 +3,13 @@
 // # 守的是什么
 //
 // ① **死链**。README 里 `[文字](路径)` 那种链接最容易烂：文件改名/挪位置之后
-//    链接还在，点进去 404。而**没有任何东西会因此报错** —— 只有人点到才知道。
-//    这一条是纯机械检查，成本极低、收益极高。
+// 链接还在，点进去 404。而**没有任何东西会因此报错** —— 只有人点到才知道。
+// 这一条是纯机械检查，成本极低、收益极高。
 //
 // ② **README 不许描述已经删掉的结构**。这一版把「25 条一次一步的任务」
-//    整个删掉了，而 README 是最容易漏改的地方 —— 它**主动误导**：
-//    新来的人照着它去找那 25 条任务，然后发现一条都不在。
-//    历史可以留（`docs/design-history.md`），但**必须标清是历史**。
+// 整个删掉了，而 README 是最容易漏改的地方 —— 它**主动误导**：
+// 新来的人照着它去找那 25 条任务，然后发现一条都不在。
+// 历史可以留（`docs/design-history.md`），但**必须标清是历史**。
 //
 // ③ **每个插件都要在 README 里出现**。少一个就是有人不知道它存在。
 
@@ -27,7 +27,7 @@ function prose(text: string): string {
   return text.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '');
 }
 
-// ── ① 死链 ────────────────────────────────────────────────────────────
+// ① 死链
 
 test('⚠ README 里每个相对链接都真的存在（死链没人报错，只有人点到才知道）', async () => {
   const bad: string[] = [];
@@ -51,7 +51,7 @@ test('⚠ 文档目录里的每个 `.md` 都在 README 的文档表里被提到'
   assert.deepEqual(missing, [], `这些文档没进 README 的索引：${missing.join(', ')}`);
 });
 
-// ── ② 不许描述已经删掉的结构 ─────────────────────────────────────────
+// ② 不许描述已经删掉的结构
 
 test('⚠ README 里提「已删掉的结构」时**必须同时标出那是旧的**', async () => {
   // 完全不提是最差的做法之一（新来的人不知道为什么要这么设计），
@@ -81,8 +81,8 @@ test('README 必须说清现在是**三条**任务（而不是 25 条 / 12 条�
 });
 
 test('README 必须说清是**四条**插件，且四条都在', async () => {
-  // ⚠ 查**原文**而不是去掉行内代码之后的正文：插件名在表格里是 `` `mcloud-daily` ``，
-  //   `prose()` 会把反引号里的内容删掉，于是这里永远找不到（第一版就是这样红的）。
+  // 注意：查**原文**而不是去掉行内代码之后的正文：插件名在表格里是 `` `mcloud-daily` ``，
+  // `prose()` 会把反引号里的内容删掉，于是这里永远找不到（早期实现就是这样红的）。
   for (const plugin of ['mcloud', 'mcloud-daily', 'mcloud-exchange', 'mcloud-live']) {
     assert.ok(readme.includes(plugin), `README 里没提插件 ${plugin}`);
   }
@@ -91,15 +91,15 @@ test('README 必须说清是**四条**插件，且四条都在', async () => {
 
 test('README 要指向设计总纲，且**说清那是历史**（2026-11-26 改口径）', async () => {
   assert.ok(readme.includes('docs/redesign-plan.md'), 'README 没有指向 redesign-plan');
-  // ⚠ 那份计划的进度日志停在 2026-10-31，原文却写着"每个会话开始时先读它、唯一事实来源"。
-  //   现在它的头注已经改成"历史"，README 那一行也标了「历史」—— 两边必须一致。
+  // 注意：那份计划的状态记录停在，原文却写着"每个会话开始时先读它、唯一事实来源"。
+  // 现在它的头注已经改成"历史"，README 那一行也标了「历史」—— 两边必须一致。
   const plan = readFileSync(resolve(root, 'docs/redesign-plan.md'), 'utf8');
   assert.ok(/这份文件现在是\*\*历史\*\*/.test(plan), 'redesign-plan 的头注要标历史');
   const row = readme.split('\n').find((l) => l.includes('docs/redesign-plan.md') && l.startsWith('|'));
   assert.ok(row && row.includes('历史'), `README 那一行要标「历史」：${row}`);
 });
 
-// ── ③ 历史文档必须标清是历史 ─────────────────────────────────────────
+// ③ 历史文档必须标清是历史
 
 test('⚠ `docs/design-history.md` 必须在开头就说清「这是历史」（否则和 README 打架）', async () => {
   const hist = readFileSync(resolve(root, 'docs/design-history.md'), 'utf8');
@@ -111,15 +111,15 @@ test('⚠ `docs/design-history.md` 必须在开头就说清「这是历史」（
   assert.ok(hist.includes('可恢复的步骤机'), '历史文件应该保留当初的推演');
 });
 
-// ── ④ 交叉引用：计划与 README 不能各说各话 ────────────────────────────
+// ④ 交叉引用：计划与 README 不能各说各话
 
 test('README 说的任务数，与 `ci_state_check` 断言的条数一致', async () => {
   // 这一条把"文档说的"与"脚本在真面板上断言的"钉在一起 ——
   // 光改文档不改脚本（或反过来）都会红。
   const split = readFileSync(resolve(root, 'scripts/ci_state_check.py'), 'utf8');
-  // ⚠ 查的是脚本里那张**映射表**，不是我凭记忆写的另一种写法
-  //   （第一版按 `('mcloud-daily', '日常')` 找，而脚本里是
-  //   `TASK_PLUGIN = {"日常": "mcloud-daily", ...}` —— 断言自己写错了格式）。
+  // 注意：查的是脚本里那张**映射表**，不是插件凭记忆写的另一种写法
+  // （早期实现按 `('mcloud-daily', '日常')` 找，而脚本里是
+  // `TASK_PLUGIN = {"日常": "mcloud-daily", ...}` —— 断言自己写错了格式）。
   for (const [task, plugin] of [
     ['日常', 'mcloud-daily'],
     ['兑换', 'mcloud-exchange'],
@@ -138,14 +138,14 @@ test('README 说的任务数，与 `ci_state_check` 断言的条数一致', asyn
   assert.ok(readme.includes('三条'), 'README 与 split_check 对不上了');
 });
 
-// ── ⑤ 用词规则要**可执行**（不然它只是一张纸） ──────────────────────
+// ⑤ 用词规则要**可执行**（不然它只是一张纸）
 
 test('⚠ UI 里不许有**字面 Markdown 标记**（HTML 不渲染它，会原样显示）', async () => {
-  // 实测抓到的：`<p class="hint">「提前多少毫秒发」是**你到云端的传输耗时**。</p>`
+  // 验证抓到的：`<p class="hint">「提前多少毫秒发」是**你到云端的传输耗时**。</p>`
   // —— 页面上真的显示出了那四个星号。HTML 不是 Markdown，`**` 就是两个字符。
-  // ⚠ 截图之前看不出来（静态测试不会"看"页面）—— 这类缺陷只有渲染才暴露。
+  // 注意：截图之前看不出来（静态测试不会"看"页面）—— 这类缺陷只有渲染才暴露。
   const html = readFileSync(new URL('../webui/index.html', import.meta.url), 'utf8');
-  // ⚠ HTML 注释里的 `**` 是**给维护者看的**文档，不算（它不会被渲染）
+  // 注意：HTML 注释里的 `**` 是**给维护者看的**文档，不算（它不会被渲染）
   const visible = html.replace(/<!--[\s\S]*?-->/g, '');
   const hits = visible.match(/\*\*[^*\n]{1,60}\*\*/g) ?? [];
   assert.deepEqual(hits, [], `可见文本里出现了字面 Markdown：${hits.join(' / ')}`);
@@ -162,9 +162,7 @@ test('⚠ 界面里不许出现用词规则禁掉的那些词', async () => {
   const jsCode = js.replace(/^\s*\/\/.*$/gm, '');
 
   const banned = ['上游', 'mock', 'budget_ms', '推进一步', '只验证', '换一步'];
-  // ⚠ 例外**已经没有了**：2026-11-25 用户要求删掉「上游状态」那个按钮（它只是跳
-  //   「数据」区块，而区块导航就在页面顶部）。现在界面上一个「上游」都不许出现 ——
-  //   所以这里不再放行，发现谁写回来就是红。
+  // 注意：界面上不再保留「上游状态」按钮；它只跳转到顶部已有的数据区块导航。
   const stripAllowed = (t: string): string => t;
   for (const [name, textRaw] of [
     ['index.html', visible],
@@ -207,15 +205,15 @@ test('用词规则文档自己要与现状一致（不许还写着「高级」�
 test('⚠ 文档里不许让人去找**已经删掉的任务**（比死链更隐蔽的误导）', async () => {
   // 死链点一下就发现；"去找一个不存在的任务"要点半天才发现。
   // 25 条任务合并成 3 条之后，文档里还留着 `session-check` 这种名字。
-  // ⚠ **不含 `ui-wording.md`**：它是**规则表**，天生要把禁掉的那些词列出来
-  //   （「任务名（`live-listen`…）→ 不出现」）。在规则表里提它们是对的用法，
-  //   判它"没说清它没了"是**断言写错了对象**（第一版就是这样红的）。
+  // 注意：**不含 `ui-wording.md`**：它是**规则表**，天生要把禁掉的那些词列出来
+  // （「任务名（`live-listen`…）→ 不出现」）。在规则表里提它们是对的用法，
+  // 判它"没说清它没了"是**断言写错了对象**（早期实现就是这样红的）。
   const docs = ['docs/howto-session.md', 'README.md', 'docs/redesign-plan.md'];
   const gone = ['session-check', 'live-draw', 'live-listen', 'app-task-matrix', 'exchange-list'];
   for (const f of docs) {
-    // ⚠ 先去掉**行内代码**与**路径样式**的 token：`test/live-draw-report.test.ts`
-    //   这种文件名里当然含 `live-draw`，但它不是在让人去找那条任务
-    //   （第一版就是这样误报的）。
+    // 注意：先去掉**行内代码**与**路径样式**的 token：`test/live-draw-report.test.ts`
+    // 这种文件名里当然含 `live-draw`，但它不是在让人去找那条任务
+    // （早期实现就是这样误报的）。
     const text = readFileSync(resolve(root, f), 'utf8')
       .replace(/`[^`]*`/g, ' ')
       .replace(/[\w./-]*\/[\w./-]+/g, ' ');
@@ -249,7 +247,7 @@ test('⚠ 长 token 的容器必须能断行（不然会把整块撑破、下面
   );
 
   // 而且界面上**只有一个**「换一台设备」——参考实现就只有一个。
-  // 曾经挂过第二个「我的码一直扫不出来」（同一个动作、按症状命名），
+  // 曾经挂过第二个「码一直扫不出来」（同一个动作、按症状命名），
   // 用户圈出来之后删了。
   const ui = readFileSync(resolve(root, 'webui/index.html'), 'utf8');
   assert.equal(
@@ -257,8 +255,8 @@ test('⚠ 长 token 的容器必须能断行（不然会把整块撑破、下面
     1,
     '「换一台设备」只能有一个（参考实现只有一个按钮）',
   );
-  // ⚠ 只看**可见文字**：那句话在 HTML 注释里还留着（说明它为什么被删），
-  //   不剥注释的话这条断言会被自己的说明文案判红。
+  // 注意：只看**可见文字**：那句话在 HTML 注释里还留着（说明它为什么被删），
+  // 不剥注释的话这条断言会被自己的说明文案判红。
   const visible = ui.replace(/<!--[\s\S]*?-->/g, '');
   assert.ok(!visible.includes('我的码一直扫不出来'), '那个按症状命名的第二个按钮已经删了');
 });
@@ -268,8 +266,8 @@ test('⚠ 文档里提到的 `src/**.ts` 路径必须真的存在（改名/搬�
   // 说明性文字里偶尔会写"曾经的 `src/foo.ts`"，那种就用反引号包住并加上"曾经"——
   // 这里不做语义判断，凡是写出来的路径都要求存在；要写历史路径就写**不带 `src/` 前缀**的文件名。
   const { readFileSync } = await import('node:fs');
-  // ⚠ **只查"当前口径"的文档**：findings / 历史 / 计划类写的是当时那个文件，
-  //   要求它们指向现在存在的路径是错的（它们本来就该保留旧路径）。
+  // 注意：**只查"当前口径"的文档**：findings / 历史 / 计划类写的是当时那个文件，
+  // 要求它们指向现在存在的路径是错的（它们本来就该保留旧路径）。
   const CURRENT = ['README.md', 'docs/architecture.md', 'docs/install.md', 'docs/play-ai.md', 'docs/standalone.md', 'docs/prize-claim.md'];
   const md = CURRENT.filter((f) => {
     try {
@@ -295,7 +293,7 @@ test('⚠ 文档里提到的 `src/**.ts` 路径必须真的存在（改名/搬�
 });
 
 test('⚠ README「面板为此补了什么」表里的宿主 op 名，必须在同步来的契约里存在', async () => {
-  // 2026-11-26 两次踩到同一类：①-1 写 `worker_hint('exclusive')`、①-3 写 `register_nav` ——
+  // 两次踩到同一类：①-1 写 `worker_hint('exclusive')`、①-3 写 `register_nav` ——
   // 那两个都是**旧面板**的 op，新面板一个叫"默认行为"、一个改名叫 `sidebar`。
   // 判据：表格里出现的 `xxx(` 形状的 op，要么在 `types/panel-host.d.ts` 里有，要么这一行
   // 明确写着"旧面板"（历史对照）。
@@ -332,7 +330,7 @@ test('⚠ `findings.md` 的目录必须是最新的（154 条、8000 行，靠�
 });
 
 test('⚠ README 说"产物提交进仓库"就错了 —— `dist/` 是 gitignore 的', async () => {
-  // 2026-11-26 撞到：README 的仓库结构里还写着 `dist/panel-llrt/*.js … 提交进仓库，CI 检查是否最新`，
+  // 撞到：README 的仓库结构里还写着 `dist/panel-llrt/*.js … 提交进仓库，CI 检查是否最新`，
   // 而 `.gitignore` 里 `dist/` 整条忽略、`git ls-files dist` 是空的，CI 的注释也写着"产物不再提交"。
   const { readFileSync } = await import('node:fs');
   const readme = readFileSync('README.md', 'utf8');

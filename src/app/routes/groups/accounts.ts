@@ -27,9 +27,9 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
 {
       // 写"这条任务跑哪些账号"。
       //
-      // ⚠ 校验两件事：任务名必须是我们认识的那三个（不然键会被人拼出来乱写），
-      //   以及**选中的 id 必须真的存在** —— 存一堆不存在的 id 会让任务静默不跑，
-      //   而界面上看起来"选好了"。
+      // 注意：校验两件事：任务名必须是插件认识的那三个（不然键会被人拼出来乱写），
+      // 以及**选中的 id 必须真的存在** —— 存一堆不存在的 id 会让任务静默不跑，
+      // 而界面上看起来"选好了"。
       path: `${base}/task/accounts`,
       method: 'POST',
       handler: async (req) => {
@@ -42,9 +42,9 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         };
         const task = typeof b.task === 'string' ? b.task : '';
         const mode = b.mode === 'manual' ? 'manual' : 'auto';
-        // ⚠ 校验的是**排期任务名**（`日常`/`兑换`/`直播`），不是内部步骤名。
-        //   这里曾经误用 `TASK_NAMES`（那是 `sign`/`receive` 那一套）⇒ 保存账号选择
-        //   每次都回「不认识的任务：日常」，而界面上只看到"点了没反应"。
+        // 注意：校验的是**排期任务名**（`日常`/`兑换`/`直播`），不是内部步骤名。
+        // 这里曾经误用 `TASK_NAMES`（那是 `sign`/`receive` 那一套）⇒ 保存账号选择
+        // 每次都回「不认识的任务：日常」，而界面上只看到"点了没反应"。
         if (!(SCHEDULED_TASKS as readonly string[]).includes(task)) {
           return json(400, { error: `不认识的任务：${task || '(空)'}` });
         }
@@ -85,7 +85,7 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
 {
       // 账号列表（多账号第 2 片，见 accounts.ts 模块头）。
       //
-      // ⚠ 只回**掩码**：凭据本身不许出这个口子（它已经能从别处拿，但少一个出口就少一处泄露面）。
+      // 注意：只回**掩码**：凭据本身不许出这个口子（它已经能从别处拿，但少一个出口就少一处泄露面）。
       path: `${base}/accounts`,
       method: 'GET',
       handler: async () => json(200, { ...accountsView(deps.store) }),
@@ -101,8 +101,8 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         if (op === 'add') {
           const auth = typeof body.auth === 'string' ? body.auth.trim() : '';
           if (auth === '') return json(400, { error: '要传 auth（原生凭据那一串）' });
-          // ⚠ **先解析再落盘**：解不开的串存进去只会变成一个"永远登录不上、
-          //   也看不出为什么"的账号。参考实现也是先 `parse_auth` 再建账号。
+          // 注意：**先解析再落盘**：解不开的串存进去只会变成一个"永远登录不上、
+          // 也看不出为什么"的账号。参考实现也是先 `parse_auth` 再建账号。
           const info = parseAuth(auth);
           if (info === undefined) {
             return json(400, {
@@ -115,13 +115,13 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           if (pcRaw !== '' && pcRaw !== 'win' && pcRaw !== 'mac') {
             return json(400, { error: 'pcPlatform 只能是 win 或 mac' });
           }
-          // ⚠ PC 端**要问**形态：凭据里那一格恒是 `pc`（Windows 与 macOS 都是它），
-          //   分不出 win/mac，而它决定后续每一次请求的 UA 与设备头 ——
-          //   选错的话这个账号以后一直用错的身份发请求。
+          // 注意：PC 端**要问**形态：凭据里那一格恒是 `pc`（Windows 与 macOS 都是它），
+          // 分不出 win/mac，而它决定后续每一次请求的 UA 与设备头 ——
+          // 选错的话这个账号以后一直用错的身份发请求。
           //
-          //   界面上**没有**解析逻辑（`app.js` 是静态文件，import 不到解析器），
-          //   所以这里用 `needPcPlatform` 让界面把那个选择露出来 ——
-          //   解析只在后端做一次，界面不复制一份（两份会漂移）。
+          // 界面上**没有**解析逻辑（`app.js` 是静态文件，import 不到解析器），
+          // 所以这里用 `needPcPlatform` 让界面把那个选择露出来 ——
+          // 解析只在后端做一次，界面不复制一份（两份会漂移）。
           if (info.platform === PC_AUTH_PREFIX && pcRaw === '') {
             return json(400, {
               error: '这条是 PC 端 —— 选一下它当初是 Windows 还是 macOS（决定以后的请求头）',
@@ -135,7 +135,7 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
             undefined,
             pcRaw === '' ? undefined : (pcRaw as 'win' | 'mac'),
           );
-          // ⚠ 日志里只说"谁"，不说凭据
+          // 注意：日志里只说"谁"，不说凭据
           deps.log(`账号：${r.created ? '添加' : '更新'} ${r.account.label}`);
           if (loadAccounts(deps.store).length === 1) selectAccount(deps.store, r.account.id, now);
           syncTaskReadiness(deps.store);
@@ -143,13 +143,13 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         }
         // **按账号**写设置。
         //
-        // ⚠ 与 `refresh` 同一个理由：这两个键是按账号的，而"改哪一条"必须由
-        //   调用方**指名**，不能靠"当前选中是谁" —— 那会改错人而且看不出来。
+        // 注意：与 `refresh` 同一个理由：这两个键是按账号的，而"改哪一条"必须由
+        // 调用方**指名**，不能靠"当前选中是谁" —— 那会改错人而且看不出来。
         // **公共默认**（所有号共用的那一层）：写 `config.json` 的 `task_*`。
         //
-        // ⚠ 它以前放在面板的「插件配置」表单里，与账号页的「这个号跑哪些任务」
-        //   分在两个界面 —— 用户原话：「一个插件里面配置一个去面板配置，太割裂」。
-        //   现在两个入口都在账号页：这个号的在卡片「设置」，公共的在这里。
+        // 注意：它以前放在面板的「插件配置」表单里，与账号页的「这个号跑哪些任务」
+        // 分在两个界面 —— 「一个插件里面配置一个去面板配置，太割裂」。
+        // 现在两个入口都在账号页：这个号的在卡片「设置」，公共的在这里。
         if (op === 'set-common-tasks') {
           const tasks = body.tasks;
           if (typeof tasks !== 'object' || tasks === null || Array.isArray(tasks)) {
@@ -224,18 +224,18 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
 
         // **按账号**刷新凭据。
         //
-        // ⚠ 这一条必须有"指定账号"的能力：`/auth/refresh` 刷的是**当前**账号，
-        //   而卡片上的「刷新」是要刷**那一条**的。老做法只能"先切过去再刷" ——
-        //   那会**改掉用户当前选中的账号**，而用户只是想让另一个号刷新一下。
-        //   现在 `scoped(store, id)` 直接给出"作用在指定账号上"的 store。
+        // 注意：这一条必须有"指定账号"的能力：`/auth/refresh` 刷的是**当前**账号，
+        // 而卡片上的「刷新」是要刷**那一条**的。老做法只能"先切过去再刷" ——
+        // 那会**改掉用户当前选中的账号**，而用户只是想让另一个号刷新一下。
+        // 现在 `scoped(store, id)` 直接给出"作用在指定账号上"的 store。
         if (op === 'refresh') {
           const id = typeof body.id === 'string' ? body.id : '';
           const found = loadAccounts(deps.store).find((a) => a.id === id);
           if (!found) return json(400, { error: `列表里没有这个账号：${id}` });
-          // ⚠ **不要**用 `scoped(store, id)` 来"指定账号"：`loadAuthRaw` 先看
-          //   `currentAccount()`，而"当前是谁"是**全局**键（`mcloud.account.current`）
-          //   ⇒ 刷的是当前账号、提示写的却是被点的那条，新串还落进被点那条的袋里
-          //   （谁都不读）。这里把"刷哪串、写回哪条"显式传下去（F-077）。
+          // 注意：**不要**用 `scoped(store, id)` 来"指定账号"：`loadAuthRaw` 先看
+          // `currentAccount()`，而"当前是谁"是**全局**键（`mcloud.account.current`）
+          // ⇒ 刷的是当前账号、提示写的却是被点的那条，新串还落进被点那条的袋里
+          // （谁都不读）。这里把"刷哪串、写回哪条"显式传下去（F-077）。
           const r = await runAuthRefresh(
             {
               store: deps.store,
@@ -254,14 +254,14 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           });
         }
 
-        // 停用 / 启用。⚠ 与"删掉"不是一回事：停用**保留**状态袋
+        // 停用 / 启用。注意：与"删掉"不是一回事：停用**保留**状态袋
         //（票、进度、`ordered_hour` 都还在），所以不能用"删了重加"来模拟。
         if (op === 'disable') {
           const id = typeof body.id === 'string' ? body.id : '';
-          // ⚠ 第一版这里写的是 `const on = body.disabled !== true` —— **反了**：
-          //   传 `disabled:true` 实际执行的是"启用"。测试当场抓到（传 true 回
-          //   "已启用"）。命名也是坑：一个叫 `on` 的变量存的是"停用与否"，
-          //   读代码时看不出反了。这里直接用 `disabled` 这个名字。
+          // 注意：早期实现这里写的是 `const on = body.disabled !== true` —— **反了**：
+          // 传 `disabled:true` 实际执行的是"启用"。测试当场抓到（传 true 回
+          // "已启用"）。命名也是坑：一个叫 `on` 的变量存的是"停用与否"，
+          // 读代码时看不出反了。这里直接用 `disabled` 这个名字。
           const disabled = body.disabled === true;
           const a = setAccountDisabled(deps.store, id, disabled, now);
           if (!a) return json(400, { error: `列表里没有这个账号：${id}` });
@@ -307,8 +307,8 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 为什么面板要有这一格：用户第一次装这个插件时，手里常常只有一份旧的 `asign.json`；
       // 以前只能去命令行跑 `config:import`，而"装完插件就能用"是面板用户的前提（R1/R3）。
       //
-      // ⚠ 只收**粘贴的文本**，不收服务器路径 —— 不让这个口子变成"读任意文件"。
-      // ⚠ `dryRun` 先算不写：用户要能先看见"会搬什么、哪些不搬"再决定。
+      // 注意：只收**粘贴的文本**，不收服务器路径 —— 不让这个口子变成"读任意文件"。
+      // 注意：`dryRun` 先算不写：用户要能先看见"会搬什么、哪些不搬"再决定。
       path: `${base}/config/import`,
       method: 'POST',
       handler: async (req) => {
@@ -331,8 +331,8 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           return json(400, { error: e instanceof Error ? e.message : String(e) });
         }
         if (dryRun) {
-          // ⚠ 预览里也要说**账号级开关**：用户点「先看看会搬什么」时最想确认的就是
-          //   "我那几族开着的会不会丢"。原来只说"几个账号、几格设置"，开关一个字没提。
+          // 注意：预览里也要说**账号级开关**：用户点「先看看会搬什么」时最想确认的就是
+          // "相关任务族开着的会不会丢"。原来只说"几个账号、几格设置"，开关一个字没提。
           const switches = describePlanSwitches(plan);
           return json(200, {
             ok: true,
@@ -341,8 +341,7 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
             settings: plan.settings.map((x) => x.path),
             switches,
             skipped: plan.skipped,
-            // ⚠ 界面上只显示 `note`，所以**开关要写进 note 本身**，不能只放进 `switches` 字段
-            //   （2026-11-26：只写"3 个开关"，用户看不到是哪三个）。
+            // 注意：界面上只显示 `note`，所以**开关要写进 note 本身**，不能只放进 `switches` 字段
             note: `会搬 ${plan.common.accounts.length} 个账号、${plan.settings.length} 格设置`
               + (switches.length > 0
                 ? `；开关：${switches.slice(0, 4).join('、')}${switches.length > 4 ? ` 等 ${switches.length} 个` : ''}`

@@ -4,12 +4,12 @@
 //
 // 推送配置里全是凭据（token / corpsecret / pass / key）。所以这条界线必须钉死：
 //
-//   · 存进去的是**原值**（要拿去发请求）
-//   · 读数里给界面的是**掩码**
+// · 存进去的是**原值**（要拿去发请求）
+// · 读数里给界面的是**掩码**
 //
 // 掩码写坏的两种方式都不会报错：
-//   ① 忘了掩某个字段 ⇒ 秘密直接上屏（而界面在 iframe 里，可能被截屏/分享）
-//   ② 掩得太短 ⇒ 一个 6 字符的 token 留前 2 后 2，等于没掩
+// ① 忘了掩某个字段 ⇒ 秘密直接上屏（而界面在 iframe 里，可能被截屏/分享）
+// ② 掩得太短 ⇒ 一个 6 字符的 token 留前 2 后 2，等于没掩
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -79,7 +79,7 @@ test('⚠ 掩码的两种写法都要防：短值全遮、长值留头尾', asyn
   // 短值：留头尾等于没掩
   assert.equal(maskSecret('abc123'), '（已配）', '6 个字符留 4 个等于没掩');
   assert.equal(maskSecret('abcdefgh'), '（已配）', '8 个字符是边界');
-  // 长值：留头尾但要带长度（不然没法判断"我填的是不是那一个"）
+  // 长值：留头尾但要带长度（不然没法判断"插件填的是不是那一个"）
   const m = maskSecret('abcdefghijklmnop');
   assert.ok(m.startsWith('abc'), m);
   assert.ok(m.includes('（共 16 字符）'), m);

@@ -1,9 +1,9 @@
 // DES-ECB（零填充）—— 双重验收：**FIPS 已知答案** + **crypto-js 的黄金向量**。
 //
 // 为什么两个都要：
-//   · FIPS 那条验的是**算法本身**（轮函数、置换、密钥编排）对不对；
-//   · 黄金向量验的是**契约**（密钥截断补 \0、明文零填充、ECB、base64）对不对 ——
-//     算法对而契约错，产出的是"能解开但内容不是那个"的密文。
+// · FIPS 那条验的是**算法本身**（轮函数、置换、密钥编排）对不对；
+// · 黄金向量验的是**契约**（密钥截断补 \0、明文零填充、ECB、base64）对不对 ——
+// 算法对而契约错，产出的是"能解开但内容不是那个"的密文。
 //
 // 黄金向量是用 `crypto-js` 现算的（`mcloud-sign` 用的就是它），
 // 而 crypto-js 自己也对上了 FIPS 向量 ⇒ 两者同源可信。
@@ -50,18 +50,18 @@ test('**黄金向量**：与 crypto-js 的 DES/ECB/NoPadding 逐条一致', asyn
 });
 
 test('⚠ 非 ASCII：**照 Rust 按字节补**，与 mcloud-sign 的 TS 版**故意不一致**', async () => {
-  // 这条分歧是真发现，不是我们抄错：
+  // 这条分歧是真发现，不是插件抄错：
   //
-  //   `des.rs`          pad_zero_to_block(message.**as_bytes()**)  ← 按**字节**补到 8 的倍数
-  //   `smid/index.ts`   pad8(String(message))                      ← 按**字符**补
+  // `des.rs` pad_zero_to_block(message.**as_bytes()**) ← 按**字节**补到 8 的倍数
+  // `smid/index.ts` pad8(String(message)) ← 按**字符**补
   //
   // ASCII 下两者等价（所以线上一直没暴露）；非 ASCII 下 TS 那份会补出一个
   // **不是 8 的倍数**的字节长度（`中文也走一遍`：6 字符 = 18 字节 ⇒ 补 2 个 \0 ⇒ 20 字节），
   // 而 CryptoJS 的 NoPadding 会照单收下 —— 它不会报错，只会给出一个
   // 块数都不整的结果。Rust 那边补成 24 字节，是对的。
   //
-  // 我们照 **Rust**（它才是权威实现），所以这一条的期望值来自我们自己的口径，
-  // 而**不是** crypto-js 那条黄金向量。⚠ 别"顺手改成跟 crypto-js 一致"。
+  // 插件照 **Rust**（它才是权威实现），所以这一条的期望值来自插件自身的口径，
+  // 而**不是** crypto-js 那条黄金向量。注意：别"同时改成跟 crypto-js 一致"。
   const s = '中文也走一遍';
   assert.equal(utf8(s).length, 18, '6 个字符 = 18 字节');
   assert.equal(zeroPadToBlock(utf8(s), 8).length, 24, '按字节补到 8 的倍数');
@@ -116,12 +116,12 @@ test('逐块独立：多块密文 = 各块单独加密的拼接（ECB 的定义�
 });
 
 test('⚠ 解密要**去掉 PKCS#5 填充**（AI 域的 Authorization 就靠这一格）', async () => {
-  // 现场 2026-11-01：`disk:queryUserToken` 的 `account` 解出来是
-  // `13700137001\x05\x05\x05\x05\x05`，多出来的五个 0x05 被拼进
+  // 故障现场：`disk:queryUserToken` 的 `account` 解出来是
+  // `13800013800\x05\x05\x05\x05\x05`，多出来的五个 0x05 被拼进
   // `Basic mobile:<手机号>:<token>` ⇒ 服务端回 `01000002 鉴权失败`，
   // 609/1057 两条 AI 对话全挂在这。参考实现按"最后一个字节给长度"去填充。
   const key = '139_mail';
-  const plain = '13700137001';
+  const plain = '13800013800';
   const padLen = 8 - (plain.length % 8); // 11 → 5
   const padded = plain + String.fromCharCode(padLen).repeat(padLen);
   const b64 = desEncryptBase64(padded, key);
