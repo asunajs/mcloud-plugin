@@ -1,6 +1,6 @@
 // 调试页那一排小卡的数据源：`GET /plugins/mcloud/api/debug/last`。
 //
-// 它回答"这一族上次跑成了没有"，**只读运行记录**，不新造状态。
+// 它回答"该协议族上次跑成了没有"，**只读运行记录**，不新造状态。
 // 判据：每族取运行记录里**最近一条**包含该族步骤的记录；没有就回 `null`（不编一个"成功"）。
 
 import { test } from 'node:test';
@@ -54,7 +54,7 @@ test('每族取"最近一条包含该族步骤"的记录；从没出现过的回
     tasks: Record<string, { at: string; state: string; note: string } | null>;
     switches: { id: string; label: string }[];
   };
-  assert.equal(body.switches.length, 6, '六族都要列出来（界面按它画卡）');
+  assert.equal(body.switches.length, 7, '七格都要列出来（界面按它画卡）');
   assert.equal(body.tasks['signin']?.state, 'done');
   assert.equal(body.tasks['signin']?.at, NOW, '要取**最近**那条');
   assert.equal(body.tasks['tokenpk']?.state, 'done', '旧的失败被新的成功盖掉');
@@ -109,7 +109,7 @@ test('读数里带上趣玩AI 上次读到的那一份（没读过就是 null）
 });
 
 test('⚠ 抽奖开关**整条删了**：没有 `POST /playai/draw`，读数里也没有 `drawEnabled`', async () => {
-  // 2026-11-27 用户拍板：「抽奖不应该有开关，我都去做了还不抽，有病吧，只有开了做，就一定抽」。
+  // 用户拍板：「抽奖不应该有开关，插件都去做了还不抽，有病吧，只有开了做，就一定抽」。
   const store = memStore();
   store.ensureSchema();
   const routes = mcloudRoutes(testDeps(store, { now: NOW }));
@@ -128,9 +128,9 @@ test('⚠ 抽奖开关**整条删了**：没有 `POST /playai/draw`，读数里�
 });
 
 test('每族映射的步骤名，必须真的出现在 `dailyRun` 的 push 里（防静默失配）', async () => {
-  // ⚠ 这条是补一次真实事故：`/debug/last` 原来按"开关 label"去运行记录里找步骤名，
-  //   而 `dailyRun` push 的是「签到」「红包派对」这种**不同的词** ⇒ 六族全部回 null，
-  //   界面上每格都写「还没跑过」。现在有一张显式映射表，这里再钉一遍"表里的名字真的有"。
+  // 注意：这条是补一次真实事故：`/debug/last` 原来按"开关 label"去运行记录里找步骤名，
+  // 而 `dailyRun` push 的是「签到」「红包派对」这种**不同的词** ⇒ 六族全部回 null，
+  // 界面上每格都写「还没跑过」。现在有一张显式映射表，这里再钉一遍"表里的名字真的有"。
   const fs = await import('node:fs');
   const daily = fs.readFileSync('src/mcloud/dailyRun.ts', 'utf8');
   // 两种写法都算：`push({ name: 'X' … })` 与 `push(await once('X', …))`
@@ -144,7 +144,7 @@ test('每族映射的步骤名，必须真的出现在 `dailyRun` 的 push 里�
   const meta = fs.readFileSync('src/app/routes/groups/meta.ts', 'utf8');
   const block = /const STEP_NAMES: Record<string, string\[\]> = \{([\s\S]*?)\};/.exec(meta);
   assert.ok(block, '要有 STEP_NAMES 那张表');
-  // ⚠ 先剥注释：注释里举了 `once('…')` 这种例子，直接抽会把 `…` 当成一个名字
+  // 注意：先剥注释：注释里举了 `once('…')` 这种例子，直接抽会把 `…` 当成一个名字
   const names = [...block[1]!.replace(/\/\/[^\n]*/g, '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.ok(names.length >= 6, `表里要有各族的步骤名：${names.join(',')}`);
   const missing = names.filter((n) => !pushed.has(n));
@@ -182,7 +182,7 @@ test('窗口要够宽：3 个号 × 多次触发之后，某族"上次跑过"仍
 });
 
 test('⚠ `STEP_NAMES` 里写的步骤名，必须真的在 `dailyRun` 里 push 过（写错 = 那一格永远「还没跑过」）', async () => {
-  // 2026-11-26：这张表是"族 id → 运行记录里的步骤名"的**唯一出处**，但它和
+  // 这张表是"族 id → 运行记录里的步骤名"的**唯一出处**，但它和
   // `dailyRun.ts` 里的 `push({name})` / `once('…')` 是两处手写的，没有任何东西钉住它们对齐。
   // 名字写错不会报错，只会让调试页那一格永远显示「还没跑过」—— 看起来像"没跑"。
   const { readFileSync } = await import('node:fs');
@@ -203,7 +203,7 @@ test('⚠ `STEP_NAMES` 里写的步骤名，必须真的在 `dailyRun` 里 push 
 });
 
 test('⚠ 调试页那六格必须是**四态**：只按 `ok` 画会把「这次不跑」显示成「成了」', async () => {
-  // 现场（2026-11-26 用户截图）：点「只跑趣玩AI」，调试页告诉他六族全成了 ——
+  // 故障现场：点「只跑趣玩AI」，调试页告诉他六族全成了 ——
   // 其中五行写的是「这次不跑（调试只点了别的）」。用户拿这一页测单族，而它给不出结论。
   //
   // 根因三条：① 跳过那一步的 `ok` 也是 true；② `meta.ts` 用 `hits.every(ok)` 判；

@@ -34,16 +34,17 @@ function storeWithAccount(): { raw: ReturnType<typeof memStore>; store: ReturnTy
 
 const oneOf = (raw: ReturnType<typeof memStore>, id: string) => scoped(raw, id);
 
-test('六个开关的形状一致：账号键都是 `mcloud.task.<id>.on`，没有 enabled', () => {
+test('开关的形状一致：账号键都是 `mcloud.task.<id>.on`，没有 enabled', () => {
   assert.deepEqual(
     TASK_SWITCHES.map((s) => s.id),
-    ['signin', 'expansion', 'appTask', 'redpack', 'tokenpk', 'playAI'],
+    ['signin', 'expansion', 'appTask', 'redpack', 'tokenpk', 'playAI', 'playAIDraw'],
   );
   for (const s of TASK_SWITCHES) {
     assert.equal(accountKeyOf(s.id), `mcloud.task.${s.id}.on`);
     assert.equal(commonKeyOf(s.id), `mcloud.task.${s.id}.common`);
   }
-  // 云手机缺省关（会往用户的云机里装应用），其余开
+  // 云手机缺省关（会往用户的云机里装应用），其余开 —— 抽奖也在"其余"里：
+  // 攒到次数就抽掉是用户装这个插件想要的效果。
   assert.deepEqual(
     TASK_SWITCHES.filter((s) => s.defaultOn === false).map((s) => s.id),
     ['redpack'],

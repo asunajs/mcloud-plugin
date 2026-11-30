@@ -9,24 +9,33 @@
 // # 三层取值：账号 > 公共 > 缺省
 //
 // ```text
-//   账号层  mcloud.task.<id>.on   （账号袋，'1'/'0'；空串 = 没设过）
-//   公共层  config.json 的 task_<id>（bool；缺席 = 缺省）
-//   缺省    TASK_SWITCHES[].defaultOn
+// 账号层 mcloud.task.<id>.on （账号袋，'1'/'0'；空串 = 没设过）
+// 公共层 config.json 的 task_<id>（bool；缺席 = 缺省）
+// 缺省 TASK_SWITCHES[].defaultOn
 // ```
 //
-// ⚠ **空串不是关**：`''` / `null` 一律当"没设过"，回落到公共层。这与旧的
+// 注意：**空串不是关**：`''` / `null` 一律当"没设过"，回落到公共层。这与旧的
 // `redpackEnabled` 用 `!== '0'` 判"开"是同一个语义 —— 改成"空串=关"会让所有老用户
 // 在升级那一刻静默关掉一半任务。
 //
-// ⚠ **云手机缺省关**（2026-11-25 用户口径）：它会往用户的云机里装应用，默认不碰。
-//   显式设过 `'1'` 的（CLI 写的老键，见 `migrateTaskSwitches`）迁移后仍然是开。
+// 注意：**云手机缺省关**：它会往用户的云机里装应用，默认不碰。
+// 显式设过 `'1'` 的（CLI 写的老键，见 `migrateTaskSwitches`）迁移后仍然是开。
 
 import { readBag, moveBagKey } from '../../store/keys.ts';
 import { loadAccounts } from '../accounts.ts';
 import type { Store } from '../../store/types.ts';
 import type { TaskDeps, TaskOutcome } from './base.ts';
 
-export type TaskSwitchId = 'signin' | 'expansion' | 'appTask' | 'redpack' | 'tokenpk' | 'playAI';
+export type TaskSwitchId =
+  | 'signin'
+  | 'expansion'
+  | 'appTask'
+  | 'redpack'
+  | 'tokenpk'
+  | 'playAI'
+  /** 趣玩AI 的**抽奖**子开关。与 `playAI`（做任务）分开：做任务与抽奖是两件事，
+   *  有人只想攒次数、自己去 App 里抽。 */
+  | 'playAIDraw';
 
 export interface TaskSwitchSpec {
   id: TaskSwitchId;
@@ -71,9 +80,17 @@ export const TASK_SWITCHES: readonly TaskSwitchSpec[] = [
   },
   {
     id: 'playAI',
-    // ⚠ 名字要让用户认得出：活动页上写的是「趣玩AI赢好礼」
+    // 注意：名字要让用户认得出：活动页上写的是「趣玩AI赢好礼」
     label: '趣玩AI',
-    help: 'AI 任务的读数；第一版**只读**（不替你做任务、不抽奖）',
+    help: '做 AI 任务攒抽奖次数（每件任务抽奖次数 +1）',
+    defaultOn: true,
+  },
+  {
+    id: 'playAIDraw',
+    // 缺省**开**：攒到次数就抽掉，这是用户装这个插件想要的效果。
+    // 关掉它就只攒不抽（有人愿意自己去 App 里抽，抽奖动画和领奖都在那边）。
+    label: '趣玩AI 抽奖',
+    help: '攒到次数后自动抽掉（每次之间隔 2~4 秒）。关着就只攒不抽',
     defaultOn: true,
   },
 ];
@@ -146,21 +163,20 @@ export function taskGate(deps: TaskDeps, id: TaskSwitchId): TaskOutcome {
   return { ok: true, idle: true, skipped: true, note: `「${label}」已关闭（账号设置里可以开）` };
 }
 
-/** 一次「调试运行」的参数（面板 `POST /api/tasks/<plugin>/<task>/run` 的 `params`）。
- *
- *  ```jsonc
- *  { "include": ["tokenpk"], "accounts": ["<账号 id>"], "force": true }
- *  ```
- *
- *  - `include`：只跑这些族；`null`/没写 = 全跑；**空数组是错误**（"至少选一族"，
- *    不是"全跑" —— 那会静默反直觉）；
- *  - `accounts`：**只接受一个** id。调试一次只跑一个号：多号请用「日常」页
- *    （那里的自动/本次选择才是多号的家）；
- *  - `force`：只放宽**两层门** —— 子任务开关（`taskOn`）与账号停用。
- *    凭据、幂等、串行、间隔、预算、脱敏**一律不放宽**。
- *
- *  ⚠ 为什么 `force` 存在：调试一个新族时，"先去账号设置里把它打开"这一步
- *  本身就是多余的门（用户原话：「总开关都关了我还调个屁」）。 */
+/**
+ * 一次「调试运行」的参数（面板 `POST /api/tasks/<plugin>/<task>/run` 的 `params`）。
+ * ```jsonc
+ * { "include": ["tokenpk"], "accounts": ["<账号 id>"], "force": true }
+ * ```
+ * - `include`：只跑这些族；`null`/没写 = 全跑；**空数组是错误**（"至少选一族"，
+ * 不是"全跑" —— 那会静默反直觉）；
+ * - `accounts`：**只接受一个** id。调试一次只跑一个号：多号请用「日常」页
+ * （那里的自动/本次选择才是多号的家）；
+ * - `force`：只放宽**两层门** —— 子任务开关（`taskOn`）与账号停用。
+ * 凭据、幂等、串行、间隔、预算、脱敏**一律不放宽**。
+ * 注意：为什么 `force` 存在：调试一个新族时，"先去账号设置里把它打开"这一步
+ * 本身就是多余的门（总开关关闭时不应调整无关开关）。
+ */
 export interface TaskRunParams {
   /** `null` = 全跑 */
   include: TaskSwitchId[] | null;
@@ -210,12 +226,13 @@ const LEGACY_KEYS: readonly { from: string; id: TaskSwitchId }[] = [
   { from: 'mcloud.tokenpk.enabled', id: 'tokenpk' },
 ];
 
-/** 把旧的两个开关键搬到统一形状上（一次性、幂等）。
- *
- *  ⚠ 必须在**裸 store** 上跑（与 `migrateFlatKeys` 同序）：它直接读写账号袋。
- *  ⚠ 只搬"有明确值"的那些：老键没写过（空）就不写新键 ⇒ 落到新的缺省
- *  （云手机因此从"隐式开"变成"显式缺省关"，这是 2026-11-25 定的口径）。
- *  ⚠ 值要归一：老 `tokenpk` 写的是 `'true'/'false'`，新键只认 `'1'/'0'`。 */
+/**
+ * 把旧的两个开关键搬到统一形状上（一次性、幂等）。
+ * 注意：必须在**裸 store** 上跑（与 `migrateFlatKeys` 同序）：它直接读写账号袋。
+ * 注意：只搬"有明确值"的那些：老键没写过（空）就不写新键 ⇒ 落到新的缺省
+ * （云手机因此从"隐式开"变成"显式缺省关"，这是既定契约）。
+ * 注意：值要归一：老 `tokenpk` 写的是 `'true'/'false'`，新键只认 `'1'/'0'`。
+ */
 export function migrateTaskSwitches(store: Store, nowIso: string): string[] {
   const moved: string[] = [];
   for (const a of loadAccounts(store)) {

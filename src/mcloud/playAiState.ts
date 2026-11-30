@@ -1,6 +1,5 @@
 // 趣玩AI赢好礼（`National_playAI`）的**状态层**：键、形状、读写、逐行账。全部按账号。
 //
-// # 这一版只做"读"
 //
 // 第①步只发三发只读请求（`page/getmodule` / `timed/getmodule` / `page/prizes`），
 // 把读数落下来。写口（`page/register` / `page/lottery`）在下一轮接 —— 见 `playAi.ts` 文件头。
@@ -8,19 +7,19 @@
 // # 为什么读数与台账分开
 //
 // `reading` 是**给界面看的最后一份读数**（覆盖写）；
-// `state` 是**这一趟的进度**（一次 drain 里跨步活着：读了什么、下一步做什么）。
+// `state` 是**本次任务的进度**（一次 drain 里跨步活着：读了什么、下一步做什么）。
 // 两者混在一起就会"读到一半被界面刷新覆盖掉"。
 
 import type { Store } from '../store/types.ts';
 import type { PlayAiModule, PlayAiReading } from './playAi.ts';
 
-/** 这一趟的进度（可恢复：面板一次调用只有 2 秒预算）。 */
+/** 本次任务的进度（可恢复：面板一次调用只有 2 秒预算）。 */
 export const STATE_PLAYAI = 'mcloud.playai.state';
-/** 自动抽奖：`'1'` / `'0'`。**没写过 = 关**（暂停状态）。
+/**
+ * 自动抽奖：`'1'` / `'0'`。**没写过 = 关**。
  *
- *  ⚠ 2026-11-27 暂停。原因：插件连抽 10 发全空，用户手动 5 中 4，唯一硬差异是**节奏**
- *  （手动间隔 2.5–3 秒，插件 0.3–0.4 秒）。查清并加上间隔之前，缺省不抽。
- *  ⚠ 界面上**先不暴露**这一格 —— 等查清再决定怎么给用户。
+ * 关着的理由与恢复条件见 `tasks/playAi.ts::shouldDraw` 那段 —— 这里不重复：
+ * 两处各写一份理由，改的时候必然漏一处。
  */
 export const STATE_PLAYAI_DRAW = 'mcloud.playai.draw';
 
@@ -63,13 +62,13 @@ export const STATE_PLAYAI_READING = 'mcloud.playai.reading';
 
 export type PlayAiPhase = 'list' | 'register' | 'act' | 'verify' | 'draw' | 'done';
 
-/** 这一趟挑中的那件任务。 */
+/** 本次任务挑中的那件任务。 */
 export interface PlayAiTarget {
   moduleId: string;
   taskId: string;
   /** 短名（上游给的是整句营销词，见 `playAi.shortTaskName`） */
   name: string;
-  /** 走哪个动作（`aiAssistant` …）；空串 = 这一件我们不会做，只登记不动作 */
+  /** 走哪个动作（`aiAssistant` …）；空串 = 这一件插件不会做，只登记不动作 */
   actionKey: string;
 }
 
@@ -81,36 +80,51 @@ export interface PlayAiState {
   modules: PlayAiModule[];
   /** 逐行账（给 `DailyStep.lines`）：一族一条、人话 */
   lines: string[];
-  /** 这一趟读到的范围（`全部 / 只读`）—— 写进读数，排查时知道"这份读数是怎么来的" */
+  /** 本次运行读到的范围（`全部 / 只读`）—— 写进读数，排查时知道"这份读数是怎么来的" */
   at: string;
-  /** 这一趟挑中的任务（`register` / `act` / `verify` 三段共用） */
+  /** 本次任务挑中的任务（`register` / `act` / `verify` 三段共用） */
   target?: PlayAiTarget | undefined;
-  /** **今天已经点过**的 `(moduleId|taskId)` → 时间。
-   *
-   *  ⚠ 为什么要记：`register` 的回执零信息，而"点过但没做成"再点一次也不会变
-   *    （服务端按任务去重，规则成文"相同任务只能获得 1 次"）⇒ 一天点一次就够，
-   *    别每趟都拿同一件任务去撞。 */
+  /**
+   * **今天已经点过**的 `(moduleId|taskId)` → 时间。
+   * 注意：为什么要记：`register` 的回执零信息，而"点过但没做成"再点一次也不会变
+   * （服务端按任务去重，规则成文"相同任务只能获得 1 次"）⇒ 一天点一次就够，
+   * 别每趟都拿同一件任务去撞。
+  */
   tried?: Record<string, string> | undefined;
+  /** 这一趟有没有发过"进活动页"那七条埋点。发过就不再发 —— 它们描述的是"到访"，
+   *  每趟重发一遍没有意义（服务端按到访去重）。 */
+  entered?: boolean | undefined;
+  /** 进页面那一刻的时刻（`pv` 那一条的时间点）。 */
+  enteredAt?: string | undefined;
+  /** `client` 那三条发过没有。它们要排在**读完模块之后**（实拍顺序），
+   *  所以和 `entered` 分开记：一个是"进去"，一个是"读到了"。 */
+  clientSent?: boolean | undefined;
+  /** 「做完任务回到活动页」那一轮埋点发过没有（`pv` + `cookie` 三条）。 */
+  backLogged?: boolean | undefined;
   /** 动作层正在走的那一段（`tokenPkActions.PkAttempt` 的形状）。 */
   attempt?: unknown;
-  /** 这一趟已经抽了几次。上限 `PLAYAI_DRAWS_PER_RUN`（=5，与上游每日次数一致）。
-   *
-   *  ⚠ 用户口径：「获取到次数就抽」。所以抽完不直接收工，还有次数就回 `draw` 再来一次。 */
+  /**
+   * 本次运行已经抽了几次。上限 `PLAYAI_DRAWS_PER_RUN`（=5，与上游每日次数一致）。
+   * 注意：「获取到次数就抽」。所以抽完不直接收工，还有次数就回 `draw` 再来一次。
+  */
   drawnThisRun?: number | undefined;
-  /** 这一趟已经回读了几次（见 `verify` 那段的"再读一次"）。 */
+  /** 本次运行已经回读了几次（见 `verify` 那段的"再读一次"）。 */
   verifyTries?: number | undefined;
   /** 动作那一步**成了没有**。没成的话不必等那 3 秒 —— 服务端不会因为等一会儿就翻位。 */
   actOk?: boolean | undefined;
-  /** 这一趟已经做完了**几件**（回读翻位的）。
-   *
-   *  为什么要记：一趟现在会连做几件（`PLAYAI_TASKS_PER_RUN`），而每件之间要
-   *  `verify → list` 回到挑任务那一步。不记的话分不清"这一趟做了 3 件"和
-   *  "绕回 list 又挑了同一件"——后者会无限转（`tried` 只能防"点过的"，
-   *  防不住"回读没翻位但也没记进 tried"那条路）。
-   *  它与 `tried` 不是一回事：`tried` 是"点过"，这个是"**做成了**"。 */
+  /**
+   * 本次运行已经做完了**几件**（回读翻位的）。
+   * 为什么要记：一趟现在会连做几件（`PLAYAI_TASKS_PER_RUN`），而每件之间要
+   * `verify → list` 回到挑任务那一步。不记的话分不清"本次运行做了 3 件"和
+   * "绕回 list 又挑了同一件"——后者会无限转（`tried` 只能防"点过的"，
+   * 防不住"回读没翻位但也没记进 tried"那条路）。
+   * 它与 `tried` 不是一回事：`tried` 是"点过"，这个是"**做成了**"。
+  */
   doneCount?: number | undefined;
-  /** 这一趟做成的任务名（给逐行账用，一件一行）。 */
+  /** 本次运行做成的任务名（给逐行账用，一件一行）。 */
   doneNames?: string[] | undefined;
+  /** 上报了但服务端没认的那几件（回读没翻位）。末尾汇总用，不逐件写进 `lines`。 */
+  pendingNames?: string[] | undefined;
 }
 
 export function loadPlayAi(store: Pick<Store, 'getState'>): PlayAiState | null {
@@ -133,16 +147,33 @@ export function newPlayAi(day: string, at: string): PlayAiState {
   return { day, phase: 'list', modules: [], lines: [], at };
 }
 
-/** 取走这一趟的逐行并清空（`dailyRun` 用它组 `DailyStep.lines`）。 */
+/** 取走本次运行的逐行并清空（`dailyRun` 用它组 `DailyStep.lines`）。 */
+/**
+ * 取走本次运行的**结论行**。
+ *
+ * 只有结论进 info：做了几件、几件服务端没认、抽到什么。
+ * 逐件的"准备做 / 已上报 / 回读还没翻位"是**过程**，走 `note`（debug）。
+ *
+ * 为什么在这里合并而不是每件写一行：用户要的是"这一趟成了没有"，
+ * 不是任务流水。参考实现也是这个口径（`网盘签到成功` / `本月复活奖励已领取，跳过`）。
+ */
 export function takePlayAiLines(store: Store, nowIso: string): string[] {
   const st = loadPlayAi(store);
-  if (st === null || st.lines.length === 0) return [];
-  const lines = [...st.lines];
-  savePlayAi(store, { ...st, lines: [] }, nowIso);
+  if (st === null) return [];
+  const lines: string[] = [];
+
+  const done = st.doneNames ?? [];
+  const pending = st.pendingNames ?? [];
+  if (done.length > 0) lines.push(`做完了 ${done.length} 件：${done.join('、')}`);
+  if (pending.length > 0) lines.push(`${pending.length} 件服务端还没认：${pending.join('、')}`);
+  // 本趟一件都没做（攒够了 / 没得做）：不写"没做"，那已经在别处说过。
+  lines.push(...st.lines);
+
+  savePlayAi(store, { ...st, lines: [], doneNames: [], pendingNames: [] }, nowIso);
   return lines;
 }
 
-// ── 读数 ────────────────────────────────────────────────────────────
+// 读数
 
 export interface PlayAiSnapshot {
   at: string;

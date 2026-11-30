@@ -1,13 +1,13 @@
 // 「版本号三处一致吗」—— AGENTS.md 里一直写着"构建期校验"，但**其实没有这道检查**。
 //
 // 要一致的四类：
-//   · `package.json` 的 `version`（打 zip 的名字、`npm version` 改的是它）
-//   · `src/version.ts` 的 `PLUGIN_VERSION`（插件在 `/readings` 里报给界面的那个）
-//   · `mcloud.panel.json` 的 `version`（面板插件列表/货架卡片显示的那个）
-//   · `plugins/mcloud-{daily,exchange,live}.panel.json` 的 `version`
+// · `package.json` 的 `version`（打 zip 的名字、`npm version` 改的是它）
+// · `src/version.ts` 的 `PLUGIN_VERSION`（插件在 `/readings` 里报给界面的那个）
+// · `mcloud.panel.json` 的 `version`（面板插件列表/货架卡片显示的那个）
+// · `plugins/mcloud-{daily,exchange,live}.panel.json` 的 `version`
 //
 // 不一致的后果不是"报错"，是**三个地方各说一个版本**：货架写 0.7.5、插件页印 0.7.6、
-// zip 叫 0.7.6 —— 排查时第一句就会问"我到底装的是哪版"，而谁也答不上来。
+// zip 叫 0.7.6 —— 排查时第一句就会问"插件到底装的是哪版"，而谁也答不上来。
 //
 // 用法：`node scripts/check-versions.mjs`（`npm run all` 与 CI 都跑）
 
@@ -18,8 +18,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 const want = String(pkg.version ?? '');
-if (!/^\d+\.\d+\.\d+$/.test(want)) {
-  console.error(`❌ package.json 的 version 不是 x.y.z：${JSON.stringify(pkg.version)}`);
+// 允许 `x.y.z` 与预发布 `x.y.z-rc.N`（`rc` 版只发群、不发 Release，用来收集反馈）。
+if (!/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(want)) {
+  console.error(`❌ package.json 的 version 不是 x.y.z 或 x.y.z-rc.N：${JSON.stringify(pkg.version)}`);
   process.exit(1);
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "mcloud-plugin",
-  "version": "0.7.11",
+  "version": "0.8.0-rc.1",
   "private": true,
   "type": "module",
   "description": "mcloud 的 JS/TS 重写版 —— panel-llrt 的四个插件 + 一个 Node CLI（共用一份核心）",
@@ -35,7 +35,7 @@
     "install:panel-binary": "bash scripts/install-panel-binary.sh",
     "check:types": "node scripts/sync-types.mjs --check",
     "typecheck:webui": "tsc -p tsconfig.webui.json --noEmit",
-    "check": "node scripts/check-phone-leak.mjs && npm run check:types && npm run typecheck && npm test",
+    "check": "node scripts/check-phone-leak.mjs --commits && npm run check:types && npm run typecheck && npm test",
     "gen:findings": "node scripts/gen-findings-index.mjs",
     "check:findings": "node scripts/gen-findings-index.mjs --check",
     "check:versions": "node scripts/check-versions.mjs"

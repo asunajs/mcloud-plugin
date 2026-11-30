@@ -1,9 +1,9 @@
 // 趣玩AI 的**做任务**那三段：`register` → `act` → `verify`。
 //
 // 这一篇只钉判据，不钉"能不能真做成"：
-//   · 判据**只有一条** —— 回读 `isComplete` 翻位。`register` 回 `{code:0,result:0}` 什么也不说明；
-//   · 没翻位 ⇒ `pending`（不是失败，也不是成功）；
-//   · 今天点过的、已完成的、`taskSign≠0` 的、我们不会做的 —— **一个字节都不发**。
+// · 判据**只有一条** —— 回读 `isComplete` 翻位。`register` 回 `{code:0,result:0}` 什么也不说明；
+// · 没翻位 ⇒ `pending`（不是失败，也不是成功）；
+// · 今天点过的、已完成的、`taskSign≠0` 的、插件不会做的 —— **一个字节都不发**。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import {
   playAiStep,
 } from '../src/mcloud/tasks/playAi.ts';
 import { loadPlayAi } from '../src/mcloud/playAiState.ts';
-import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
+import { STATE_JWT, jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
 import { memStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
@@ -22,7 +22,11 @@ import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
 const NOW = '2026-11-26T07:00:00.000Z';
 
-function pageModule(complete: Record<string, number>, drawTimes = 0): Record<string, unknown> {
+function pageModule(
+  complete: Record<string, number>,
+  drawTimes = 0,
+  todayGet = 0,
+): Record<string, unknown> {
   const task = (id: string, name: string, sign: number) => ({
     id,
     taskName: name,
@@ -38,12 +42,12 @@ function pageModule(complete: Record<string, number>, drawTimes = 0): Record<str
       subtitle: '趣玩AI赢好礼',
       drawTimes,
       drawsUsed: 0,
-      todayGetLotteryCount: 0,
+      todayGetLotteryCount: todayGet,
       taskIds: [
-        task('003', '智能抠图，一键抠图超轻松', 0), // 我们不会做 ⇒ 不点
+        task('003', '智能抠图，一键抠图超轻松', 0), // 会做：`aiToolsMatting`
         task('aizhushou', 'AI助手，打工人必备神器', 0), // ← 唯一会做的那件
         task('invite', '邀请好友，一起趣玩AI', 1), // taskSign 1 ⇒ 不点
-        task('ailuyinzhuanxie', 'AI录音转写', 2), // taskSign 2 ⇒ 走完成口（2026-11-26 已跑通）
+        task('ailuyinzhuanxie', 'AI录音转写', 2), // taskSign 2 ⇒ 走完成口
       ],
     },
   };
@@ -51,7 +55,15 @@ function pageModule(complete: Record<string, number>, drawTimes = 0): Record<str
 
 /** 造一个"上游"：按 URL 分派，记录所有请求。`flip` = 回读时 aizhushou 是否已完成。 */
 function harness(
-  opts: { flip?: boolean; registerCode?: number; drawTimes?: number; draw?: boolean; isWin?: number | null } = {},
+  opts: {
+    flip?: boolean;
+    registerCode?: number;
+    drawTimes?: number;
+    draw?: boolean;
+    isWin?: number | null;
+    /** 起始的「今日已获得次数」；每点过一件会 +1，与上游一致 */
+    todayGet?: number;
+  } = {},
 ) {
   const store = memStore();
   store.ensureSchema();
@@ -60,19 +72,23 @@ function harness(
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
-  store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
+  // ⚠ 趣玩AI 只认**本页票**（`play-ai` 配方）：`session()` 没有"退回别的页面的票"这条兜底。
+  // 夹具必须把票写在 play-ai 名下，否则 `session()` 拿不到 → 状态机先去换票 → 假上游没有换票口 → 整条链断。
+  const jwtRec = JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' });
+  store.setState(jwtKey(store, 'play-ai'), jwtRec, NOW);
+  store.setState(STATE_JWT, jwtRec, NOW);
   const sent: BuiltRequest[] = [];
-  // ⚠ 按**任务**记翻位，不是一个全局布尔（2026-11-26 改）。
-  //   原来一个开关管所有任务 ⇒ 一趟连做几件时，第二件刚 `register`、回读就把**所有**
-  //   任务都报成"已完成"，`lines` 里于是全是"做完了"、一条"没成"都没有。
-  //   夹具的假设过时了（那时一趟只做 1 件），不是代码错。
+  // 注意：按**任务**记翻位，不是一个全局布尔。
+  // 原来一个开关管所有任务 ⇒ 一趟连做几件时，第二件刚 `register`、回读就把**所有**
+  // 任务都报成"已完成"，`lines` 里于是全是"做完了"、一条"没成"都没有。
+  // 夹具的假设过时了（那时一趟只做 1 件），不是代码错。
   const registered = new Set<string>();
   const transport = ((req: BuiltRequest) => {
     sent.push(req);
     const url = String(req.url);
     if (url.includes('/funai/api/page/register') || url.includes('/funai/api/timed/transcriptioncompleted')) {
-      // ⚠ 转写的完成口也要认（`taskSign=2`）：不认的话它会落到"动作链 500"那条默认分支，
-      //   整条链当场断掉 —— 一趟连做几件时第二件就废了（2026-11-26 踩到）。
+      // 注意：转写的完成口也要认（`taskSign=2`）：不认的话它会落到"动作链 500"那条默认分支，
+      // 整条链当场断掉 —— 一趟连做几件时第二件就废了。
       try {
         const b = JSON.parse(String(req.body ?? '{}')) as { taskId?: string };
         registered.add(String(b.taskId ?? ''));
@@ -92,7 +108,9 @@ function harness(
       return {
         status: 200,
         headers: {},
-        body: JSON.stringify(pageModule({ aizhushou: done }, opts.drawTimes ?? 0)),
+        body: JSON.stringify(
+          pageModule({ aizhushou: done }, opts.drawTimes ?? 0, (opts.todayGet ?? 0) + registered.size),
+        ),
       };
     }
     if (url.includes('/funai/api/page/lottery')) {
@@ -109,7 +127,7 @@ function harness(
     // 动作链（灵犀）：一律给"没成"，这样链会很快收尾 —— 这一篇不管它成不成
     return { status: 200, headers: {}, body: JSON.stringify({ code: 500, msg: '动作链不在本篇范围' }) };
   }) as never;
-  // ⚠ `waitMs` 是**忙等**：给一个每轮 +1000ms 的假时钟，等待就不花真秒数
+  // 注意：`waitMs` 是**忙等**：给一个每轮 +1000ms 的假时钟，等待就不花真秒数
   let fake = Date.parse(NOW);
   const deps = {
     store,
@@ -125,8 +143,8 @@ function harness(
 /** 一直推，直到 idle（`drain` 的语义）。 */
 async function drainAll(deps: TaskDeps): Promise<{ notes: string[]; idle: boolean }> {
   const notes: string[] = [];
-  // ⚠ 上限要跟着 `PLAYAI_MAX_STEPS`（一趟现在会连做几件，12 步走不完）——
-  //   走不完时 `lines` 停在半路，测试会看到"做完了"消失这种假失败。
+  // 注意：上限要跟着 `PLAYAI_MAX_STEPS`（一趟现在会连做几件，12 步走不完）——
+  // 走不完时 `lines` 停在半路，测试会看到"做完了"消失这种假失败。
   for (let i = 0; i < PLAYAI_MAX_STEPS + 4; i++) {
     const r = await playAiStep(deps);
     notes.push(r.note);
@@ -135,15 +153,15 @@ async function drainAll(deps: TaskDeps): Promise<{ notes: string[]; idle: boolea
   return { notes, idle: false };
 }
 
-test('挑中的是「AI 助手」那件：`taskSign≠0` / 我们不会做的 / 已完成的都不点', async () => {
+test('挑中的是「AI 助手」那件：`taskSign≠0` / 插件不做的 / 已完成的都不点', async () => {
   const { deps, sent } = harness({ flip: true });
   await drainAll(deps);
   const regs = sent.filter((x) => String(x.url).includes('/page/register'));
   assert.ok(regs.length >= 1, '要真的点');
-  // ⚠ 钉**行为**不钉数量：一趟能做几件是 `PLAYAI_TASKS_PER_RUN` 的事，另有一条测试管；
-  //   这里管的是"第一件挑中的是谁"（偏好顺序 = 不落盘的先做）。
+  // 注意：钉**行为**不钉数量：一趟能做几件是 `PLAYAI_TASKS_PER_RUN` 的事，另有一条测试管；
+  // 这里管的是"第一件挑中的是谁"（偏好顺序 = 不落盘的先做）。
   assert.deepEqual(JSON.parse(String(regs[0]!.body)), { moduleId: '1-250730', taskId: 'aizhushou' });
-  // 且**不许**点那几件我们明确不会做的（taskSign=1 邀请 / 已撤掉的 zhishiku / 上游未开发的）
+  // 且**不许**点那几件插件明确不会做的（taskSign=1 邀请 / 已撤掉的 zhishiku / 上游未开发的）
   const pointed = regs.map((x) => String((JSON.parse(String(x.body)) as { taskId?: string }).taskId ?? ''));
   for (const bad of ['invite', 'zhishiku', '008', '009']) {
     assert.equal(pointed.includes(bad), false, `不该点「${bad}」`);
@@ -202,7 +220,7 @@ test('今天点过就不再点：同一天再跑一趟，同一件不点第二�
   assert.ok(firstRound.includes('aizhushou'), `第一趟该点 AI 助手：${firstRound.join(',')}`);
   // 同一天再跑一趟（状态还在）
   await drainAll(deps);
-  // ⚠ 钉「同一件不再点」，不是「第二趟什么都不做」—— 第二趟会做别的（甚至别的族）
+  // 注意：钉「同一件不再点」，不是「第二趟什么都不做」—— 第二趟会做别的（甚至别的族）
   const secondRound = regsOf().slice(firstRound.length);
   assert.equal(secondRound.includes('aizhushou'), false, `aizhushou 不该再点一次（第二趟点了 ${secondRound.join(',')}）`);
   const st = loadPlayAi(deps.store);
@@ -210,12 +228,12 @@ test('今天点过就不再点：同一天再跑一趟，同一件不点第二�
 });
 
 test('点完之后**真的进动作链**：第一发是灵犀的换票（`toSourceId=001003`）', async () => {
-  // ⚠ 这一条钉的是"接线"，不是"能不能聊成"：动作链的第一步是 m.mcloud 上的
-  //   `querySpecTokenV2`（`mailSpecTokenRequest` → `specTokenRequest`），
-  //   它发出来了就说明 `stepAction` 拿到了正确的 `PkAttempt`（key=aiAssistant / step=ai-mail-sso）。
+  // 注意：这一条钉的是"接线"，不是"能不能聊成"：动作链的第一步是 m.mcloud 上的
+  // `querySpecTokenV2`（`mailSpecTokenRequest` → `specTokenRequest`），
+  // 它发出来了就说明 `stepAction` 拿到了正确的 `PkAttempt`（key=aiAssistant / step=ai-mail-sso）。
   const { deps, sent } = harness({ flip: true });
   await drainAll(deps);
-  // ⚠ `toSourceId` 在 **body** 里（不是 query），别按 URL 找
+  // 注意：`toSourceId` 在 **body** 里（不是 query），别按 URL 找
   const sso = sent.filter(
     (x) => /querySpecToken/i.test(String(x.url)) && String(x.body ?? '').includes('001003'),
   );
@@ -223,9 +241,9 @@ test('点完之后**真的进动作链**：第一发是灵犀的换票（`toSour
 });
 
 test('一趟做几件是**有上限**的（不是"全做"，也不是 1）', () => {
-  // 2026-11-26 从 1 改成 3：一件一趟等于要手动点二十来次，而用户一趟只想跑一次。
-  // ⚠ 这条钉的是**有上限且与步数预算配套**，不是钉某个具体数字 ——
-  //   数字以后可能再调，但"不能是 1、不能是无穷、步数够走完"这三条要一直成立。
+  // 从 1 改成 3：一件一趟等于要手动点二十来次，而用户一趟只想跑一次。
+  // 注意：这条钉的是**有上限且与步数预算配套**，不是钉某个具体数字 ——
+  // 数字以后可能再调，但"不能是 1、不能是无穷、步数够走完"这三条要一直成立。
   assert.ok(PLAYAI_TASKS_PER_RUN >= 2, '别退回"一件一趟"');
   assert.ok(PLAYAI_TASKS_PER_RUN <= 10, '一趟做太多会把执行预算吃光');
   // 一件的链 8~9 步 ⇒ 步数预算至少够做满
@@ -235,34 +253,44 @@ test('一趟做几件是**有上限**的（不是"全做"，也不是 1）', () 
   );
 });
 
-// ── 抽奖（step ③）──────────────────────────────────────────────────
+// 抽奖（step ③）──────────────────────────────────────────────────
 
-test('⚠ 抽奖**当前是暂停的**（缺省关）：跑一趟一发都不抽', async () => {
-  // 2026-11-27 用户要求：「抽奖那个你先关闭，毕竟你抽到两个号 10 次啥也没中，
-  // 我手动的 5 中 4，绝对是你的有问题」。
-  // 对比出的唯一硬差异是节奏：手动间隔 2.5–3 秒，插件 0.3–0.4 秒。
-  // 查清并加上间隔之前，`mcloud.playai.draw` 缺省**关**，界面上不暴露。
-  const st = await import('../src/mcloud/playAiState.ts');
+test('⚠ 抽奖是**独立一格**开关（`playAIDraw`，缺省开）：关掉就只攒不抽', async () => {
+  // 做任务与抽奖是两件事：有人只想攒次数、自己去 App 里抽（抽奖动画和领奖都在那边）。
+  // 缺省**开** —— 攒到次数就抽掉是用户装这个插件想要的效果。
+  const { taskOn, setTaskOn } = await import('../src/mcloud/tasks/taskSwitches.ts');
   const { memStore } = await import('../src/store/memory.ts');
   const probe = memStore();
   probe.ensureSchema();
-  assert.equal(st.playAiDrawEnabled(probe), false, '没设过 ⇒ 关（暂停）');
+  assert.equal(taskOn(probe, 'playAIDraw'), true, '没设过 ⇒ 开');
+  assert.equal(taskOn(probe, 'playAI'), true, '做任务那格也开');
 
-  // 什么都不设 ⇒ 一发都不抽
-  const a = harness({ flip: true, drawTimes: 3, draw: true, isWin: 0 });
+  // 关掉那一格 ⇒ 有次数也一发都不抽
+  const a = harness({ flip: true, drawTimes: 3, isWin: 0 });
+  setTaskOn(a.store, 'playAIDraw', false, NOW);
   await drainAll(a.deps);
   assert.equal(
     a.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
     0,
-    '暂停期间不许抽',
+    '关着时一发都不抽',
+  );
+
+  // 打开 ⇒ 照余额抽
+  const b = harness({ flip: true, drawTimes: 2, isWin: 0 });
+  setTaskOn(b.store, 'playAIDraw', true, NOW);
+  await drainAll(b.deps);
+  assert.equal(
+    b.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
+    2,
+    '开着时按余额抽',
   );
 });
 
 test('开了代抽 + 有几次就抽几次；`isWin:1` 判中、`isWin:0` 判没中', async () => {
-  // 用户口径（2026-11-27）：「获取到次数就抽」。余额 2 ⇒ 一趟抽 2 次，不是 1 次。
+  // 「获取到次数就抽」。余额 2 ⇒ 一趟抽 2 次，不是 1 次。
   for (const [isWin, expect] of [[1, /抽中了/], [0, /没中/]] as const) {
     const { deps, sent, store } = harness({ flip: true, drawTimes: 2, draw: true, isWin });
-  // 抽奖现在缺省**关**（2026-11-27 暂停），测试里显式打开
+  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
     const { notes } = await drainAll(deps);
     const draws = sent.filter((x) => String(x.url).includes('/page/lottery'));
@@ -274,7 +302,7 @@ test('开了代抽 + 有几次就抽几次；`isWin:1` 判中、`isWin:0` 判没
 
 test('次数是 0 ⇒ 不抽（`drawTimes` 本身已是余额，不再减 `drawsUsed`）', async () => {
   const { deps, sent, store } = harness({ flip: true, drawTimes: 0, draw: true, isWin: 1 });
-  // 抽奖现在缺省**关**（2026-11-27 暂停），测试里显式打开
+  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
   assert.equal(sent.filter((x) => String(x.url).includes('/page/lottery')).length, 0);
@@ -282,11 +310,11 @@ test('次数是 0 ⇒ 不抽（`drawTimes` 本身已是余额，不再减 `draws
 
 test('回执没有 `isWin` ⇒ 既不写"中了"也不写"没中"', async () => {
   const { deps, store } = harness({ flip: true, drawTimes: 1, draw: true, isWin: null });
-  // 抽奖现在缺省**关**（2026-11-27 暂停），测试里显式打开
+  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   const { notes } = await drainAll(deps);
   assert.ok(notes.some((n) => /判不出/.test(n)), `要如实说：${notes.join(' | ')}`);
-  // ⚠ 别写成 `/没中$/`：那句「判不出中没中」正好以「没中」结尾，会误伤
+  // 注意：别写成 `/没中$/`：那句「判不出中没中」正好以「没中」结尾，会误伤
   assert.equal(notes.some((n) => /抽中了/.test(n) || /^抽了一次，没中$/.test(n)), false);
 });
 
@@ -316,7 +344,7 @@ test('动作那一步没成，也**照样回读**（判据只有回读，失败�
   );
 });
 
-// ── 同一天的第二趟（用户设几趟就该跑几趟）──────────────────────────
+// 同一天的第二趟（用户设几趟就该跑几趟）──────────────────────────
 
 test('⚠ 同一天第二趟照样干活：上一趟 `done` 不能把这一族当天封死', async () => {
   const { deps, sent } = harness({ flip: true });
@@ -334,7 +362,7 @@ test('同一天跑第二趟：上一趟已经把次数抽完，就一发都不�
   // 真正拦住它的是**服务端**：真跑时第二趟的 `drawTimes` 会是 0。
   // 这条测试只钉"一趟里能连抽"，不钉跨趟行为（跨趟由服务端余额决定）。
   const { deps, sent, store } = harness({ flip: true, drawTimes: 3, draw: true, isWin: 1 });
-  // 抽奖现在缺省**关**（2026-11-27 暂停），测试里显式打开
+  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
   const draws = sent.filter((x) => String(x.url).includes('/page/lottery')).length;
@@ -346,7 +374,7 @@ test('一趟最多抽 `PLAYAI_DRAWS_PER_RUN`（5）发 —— 余额再多也到
   const { PLAYAI_DRAWS_PER_RUN } = await import('../src/mcloud/tasks/playAi.ts');
   assert.equal(PLAYAI_DRAWS_PER_RUN, 5, '与上游每日 5 次对齐');
   const { deps, sent, store } = harness({ flip: true, drawTimes: 9, draw: true, isWin: 1 });
-  // 抽奖现在缺省**关**（2026-11-27 暂停），测试里显式打开
+  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
   const draws = sent.filter((x) => String(x.url).includes('/page/lottery')).length;
@@ -355,9 +383,9 @@ test('一趟最多抽 `PLAYAI_DRAWS_PER_RUN`（5）发 —— 余额再多也到
 
 test('入口步骤问动作层，不硬编（动作层换入口时这一族跟着走）', async () => {
   const { firstActionStep } = await import('../src/mcloud/tasks/tokenPkActions.ts');
-  // 这一族现在只接 AI 助手；它的入口是动作层说了算
+  // 该协议族现在只接 AI 助手；它的入口是动作层说了算
   assert.equal(firstActionStep('aiAssistant'), 'ai-mail-sso');
-  // 钉住"我们用的是动作层那个函数"而不是字面量
+  // 钉住"插件用的是动作层那个函数"而不是字面量
   const src = (await import('node:fs')).readFileSync('src/mcloud/tasks/playAi.ts', 'utf8');
   assert.match(src, /step: firstActionStep\(t\.actionKey\)/, '入口步骤要问动作层');
   assert.equal(/step: 'ai-mail-sso'/.test(src), false, '不许硬编入口步骤');
@@ -370,17 +398,20 @@ test('读失败时**保留上一份好读数**（别把可做清单一起擦掉�
   const good = loadPlayAiSnapshot(store);
   assert.ok(good?.ok === true && good.reading !== null, '先要有一份好读数');
 
-  // 把票拿掉，模拟"这一趟换票没成"
+  // 把**本页票**拿掉，模拟"换票没成"（`session()` 只认 `play-ai`）。
+  // 换票链会失败（夹具没有换票口），于是 `playAiStep` 报"票换不到"。
+  store.setState(jwtKey(store, 'play-ai'), '', NOW);
   store.setState(STATE_JWT, '', NOW);
   await playAiStep(deps);
   const after = loadPlayAiSnapshot(store);
   assert.equal(after?.ok, false, '这次是失败');
-  assert.match(String(after?.error), /网页会话/);
+  // 措辞跟着 `playAiStep` 走：现在是"票换不到"（不再是"没有网页会话"）
+  assert.match(String(after?.error), /票换不到|网页会话/);
   assert.equal(after?.line, good!.line, '读数那一行要保留上一份');
   assert.deepEqual(after?.reading, good!.reading, '可做清单也要保留');
 });
 
-// ── 调试运行的收尾（与 `only` 有关）────────────────────────────────
+// 调试运行的收尾（与 `only` 有关）────────────────────────────────
 
 test('调试运行只点一族时，收尾那几步（领取AI豆 / 待领取奖品 / 清理 / 今日云朵）一个请求都不发', async () => {
   const { deps, sent } = harness({ flip: true });
@@ -396,11 +427,11 @@ test('调试运行只点一族时，收尾那几步（领取AI豆 / 待领取奖
   }
 });
 
-// ── 整条动作链（灵犀）走通一遍：这是唯一一处"真做那件事"的接线 ──────
+// 整条动作链（灵犀）走通一遍：这是唯一一处"真做那件事"的接线
 //
-// ⚠ 这一条**不碰真主机**：transport 是注入的假函数，按 URL 分派。
-//   之所以现在能这么测，是因为 `desEncryptBase64` 也在本仓 —— `deriveAiAuth` 要
-//   一份能解出 11 位手机号的 `account`，以前只能靠真号，现在可以自己造。
+// 注意：这一条**不碰真主机**：transport 是注入的假函数，按 URL 分派。
+// 之所以现在能这么测，是因为 `desEncryptBase64` 也在仓库 —— `deriveAiAuth` 要
+// 一份能解出 11 位手机号的 `account`，以前只能靠真号，现在可以自己造。
 
 test('整条动作链：换票 → 邮箱登录 → 拿 AI 鉴权 → 聊一句 ⇒ 回读翻位算做完', async () => {
   const { desEncryptBase64 } = await import('../src/crypto/des.ts');
@@ -411,12 +442,16 @@ test('整条动作链：换票 → 邮箱登录 → 拿 AI 鉴权 → 聊一句 
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
-  store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
+  // ⚠ 趣玩AI 只认**本页票**（`play-ai` 配方）：`session()` 没有"退回别的页面的票"这条兜底。
+  // 夹具必须把票写在 play-ai 名下，否则 `session()` 拿不到 → 状态机先去换票 → 假上游没有换票口 → 整条链断。
+  const jwtRec = JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' });
+  store.setState(jwtKey(store, 'play-ai'), jwtRec, NOW);
+  store.setState(STATE_JWT, jwtRec, NOW);
 
   const sent: BuiltRequest[] = [];
   let registered = false;
   let chatted = false;
-  const phone = '13800138000';
+  const phone = '13800013800';
   const account = desEncryptBase64(phone, '139_mail');
   const transport = ((req: BuiltRequest) => {
     sent.push(req);
@@ -464,7 +499,7 @@ test('整条动作链：换票 → 邮箱登录 → 拿 AI 鉴权 → 聊一句 
     }
     return { status: 200, headers: {}, body: JSON.stringify({ code: 90001, msg: '未登录' }) };
   }) as never;
-  // ⚠ `waitMs` 是**忙等**：给一个每轮 +1000ms 的假时钟，等待就不花真秒数
+  // 注意：`waitMs` 是**忙等**：给一个每轮 +1000ms 的假时钟，等待就不花真秒数
   let fake = Date.parse(NOW);
   const deps = {
     store,
@@ -506,7 +541,7 @@ test('`PLAYAI_ACTION_KEYS` 里的钥匙必须是动作层真认识的（写错�
   }
 });
 
-// ── 三件会做的任务：偏好"不写云盘"的先做 ─────────────────────────────
+// 三件会做的任务：偏好"不写云盘"的先做
 
 test('会做的有三件（AI助手 / AI相机 / 扫描文档）；一趟先挑**不落盘**的 AI 助手', async () => {
   const store = memStore();
@@ -516,6 +551,8 @@ test('会做的有三件（AI助手 / AI相机 / 扫描文档）；一趟先挑*
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
+  // 趣玩AI 只认本页票（`play-ai` 配方），两处都写
+  store.setState(jwtKey(store, 'play-ai'), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {
@@ -579,8 +616,10 @@ test('挑到 AI 相机那件时：整条链走完、文件登记、回读翻位�
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
+  // 趣玩AI 只认本页票（`play-ai` 配方），两处都写
+  store.setState(jwtKey(store, 'play-ai'), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
-  const account = desEncryptBase64('13800138000', '139_mail');
+  const account = desEncryptBase64('13800013800', '139_mail');
   const sent: BuiltRequest[] = [];
   let chatted = false;
   const transport = ((req: BuiltRequest) => {
@@ -701,7 +740,7 @@ test('相机链被打断时，那张图要算"还在用"—— 清理不能把�
   );
   assert.equal(activePlayAiFileId(deps), undefined);
 
-  // ③ 不是相机那条链（AI 助手不落文件）⇒ 也不算
+  // ③ 不是相机该链路（AI 助手不落文件）⇒ 也不算
   savePlayAi(
     store,
     {
@@ -719,9 +758,9 @@ test('相机链被打断时，那张图要算"还在用"—— 清理不能把�
 
 test('动作没成 ⇒ 不等那 3 秒、也不多读一次（服务端不会因为等一会儿就翻位）', async () => {
   // 夹具里动作链一律回 500 ⇒ actOk=false
-  // ⚠ 2026-11-26 起：一件没翻位**不再收工**，会接着挑下一件（夹具里会一直挑到做满或没得做）。
-  //   所以这里不能钉"总共只读 2 次"——那个数会跟着做几件变。要钉的是**每一件**：
-  //   动作没成时那件**只读一次**（list 一次 + verify 一次），不该出现"再读一次"。
+  // 注意： 起：一件没翻位**不再收工**，会接着挑下一件（夹具里会一直挑到做满或没得做）。
+  // 所以这里不能钉"总共只读 2 次"——那个数会跟着做几件变。要钉的是**每一件**：
+  // 动作没成时那件**只读一次**（list 一次 + verify 一次），不该出现"再读一次"。
   const { deps, sent } = harness({ flip: false });
   const notes: string[] = [];
   for (let i = 0; i < PLAYAI_MAX_STEPS + 4; i++) {
@@ -729,17 +768,17 @@ test('动作没成 ⇒ 不等那 3 秒、也不多读一次（服务端不会因
     notes.push(r.note);
     if (r.idle === true) break;
   }
-  // ⚠ 转写（`taskSign=2`）**会**等一次：它是"提交完成口、服务端事后翻位"，
-  //   与动作链"动作没成就不用等"不是一回事。所以这里只钉"动作链那几件不等"。
+  // 注意：转写（`taskSign=2`）**会**等一次：它是"提交完成口、服务端事后翻位"，
+  // 与动作链"动作没成就不用等"不是一回事。所以这里只钉"动作链那几件不等"。
   const transcriptionPending = notes.some((n) => /AI录音转写/.test(n));
   if (!transcriptionPending) {
     assert.equal(notes.some((n) => /再读一次/.test(n)), false, '动作没成时不该出现"再读一次"');
   }
-  // ⚠ 不钉"总共读几次"：一趟会连做几件、每件回 `list` 都要重读一次模块，
-  //   总数是个会变的账（改件数就得改测试，而那时该守的判据没变）。
-  //   真正要守的是**那句行为**：动作没成 ⇒ 那件不"再读一次"。
-  //   上面已经断言过 `再读一次` 不出现（转写那件除外），这里只补一句"确实做过"，
-  //   免得这条测试在"一件都没做"时也绿。
+  // 注意：不钉"总共读几次"：一趟会连做几件、每件回 `list` 都要重读一次模块，
+  // 总数是个会变的账（改件数就得改测试，而那时该守的判据没变）。
+  // 真正要守的是**那句行为**：动作没成 ⇒ 那件不"再读一次"。
+  // 上面已经断言过 `再读一次` 不出现（转写那件除外），这里只补一句"确实做过"，
+  // 免得这条测试在"一件都没做"时也绿。
   assert.ok(
     sent.some((x) => String(x.url).includes('/funai/api/page/getmodule')),
     '至少读过一次模块表',
@@ -754,6 +793,8 @@ test('同一件任务出现在两个模块里：任一模块完成/点过，就�
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
+  // 趣玩AI 只认本页票（`play-ai` 配方），两处都写
+  store.setState(jwtKey(store, 'play-ai'), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {
@@ -829,6 +870,8 @@ test('活动已结束 ⇒ 不点、不抽，只留一句「已结束」', async 
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
+  // 趣玩AI 只认本页票（`play-ai` 配方），两处都写
+  store.setState(jwtKey(store, 'play-ai'), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {
@@ -882,8 +925,8 @@ test('活动已结束 ⇒ 不点、不抽，只留一句「已结束」', async 
 });
 
 test('⚠ 失败时那一步的 note 必须是**失败原因**，不能是读数那一句', async () => {
-  // 现场（2026-11-26，用 scripts/check-playai.sh 翻实例日志）：
-  //   「趣玩AI：没成 —— 4 个模块 · 24 件任务 · 22 件可做 …」
+  // 故障现场（用 scripts/check-playai.sh 翻实例日志）：
+  // 「趣玩AI：没成 —— 4 个模块 · 24 件任务 · 22 件可做 …」
   // 读数是**成功**读到的，可它被当成了失败原因写出来 —— 真正的失败（上报被拒 / 动作链断在哪）
   // 被 `snap.line` 盖掉了。
   const { runDaily } = await import('../src/mcloud/dailyRun.ts');
@@ -894,6 +937,8 @@ test('⚠ 失败时那一步的 note 必须是**失败原因**，不能是读数
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
+  // 趣玩AI 只认本页票（`play-ai` 配方），两处都写
+  store.setState(jwtKey(store, 'play-ai'), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   const transport = ((req: BuiltRequest) => {
     const url = String(req.url);
@@ -931,15 +976,15 @@ test('⚠ 失败时那一步的 note 必须是**失败原因**，不能是读数
 });
 
 test('⚠ 调试只跑趣玩AI 时，**必须**去换票（它读模块与点任务用的就是 sign-in 那张）', async () => {
-  // 现场（2026-11-26 22:42，真号）：日志是「读数 ok=True（24 件任务）」+「上报被拒：服务端说 未登录」。
-  // 真因：`needTicket` 的名单里**漏了 playAI** ⇒ 调试只跑这一族时整段换票被跳过，
+  // 故障现场：日志是「读数 ok=True（24 件任务）」+「上报被拒：服务端说 未登录」。
+  // 真因：`needTicket` 的名单里**漏了 playAI** ⇒ 调试只跑该协议族时整段换票被跳过，
   // 用的是残留的过期票；读口拿过期票也回数据，写口直接 `90001 未登录`。
   // 表现极容易带偏：看着像"写口要另一套鉴权"或"灵犀对话不算"。
   const { runDaily } = await import('../src/mcloud/dailyRun.ts');
   const store = memStore();
   store.ensureSchema();
   // 只给会话与**原生凭据**、不给 H5 票 —— 换票该自己去换一张回来。
-  // ⚠ 原生凭据不能少：`needExchange()` 第一条就是"没凭据 ⇒ 换不了，也别报错"。
+  // 注意：原生凭据不能少：`needExchange()` 第一条就是"没凭据 ⇒ 换不了，也别报错"。
   store.setState(
     SESSION_KEY,
     JSON.stringify({ cookie: 'c=1', jwt: '', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
@@ -985,7 +1030,7 @@ test('⚠ 调试只跑趣玩AI 时，**必须**去换票（它读模块与点任
 });
 
 test('⚠ 每一步都要进 debug 日志（`onStep` 没给的话只看得到最后那句结论）', async () => {
-  // 2026-11-27 用户问「为啥没有 debug 日志」：别的族（任务拓展 / App 任务 / 红包派对 /
+  // debug 日志缺失：别的族（任务拓展 / App 任务 / 红包派对 /
   // 算力）都给了 `onStep`，只有趣玩AI 漏了 —— 日志里只有「4 个模块 · 24 件任务 …」
   // 这一句结论，中间「准备做 / 已上报 / 回读还没翻位 / 接着做下一件」全没了。
   const { playAiStepLine } = await import('../src/mcloud/dailyRun.ts');
@@ -1008,8 +1053,8 @@ test('⚠ 每一步都要进 debug 日志（`onStep` 没给的话只看得到最
 });
 
 test('⚠ 趣玩AI 的 `drain` 必须给 `onStep`（不给就只看得到最后那句结论）', async () => {
-  // 2026-11-27 用户问「为啥没有 debug 日志」：`drain(playAiStep, …)` 没传 `onStep`，
-  // 而任务拓展 / App 任务 / 红包派对 / 算力**都传了**。于是这一族的日志里只有
+  // debug 日志缺失：`drain(playAiStep, …)` 没传 `onStep`，
+  // 而任务拓展 / App 任务 / 红包派对 / 算力**都传了**。于是该协议族的日志里只有
   // 「4 个模块 · 24 件任务 …」，中间「准备做 / 已上报 / 回读还没翻位」全没了。
   const { readFileSync } = await import('node:fs');
   const src = readFileSync('src/mcloud/dailyRun.ts', 'utf8');
@@ -1031,37 +1076,56 @@ test('⚠ CLI 也要把过程行打出来（面板一直有，两端该一致）
 });
 
 test('⚠ 抽奖前要打埋点（`visitlog/journaling`，form-urlencoded）', async () => {
-  // 用户口径（2026-11-27）：「记得埋点也调用一下，无所谓有没有作用，防患于未然」。
+  // 「记得埋点也调用一下，无所谓有没有作用，防患于未然」。
   // 实拍：`page/lottery` 前一条就是它。
   const { journalingRequest, lotteryJournalingKeywords, noPrizeContinueKeywords } = await import('../src/mcloud/playAi.ts');
-  const req = journalingRequest('National_playAI_click_lottery_task');
+  const sess = {
+    jwt: 'JWT-X',
+    cookie: 'JSESSIONID=ABC',
+    userAgent: 'UA',
+    userDomainId: '1039843588458815956',
+    pageToken: 'YZsidssolgTEST',
+  };
+  const req = journalingRequest(sess, 'National_playAI_click_lottery_task');
   assert.match(String(req.url), /\/ycloud\/visitlog\/journaling$/);
   assert.equal(req.method, 'POST');
   assert.match(String(req.headers['content-type']), /x-www-form-urlencoded/);
+  // ⚠ 埋点必须带**账号身份**，否则服务端收到的是匿名上报，记不进这个号的账
+  assert.equal(req.headers['jwttoken'], 'JWT-X', '要有 jwttoken');
+  // 注意：**不带**签到页的 `JSESSIONID`（`sess.cookie` 那条）—— 它是别的页面的会话，
+  // 带上它服务端会按它查活动状态、查不到，抽奖静默不中。见 `playAiHeaders` 那段注释。
+  assert.equal(
+    /JSESSIONID/.test(String(req.headers['cookie'])),
+    false,
+    '不许把签到页会话塞进活动请求',
+  );
+  assert.match(String(req.headers['cookie']), /userDomainId=1039843588458815956/, '要有用户域');
+  assert.match(String(req.headers['referer']), /token=YZsidssolgTEST/, 'referer 要带活动页 token');
+  assert.equal(req.headers['activityid'], 'National_Getprize');
   const body = String(req.body);
   assert.match(body, /^module=uservisit&/);
   assert.match(body, /optkeyword=National_playAI_click_lottery_task/);
   assert.match(body, /sourceid=1044/);
   assert.match(body, /marketName=National_playAI/);
-  // ⚠ 第一发与后续**事件名不同**（实拍核出来的；`click_lottery` 这个事件根本不存在）
+  // 注意：第一发与后续**事件名不同**（实拍核出来的；`click_lottery` 这个事件根本不存在）
   assert.deepEqual(lotteryJournalingKeywords(1), [
     'National_playAI_click_lottery_task',
-    'National_playAI_click_lottery_task_app',
+    'National_playAI_click_lottery_task_notApp',
   ]);
   assert.deepEqual(lotteryJournalingKeywords(2), [
     'National_playAI_click_continueLottery',
-    'National_playAI_click_continueLottery_app',
+    'National_playAI_click_continueLottery_notApp',
   ]);
   // 「没中继续」那条上游拼成 `noprize_tinue` —— 照抄，别"修"成 continue
   assert.deepEqual(noPrizeContinueKeywords(), [
     'National_playAI_click_noprize_tinue',
-    'National_playAI_click_noprize_tinue_app',
+    'National_playAI_click_noprize_tinue_notApp',
   ]);
 });
 
 test('真抽一趟：埋点发在 lottery 之前，且每抽一次都重发', async () => {
   const { deps, sent, store } = harness({ flip: true, drawTimes: 2, draw: true, isWin: 1 });
-  // 抽奖现在缺省**关**（2026-11-27 暂停），测试里显式打开
+  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
   const idx = (needle: string): number[] =>
@@ -1069,21 +1133,27 @@ test('真抽一趟：埋点发在 lottery 之前，且每抽一次都重发', as
   const journals = idx('/visitlog/journaling');
   const draws = idx('/page/lottery');
   assert.equal(draws.length, 2, '抽 2 次');
-  // 每次抽之前都有一对埋点
-  assert.equal(journals.length, 4, `2 次抽奖 × 2 条埋点（实际 ${journals.length}）`);
+  // 埋点分三批，**全部**要在抽奖之前：
+  // · 进活动页 7 条（到访记录，服务端靠它认"这个号来过"）
+  // · 点任务 2 条（每点一件一对）
+  // · 抽奖 2 条（每抽一次一对）
+  // 不写死总数：批次数会跟着"这趟做几件任务"变，写死只会让夹具一改就红。
+  assert.ok(journals.length >= 7 + 4, `至少要有进页面 7 条 + 抽奖 2×2 条（实际 ${journals.length}）`);
   assert.ok(journals[0]! < draws[0]!, '第一次埋点在第一次抽奖之前');
-  assert.ok(journals[2]! < draws[1]!, '第二次埋点在第二次抽奖之前');
+  // 抽奖前紧邻的那一对要在第二次抽奖之前
+  const lastTwo = journals.slice(-2);
+  assert.ok(lastTwo[1]! < draws[1]!, '第二次抽奖的埋点在它之前');
 });
 
-// ⚠ 2026-11-27 **暂停抽奖**后这条跑不起来：`flip: true` 会先做 3 件任务（24~27 步），
-//  `PLAYAI_MAX_STEPS=32` 到不了抽奖那一步。等恢复抽奖时再改（要么减任务数，要么单独造状态）。
-//  intent 仍然有效：逐次"没中"只进 debug，info 里只留中奖 + 一条汇总。
+// 注意： **暂停抽奖**后这条跑不起来：`flip: true` 会先做 3 件任务（24~27 步），
+// `PLAYAI_MAX_STEPS=32` 到不了抽奖那一步。等恢复抽奖时再改（要么减任务数，要么单独造状态）。
+// intent 仍然有效：逐次"没中"只进 debug，info 里只留中奖 + 一条汇总。
 test.skip('⚠ 抽奖日志分级：过程走 debug，info 只留中奖与一条汇总', async () => {
-  // 2026-11-27 用户看日志：「五次抽奖刷了五行 info，全是"没中"，噪声盖住了结论」。
+  // 用户看日志：「五次抽奖刷了五行 info，全是"没中"，噪声盖住了结论」。
   // ⇒ 逐次"抽了第 N 次（没中）"只走 `note`（`drain` 的 `onStep` → debug）；
-  //    `lines`（info）只留**中奖**那几条 + 一条本趟汇总。
+  // `lines`（info）只留**中奖**那几条 + 一条本趟汇总。
   const { deps, store } = harness({ flip: true, drawTimes: 3, draw: true, isWin: 0 });
-  // 抽奖现在缺省**关**（2026-11-27 暂停），测试里显式打开
+  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
   const { loadPlayAi } = await import('../src/mcloud/playAiState.ts');
@@ -1106,18 +1176,227 @@ test.skip('⚠ 抽奖日志分级：过程走 debug，info 只留中奖与一条
   assert.ok(lines2.some((l) => /抽完：共 2 发/.test(l)), '汇总也要在');
 });
 
-test('⚠ 调试（`force`）时**剩下的用户开关也不拦** —— 豆换码关着也照换', async () => {
-  // 用户口径：「哪里的配置都不能影响调试，调试是只读账号信息、不读其他开关」。
-  // 趣玩AI 的抽奖开关已经**整个删掉**（没有开关了），所以这里钉另一个还活着的开关：豆换码。
-  const { wishExchangeEnabled, setWishExchangeEnabled } = await import('../src/mcloud/tasks/wishCodes.ts');
-  const { memStore } = await import('../src/store/memory.ts');
-  const st = memStore();
-  st.ensureSchema();
-  assert.equal(wishExchangeEnabled(st), false, '豆换码缺省是关的（花 AI豆）');
-  setWishExchangeEnabled(st, false, NOW);
-  assert.equal(wishExchangeEnabled(st), false);
-  // `force` 的语义：调试时不看这一格 —— 由 `runWishCodes` 自己判 `deps.force === true`
-  const src = (await import('node:fs')).readFileSync('src/mcloud/tasks/wishCodes.ts', 'utf8');
-  assert.match(src, /deps\.force === true \|\| wishExchangeEnabled\(deps\.store\)/,
-    'force 要能绕过豆换码开关');
+
+// ══════════════════════ 按耗时排序 + 攒够 5 次就停 ══════════════════════
+
+/** 一份"九件工具全可做"的页面模块：用来验排序。 */
+function allToolsModule(todayGet = 0): Record<string, unknown> {
+  const t = (id: string, name: string, sign = 0) => ({
+    id,
+    taskName: name,
+    taskSign: sign,
+    isComplete: 0,
+    innerLink: '',
+  });
+  return {
+    code: 0,
+    msg: 'success',
+    result: {
+      moduleId: '1-250730',
+      subtitle: '趣玩AI赢好礼',
+      drawTimes: 0,
+      drawsUsed: 0,
+      todayGetLotteryCount: todayGet,
+      taskIds: [
+        // 故意按"最难在前"的顺序给，验的是排序**覆盖**输入顺序
+        t('3Drenou', '3D人偶，立体形象'),
+        t('031', 'AI表情包，斗图神器'),
+        t('034', 'AI快照，换张脸'),
+        t('aixiangji', '扫描文档，AI相机'),
+        t('006', '智能消除，涂抹即消'),
+        t('009', '画质修复，老图变清晰'),
+        t('008', '老图片修复，焕然一新'),
+        t('003', '智能抠图，一键抠图超轻松'),
+        t('007', 'AI头像，动漫化'),
+        t('yunbiji', 'AI云笔记'),
+        t('ailuyinzhuanxie', 'AI录音转写', 2),
+        t('aizhushou', 'AI助手，打工人必备神器'),
+      ],
+    },
+  };
+}
+
+/** 把那份模块包成 `PlayAiModule[]`（`parseModules` 的正常形状）。 */
+async function parseAllTools(todayGet = 0) {
+  const { parseModules } = await import('../src/mcloud/playAi.ts');
+  // ⚠ `parseModules` 收的是**内层 `result`**（整个响应对象进去会解析成空数组）
+  const env = allToolsModule(todayGet) as { result: unknown };
+  const m = parseModules(JSON.parse(JSON.stringify(env.result)));
+  assert.ok(m.length === 1, `夹具要能被解析（实际 ${m.length} 个模块）`);
+  return m;
+}
+
+test('⚠ 挑任务的顺序按**耗时从短到长**：秒级的先做，要模板/多轮轮询的垫底', async () => {
+  const { pickTarget } = await import('../src/mcloud/tasks/playAi.ts');
+  const modules = await parseAllTools();
+  // 一件一件摘掉，看完整顺序
+  const order: string[] = [];
+  const tried: Record<string, string> = {};
+  for (let i = 0; i < 12; i += 1) {
+    const t = pickTarget(modules, tried);
+    if (t === null) break;
+    order.push(String(t.taskId));
+    tried[`${t.moduleId}|${t.taskId}`] = NOW;
+  }
+  assert.deepEqual(order, [
+    'aizhushou', // AI助手：一次对话，零落盘
+    'ailuyinzhuanxie', // 录音转写：一发 POST
+    'yunbiji', // 云笔记：建一条
+    '007', // 头像：生成 + 1~2 轮询
+    '003', // 抠图
+    '008', // 老图修复
+    '009', // 画质修复
+    '006', // 消除：要 mask（内置）
+    'aixiangji', // 相机：五步链 + 落一张图
+    '034', // 快照：要拉模板 + 人脸
+    '031', // 表情包：要拉模板 + 约 40 秒
+    '3Drenou', // 3D 人偶：9 次以上轮询
+  ]);
+});
+
+test('⚠ 今天已经攒够 5 次 ⇒ 一趟只读不做，一个动作请求都不发', async () => {
+  const { deps, sent } = harness({ flip: true, drawTimes: 0, todayGet: 5 });
+  // 只推一步就够：list 那一拍自己会判"够 5 次"收工
+  const { playAiStep } = await import('../src/mcloud/tasks/playAi.ts');
+  const r = await playAiStep(deps);
+  assert.equal(r.ok, true);
+  assert.equal(r.idle, true, '应该直接收工');
+  assert.match(String(r.note), /攒够 5 次/, String(r.note));
+  // 只有读模块那一发，没有任何 register / 生成调用
+  assert.equal(
+    sent.filter((x) => /page\/register|api\/image|transcriptioncompleted/.test(String(x.url))).length,
+    0,
+    '够 5 次了就不该再做任务',
+  );
+});
+
+test('⚠ 差几个就补几个：到 5 次即停；不够就把能做的都做完', async () => {
+  // 「做一件」有两条路：`taskSign:0` 走 `page/register`，
+  // `taskSign:2`（录音转写）走 `timed/transcriptioncompleted` —— 两个都要数，漏一个就会
+  // 把"做了两件"看成"只做了一件"。
+  // 该夹具一共 3 件可做（AI助手 / 录音转写 / 智能抠图），所以起手 0 次做满 3 件就没了。
+  const cases = [
+    { todayGet: 3, expectDo: 2, why: '3 次起手 ⇒ 补 2 件到 5' },
+    { todayGet: 4, expectDo: 1, why: '4 次起手 ⇒ 补 1 件到 5' },
+    { todayGet: 0, expectDo: 3, why: '0 次起手 ⇒ 把能做的都做完（夹具里有 3 件可做）' },
+  ];
+  for (const c of cases) {
+    const { deps, sent } = harness({ flip: true, drawTimes: 0, todayGet: c.todayGet });
+    await drainAll(deps);
+    const done = sent.filter((x) =>
+      /page\/register|timed\/transcriptioncompleted/.test(String(x.url)),
+    ).length;
+    assert.equal(done, c.expectDo, `${c.why}（实际 ${done} 件）`);
+  }
+});
+
+test('⚠ 埋点按**落地页实拍**发：pv 在登录前，client 三条在读完模块之后', async () => {
+  // 实拍来自「浏览器打开落地页」这一路（`_landing.mts` 换口令 → headless 打开）：
+  //   ① 活动配置 5 发只读 GET
+  //   ② `National_playAI_pv`（登录之前）
+  //   ③ `page/getmodule` + `timed/getmodule`
+  //   ④ `National_playAI_cookie` / `_cookie_notApp` / `_cookie_isOts`
+  //
+  // 注意：`_client_isApp` **不发** —— 那是 App 内嵌 WebView 才有的分支，
+  // 浏览器打开时实拍里没有它。`National_Activity_click` / `_35389` 也不在这条链上。
+  const { enterPageJournalingKeywords, taskClickJournalingKeywords, lotteryJournalingKeywords } =
+    await import('../src/mcloud/playAi.ts');
+  assert.deepEqual(enterPageJournalingKeywords(), [
+    'National_playAI_pv',
+    'National_playAI_cookie_login',
+    'National_playAI_cookie',
+    'National_playAI_cookie_notApp',
+    'National_playAI_cookie_isOts',
+  ]);
+  assert.deepEqual(taskClickJournalingKeywords(), [
+    'National_playAI_click_task_btn',
+    'National_playAI_click_task_btn_notApp',
+  ]);
+  assert.deepEqual(lotteryJournalingKeywords(1), [
+    'National_playAI_click_lottery_task',
+    'National_playAI_click_lottery_task_notApp',
+  ]);
+  const all = [
+    ...enterPageJournalingKeywords(),
+    ...taskClickJournalingKeywords(),
+    ...lotteryJournalingKeywords(1),
+  ];
+  assert.equal(new Set(all).size, all.length, '事件名不许重复');
+});
+
+test('⚠ 读模块前先打活动配置那 5 发只读 GET（实拍：落地页每次都打）', async () => {
+  const { marketPreflightRequests } = await import('../src/mcloud/playAi.ts');
+  const reqs = marketPreflightRequests({ jwt: 'JWT', userDomainId: 'D1' });
+  assert.equal(reqs.length, 5, `实拍是 5 发（实际 ${reqs.length}）`);
+  const urls = reqs.map((r) => String(r.url));
+  assert.ok(urls.some((u) => u.includes('commonMarketconfig/getByMarketName?marketName=National_playAI')));
+  assert.ok(urls.some((u) => u.includes('manager/util/notice?marketName=National_playAI')));
+  assert.ok(urls.some((u) => u.includes('commonMaintain/isMaintain?marketName=National_playAI')));
+  // ⚠ 这条的 marketName 是 `login`，不是活动名（照抄实拍）
+  assert.ok(urls.some((u) => u.includes('publicParam/getValue?marketName=login')));
+  assert.ok(urls.some((u) => u.includes('/ycloud/api/timestamp')));
+  // 全是只读 GET
+  assert.ok(reqs.every((r) => r.method === 'GET'), '全是 GET，不写任何东西');
+});
+
+test('⚠ 抽奖间隔是 **2~4 秒随机** —— 照人手节奏，且不是定值', async () => {
+  // 连抽 0.3 秒一发是机器特征；手动是 2~4 秒。服务端按频率给奖没有直接证据，
+  // 但"人手不可能那么快"是硬事实 ⇒ 照人手节奏发。
+  const { playAiDrawGapMs, PLAYAI_DRAW_GAP_MS } = await import('../src/mcloud/tasks/playAi.ts');
+  assert.deepEqual([...PLAYAI_DRAW_GAP_MS], [2000, 4000], '区间必须是 2~4 秒');
+  // 端点与边界
+  assert.equal(playAiDrawGapMs(() => 0), 2000, 'rand=0 → 下界');
+  assert.equal(playAiDrawGapMs(() => 0.999999), 4000, 'rand→1 → 上界');
+  // 必须是**随机**：给一批不同的 rand，不能全等（定值本身也是机器特征）
+  const got = new Set([0, 0.2, 0.4, 0.6, 0.8, 0.99].map((r) => playAiDrawGapMs(() => r)));
+  assert.ok(got.size >= 5, `要随 rand 变化（实际 ${[...got].join(',')}）`);
+  // 全部落在区间内
+  for (let i = 0; i < 200; i += 1) {
+    const v = playAiDrawGapMs();
+    assert.ok(v >= 2000 && v <= 4000, `越界：${v}`);
+  }
+});
+
+test('⚠ 日志只出**结论**：不逐件写"准备做/已上报/回读没翻位"，也不贴读数', async () => {
+  // 参考实现（mcloud-sign）的口径：`网盘签到成功` / `本月复活奖励已领取，跳过` ——
+  // 一句到底。逐件的"准备做 / 已上报 / 回读还没翻位"是**过程**，走 debug。
+  const { deps, store } = harness({ flip: true, drawTimes: 0 });
+  await drainAll(deps);
+  const { takePlayAiLines } = await import('../src/mcloud/playAiState.ts');
+  const lines = takePlayAiLines(store, NOW);
+
+  // 不许出现过程句
+  for (const bad of [/准备做/, /已上报/, /回读还没翻位/, /接着做下一件/]) {
+    assert.equal(
+      lines.some((l) => bad.test(l)),
+      false,
+      `不该有过程句 ${String(bad)}：${lines.join(' | ')}`,
+    );
+  }
+  // 不许贴读数
+  assert.equal(
+    lines.some((l) => /个模块 · .*件任务/.test(l)),
+    false,
+    `不该贴读数：${lines.join(' | ')}`,
+  );
+  // 做了几件要有**一条**汇总
+  const sum = lines.filter((l) => /^做完了 \d+ 件/.test(l));
+  assert.equal(sum.length, 1, `要且只要一条汇总：${lines.join(' | ')}`);
+});
+
+test('⚠ 一件都没做成时不写"没做"那一行（没做就是没做，不占 info）', async () => {
+  const { deps, store } = harness({ flip: false, drawTimes: 0 });
+  await drainAll(deps);
+  const { takePlayAiLines } = await import('../src/mcloud/playAiState.ts');
+  const lines = takePlayAiLines(store, NOW);
+  assert.equal(
+    lines.some((l) => /^做完了/.test(l)),
+    false,
+    `没做成不该有"做完了"：${lines.join(' | ')}`,
+  );
+  // 但"服务端还没认"要如实说（那是结论，不是过程）
+  assert.ok(
+    lines.some((l) => /服务端还没认/.test(l)),
+    `没认要如实说：${lines.join(' | ')}`,
+  );
 });

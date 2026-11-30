@@ -39,30 +39,38 @@ import { PLAYAI_MAX_STEPS, activePlayAiFileId, playAiStep } from './tasks/playAi
 import { takePlayAiLines } from './playAiState.ts';
 import { loadPlayAiSnapshot } from './playAiState.ts';
 
-/** 这一趟要跑的族**分别落在哪一页** —— 一页一张票，所以按页换。
- *
- *  ⚠ 这里列的是"这一趟真的会用到票的页"。多列一页的代价是每次多三枪；
- *  少列一页的代价是那一族**用错页面的票**（而"行不行"没有样本）。 */
-// ⚠ `msg-push-on` 那张票去掉了：它唯一的用户是旧的「消息推送奖励」任务（2026-11-01 删）。
-//   少换一张票 = 每趟少三枪；换票 UI 里也不再列这一页。
-const DAILY_PAGES: readonly SessionRecipe[] = ['sign-in'];
+/**
+ * 本次运行要跑的族**分别落在哪一页** —— 一页一张票，所以按页换。
+ * 注意：这里列的是"本次运行真的会用到票的页"。多列一页的代价是每次多三枪；
+ * 少列一页的代价是那一族**用错页面的票**（而"行不行"没有样本）。
+ */
+// 注意：`msg-push-on` 那张票去掉了：它唯一的用户是旧的「消息推送奖励」任务。
+// 少换一张票 = 每趟少三枪；换票 UI 里也不再列这一页。
+// 趣玩AI 用**自己的**票（`play-ai` 配方）：它的 `tyrzLogin` 带
+// `marketName=National_playAI` + `sourceId=1044`，服务端据此发这个活动自己的会话。
+// 用签到页那套票去读没问题，但抽奖/上报这种写口按活动维度认账 —— 两张票不能互相顶替。
+const DAILY_PAGES: readonly SessionRecipe[] = ['sign-in', 'play-ai'];
 
 /** 界面上的名字。用"哪一族"而不是配方编号 —— 用户不认 `sign-in`。 */
 const PAGE_LABEL: Record<SessionRecipe, string> = {
   'sign-in': '签到族',
   'msg-push-on': '消息推送',
+  'play-ai': '趣玩AI',
 };
-/** 一步的调度：跑一次 `step`，把结果收进 `steps` 数组。
- *
- *  为什么不让每一步自己 try/catch：那会把「哪一步抛了」这件事埋进 14 个地方。
- *  集中在这里，异常信息里带得上步骤名。 */
+/**
+ * 一步的调度：跑一次 `step`，把结果收进 `steps` 数组。
+ * 为什么不让每一步自己 try/catch：那会把「哪一步抛了」这件事埋进 14 个地方。
+ * 集中在这里，异常信息里带得上步骤名。
+ */
 interface StepResult {
   name: string;
   ok: boolean;
   note: string;
   idle?: boolean;
-  /** 这一族**这次没跑**（开关关着 / 调试只点了别的）—— 与 `idle` 分开：
-   *  `idle` 是"跑了没事做"（正常结果），`skipped` 是"没轮到它"（不是结果）。 */
+  /**
+   * 该协议族**这次没跑**（开关关着 / 调试只点了别的）—— 与 `idle` 分开：
+   * `idle` 是"跑了没事做"（正常结果），`skipped` 是"没轮到它"（不是结果）。
+  */
   skipped?: boolean;
   /** 动作做了、等服务端确认（不是失败） */
   pending?: boolean;
@@ -80,8 +88,8 @@ async function once(
   try {
     const r = await fn(deps);
     // `skipped` 也是「这一步什么都没做」—— 运行记录里要显示成灰色，不是绿勾。
-    // ⚠ 但要**单独留一个标记**：界面要能区分"跑了没事做"（idle，是正常结果）
-    //   与"这趟没轮到它"（skipped，不是结果）。只看 `ok` 的话两者都会被画成「成了」。
+    // 注意：但要**单独留一个标记**：界面要能区分"跑了没事做"（idle，是正常结果）
+    // 与"这趟没轮到它"（skipped，不是结果）。只看 `ok` 的话两者都会被画成「成了」。
     return {
       name,
       ok: r.ok,
@@ -95,18 +103,38 @@ async function once(
   }
 }
 
-/** 趣玩AI 每一步的日志行：**截掉尾巴那串读数**。
- *
- *  这一族的 note 里常带「—— 4 个模块 · 24 件任务 · 22 件可做 …」，而那句在
- *  `push` 的结论行里已经报过一遍。每步都带，日志会被读数刷满，反而看不见
- *  「准备做 / 已上报 / 回读还没翻位」这些**过程**。
- *
- *  只在 ` —— ` 之后接的是读数形状（含「个模块」）时才截，别把真原因也砍掉。
+/**
+ * 趣玩AI 每一步的日志行：**截掉尾巴那串读数**。
+ * 该协议族的 note 里常带「—— 4 个模块 · 24 件任务 · 22 件可做 …」，而那句在
+ * `push` 的结论行里已经报过一遍。每步都带，日志会被读数刷满，反而看不见
+ * 「准备做 / 已上报 / 回读还没翻位」这些**过程**。
+ * 只在 ` —— ` 之后接的是读数形状（含「个模块」）时才截，别把真原因也砍掉。
  */
+/**
+ * 这一族的**结论**：一句话。
+ *
+ * 三种结局：做完了 / 攒够了不用做 / 没做成（带原因）。
+ * 读数（模块数、任务数、可抽次数）不进结论 —— 那是快照的活。
+ */
+export function playAiConclusion(r: { ok: boolean; note: string; idle?: boolean }): string {
+  if (!r.ok) return r.note;
+  // 攒够次数这件事**已经在 `note` 里说过一遍**（debug），结论这行不再重复同一句话，
+  // 只说结果：不用做。
+  if (/攒够/.test(r.note)) return '不用做';
+  if (/没有我会做的可做任务/.test(r.note)) return '没有能自动做的任务了';
+  if (/抽中|中了/.test(r.note)) return r.note;
+  if (/抽了一次，没中/.test(r.note)) return '抽了一次，没中';
+  if (/做满/.test(r.note)) return '做满了，收工';
+  if (/已上报/.test(r.note)) return '上报了，服务端还没认';
+  if (r.note === '') return '跑完了';
+  // 其余形状（"做完了 N 件"这类）原样用 —— 它本身就是结论
+  return r.note.replace(/[（(][^（()）]*个模块[^（()）]*[）)]\s*$/, '').replace(/ —— .*$/, '').trim();
+}
+
 export function playAiStepLine(note: string): string {
   // 两种形状都见过：
-  //   ① `准备做「AI助手」（4 个模块 · …）`      —— 读数在**全角括号**里
-  //   ② `「X」已上报，服务端还没认 —— 4 个模块…` —— 读数在**破折号**后面
+  // ① `准备做「AI助手」（4 个模块 · …）` —— 读数在**全角括号**里
+  // ② `「X」已上报，服务端还没认 —— 4 个模块…` —— 读数在**破折号**后面
   const paren = note.replace(/[（(][^（()）]*个模块[^（()）]*[）)]\s*$/, '');
   if (paren !== note) return paren.trimEnd();
   const at = note.indexOf(' —— ');
@@ -121,7 +149,7 @@ export async function runDaily(
   opts: {
     onLine?: (line: string) => void;
     onPhase?: (phase: string) => void;
-    /** 长状态机的逐步原话（上传 / 打卡 / 重试）—— 不等整步结束。 */
+    /** 长状态机的逐步原始文本（上传 / 打卡 / 重试）—— 不等整步结束。 */
     onNote?: (note: string) => void;
     /** **调试运行**：只跑这几族（`null` = 全跑）。见 `taskSwitches.parseTaskRunParams`。 */
     only?: TaskSwitchId[] | null;
@@ -140,21 +168,21 @@ export async function runDaily(
   const detail: string[] = [];
 
   const push = (r: StepResult): StepResult => {
-    // ⚠ 每一行都打 `plumb` 标记（管道步骤成功时界面不显示）——
-    //   只给 `shape()` 打的话，换票那两行（本函数自己 push 的）会漏掉。
+    // 注意：每一行都打 `plumb` 标记（管道步骤成功时界面不显示）——
+    // 只给 `shape()` 打的话，换票那两行（本函数自己 push 的）会漏掉。
     const one: StepResult = isPlumbing(r.name) ? { ...r, plumb: true } : r;
     steps.push(one);
-    // ⚠ **先**交逐行、**再**交这一步的小结：那一族给用户看的是一张表
-    //   （红包派对一条任务一行），而小结是"这一趟看完了"的收口句。
-    //   顺序反过来会把表压在小结后面，读的人先看到结论、再看到一堆过程。
-    //   CLI 只打 `detail`（`standalone/mcloudSign.ts`），所以逐行**必须**进 detail，
-    //   否则用户在 CLI 上只能看到一句小结 —— 那就是改动可见输出。
+    // 注意：**先**交逐行、**再**交这一步的小结：那一族给用户看的是一张表
+    // （红包派对一条任务一行），而小结是"本次运行看完了"的整合句。
+    // 顺序反过来会把表压在小结后面，读的人先看到结论、再看到一堆过程。
+    // CLI 只打 `detail`（`standalone/mcloudSign.ts`），所以逐行**必须**进 detail，
+    // 否则用户在 CLI 上只能看到一句小结 —— 那就是改动可见输出。
     for (const line of one.lines ?? []) {
       detail.push(line);
       opts.onLine?.(line);
     }
     // 一行一个用户认得的任务（`userLine` 里定了口径：成了 / 没成+原因 / 跳过）。
-    // ⚠ 管道步骤（换票）成功时不出现；「走到第 N 步」这种内部机制也不出现。
+    // 注意：管道步骤（换票）成功时不出现；「走到第 N 步」这种内部机制也不出现。
     const line = userLine(one);
     if (line !== null) {
       detail.push(line);
@@ -165,21 +193,20 @@ export async function runDaily(
     return one;
   };
 
-  // 这一趟跑不跑某一族。**两句话不一样**，运行记录要能区分：
-  //   · 「已关闭」= 用户在账号设置里关了它；
-  //   · 「这次不跑」= 调试运行只点了别的族。
+  // 本次运行跑不跑某一族。**两句话不一样**，运行记录要能区分：
+  // · 「已关闭」= 用户在账号设置里关了它；
+  // · 「这次不跑」= 调试运行只点了别的族。
   //
-  // ⚠ `only !== null` 时**不看开关**（调试就是这么用的：从调试页打开它，而不是去改配置），
-  //   但 `force` 只放宽"开关/停用"这两层 —— 凭据、幂等、串行、间隔一律照旧。
+  // 注意：`only !== null` 时**不看开关**（调试就是这么用的：从调试页打开它，而不是去改配置），
+  // 但 `force` 只放宽"开关/停用"这两层 —— 凭据、幂等、串行、间隔一律照旧。
   const only = opts.only ?? null;
   const force = opts.force === true;
-  // ⚠ 用户口径（2026-11-27）：「哪里的配置都不能影响调试，调试是只读账号信息、
-  //   不读其他开关」。`force` 原来只放宽"任务开关 / 账号停用"两层，而**抽奖开关**
-  //   和**豆换码开关**是独立状态，绕过了它 —— 调试照样被它们挡住。
-  //   ⇒ 凡是要读用户开关的族，统一拿这一份（开关维度恒为"开"）。
+  // 注意：调试是只读账号信息，不读用户开关。
+  // `force` 要放宽**所有**用户开关 —— 只放宽一部分的话，没覆盖到的族照样被挡住，
+  // 而调用方看不出来。⇒ 凡是要读用户开关的族，统一拿这一份（开关维度恒为"开"）。
   const depsForced: TaskDeps = force ? { ...deps, force } : deps;
-  // ⚠ 返回值带 `skipped: true`：这一族**这次根本没跑**（开关关着 / 调试只点了别的）。
-  //   它和 `idle`（跑了、但没事可做）都是 `ok: true`，只看 `ok` 会把两者都画成「成了」。
+  // 注意：返回值带 `skipped: true`：该协议族**这次根本没跑**（开关关着 / 调试只点了别的）。
+  // 它和 `idle`（跑了、但没事可做）都是 `ok: true`，只看 `ok` 会把两者都画成「成了」。
   const selected = (id: TaskSwitchId): { run: boolean; skipped?: boolean; skipNote?: string } => {
     if (only !== null) {
       return only.includes(id) ? { run: true } : { run: false, skipped: true, skipNote: '这次不跑（调试只点了别的）' };
@@ -196,37 +223,37 @@ export async function runDaily(
 
   // ⓪ 凭据续期（原生 token 约 30 天）：**先于所有任务**判一次。
   // 之前放在最后一步，票到期那天前面所有任务先集体失败、最后才续上；
-  // 现在先续，当前这一趟就能用新 token。离过期还远时一个请求都不发。
+  // 现在先续，当前任务就能用新 token。离过期还远时一个请求都不发。
   opts.onPhase?.('凭据续期');
   push(await once('凭据续期', async (d) => await runAuthRefresh(d), deps));
 
   // ① 换票（H5 的 jwttoken 约 2 小时即废）。票新鲜时 `needExchange` 直接说不用。
   //
-  // ⚠ **一页一张票**，所以这里按页循环。参考实现的实测结论是
-  //   「每个页面用自己的参数换自己的票，票与票之间逐字节不等」。
+  // 注意：**一页一张票**，所以这里按页循环。参考实现的验证结论是
+  // 「每个页面用自己的参数换自己的票，票与票之间逐字节不等」。
   //
-  //   2026-11-01 之后日常只剩 `sign-in` 一页：旧的「消息推送奖励」任务删了，
-  //   `msg-push-on` 那张票没有用户了。哪天要再接那一族的读/写，把它加回
-  //   `DAILY_PAGES` 即可（配方还在 `h5session.ts`）。
+  // 之后日常只剩 `sign-in` 一页：旧的「消息推送奖励」任务删了，
+  // `msg-push-on` 那张票没有用户了。哪天要再接那一族的读/写，把它加回
+  // `DAILY_PAGES` 即可（配方还在 `h5session.ts`）。
   //
-  // ⚠⚠ 这里必须用 `deps.store`，**不能用模块级那个 `store`**。
-  //   模块级那份是"没作用在某个账号上"的（`scopedAccountOf` 得到 undefined），
-  //   于是 `loadAuthRaw` 会回落到**当前账号**、`needExchange` 读的也是当前账号的票。
-  //   表现：多账号跑的时候，B 的票过期了，判据却在看 A 的票 —— A 刚续过就说"不用换"，
-  //   B 的票就这么一直烂着，整段任务「code=90001 未登录」。
-  //   （现场 2026-10-17：移动的票 15:33 过期，而「测试」16:31 刚续过 ⇒ 判"还新"，
-  //     移动那 8 步全废。与 F-081 同一族。）
+  // 注意： 这里必须用 `deps.store`，**不能用模块级那个 `store`**。
+  // 模块级那份是"没作用在某个账号上"的（`scopedAccountOf` 得到 undefined），
+  // 于是 `loadAuthRaw` 会回落到**当前账号**、`needExchange` 读的也是当前账号的票。
+  // 表现：多账号跑的时候，B 的票过期了，判据却在看 A 的票 —— A 刚续过就说"不用换"，
+  // B 的票就这么一直烂着，整段任务「code=90001 未登录」。
+  // （故障现场：移动的票 15:33 过期，而「测试」16:31 刚续过 ⇒ 判"还新"，
+  // 移动那 8 步全废。与 F-081 同一族。）
   opts.onPhase?.('正在检查登录票');
   //
-  // ⚠ 调试运行（`only !== null`）里，如果点名的族**一个都不需要这张票**（只跑云手机之类），
-  //   就整段跳过：换票本身是两发上游请求，调试不该为没用到的票多打两枪。
+  // 注意：调试运行（`only !== null`）里，如果点名的族**一个都不需要这张票**（只跑云手机之类），
+  // 就整段跳过：换票本身是两发上游请求，调试不该为没用到的票多打两枪。
   //
-  // ⚠⚠ **趣玩AI 也在名单里**（2026-11-26 补）：它读模块与点任务用的就是 `sign-in` 那套
-  //   `jwttoken`（`tasks/playAi.ts::session()` 走 `loadJwt()` 的缺省配方）。
-  //   漏了它的后果不是"少换一张票"，而是**读写表现不一致**：
-  //   读口（`getmodule`）拿过期票也回数据，写口（`page/register`）直接 `code:90001 未登录`
-  //   ⇒ 日志上看着"读到了 24 件任务"，然后"上报被拒：服务端说 未登录"，方向会被带偏到
-  //   "灵犀对话不算"或"写口要另一套鉴权"上去。
+  // 注意： **趣玩AI 也在名单里**：它读模块与点任务用的就是 `sign-in` 那套
+  // `jwttoken`（`tasks/playAi.ts::session()` 走 `loadJwt()` 的缺省配方）。
+  // 漏了它的后果不是"少换一张票"，而是**读写表现不一致**：
+  // 读口（`getmodule`）拿过期票也回数据，写口（`page/register`）直接 `code:90001 未登录`
+  // ⇒ 日志上看着"读到了 24 件任务"，然后"上报被拒：服务端说 未登录"，方向会被带偏到
+  // "灵犀对话不算"或"写口要另一套鉴权"上去。
   const needTicket =
     only === null
     || only.some((id) => id === 'signin' || id === 'appTask' || id === 'tokenpk' || id === 'playAI');
@@ -237,21 +264,21 @@ export async function runDaily(
     if (!needTicket) break;
     opts.onPhase?.(`换票（${PAGE_LABEL[page]}）`);
     if (needExchange(deps.store, Date.now(), page)) {
-      // ⚠ `runExchangeStep` 只**接着走**已有那一轮，它不会**开始**一轮 ——
-      //   参考实现里换票是任务自己做的事，没有"让用户去点某个按钮"这一步。
-      //   少了这一句，新登录的号永远是「没有会话」，而日志里只说"没有会话"、
-      //   不说为什么（因为压根没试）。
-      // ⚠ 两种情况都要**开一轮新的**：
-      //   ① 从来没换过（`null`）；
-      //   ② 上一轮已经 `done`（票过期了要再换一张）—— 只判 `null` 的话，
-      //      票过期之后 `runExchangeStep` 只会回"没有待换票的任务"，
-      //      于是整趟任务全部 `code=90001 未登录`（现场：13:30 那一趟）。
+      // 注意：`runExchangeStep` 只**接着走**已有那一轮，它不会**开始**一轮 ——
+      // 参考实现里换票是任务自己做的事，没有"让用户去点某个按钮"这一步。
+      // 少了这一句，新登录的号永远是「没有会话」，而日志里只说"没有会话"、
+      // 不说为什么（因为压根没试）。
+      // 注意：两种情况都要**开一轮新的**：
+      // ① 从来没换过（`null`）；
+      // ② 此前已经 `done`（票过期了要再换一张）—— 只判 `null` 的话，
+      // 票过期之后 `runExchangeStep` 只会回"没有待换票的任务"，
+      // 于是整趟任务全部 `code=90001 未登录`（故障现场：13:30 那一趟）。
       const st = loadExchange(deps.store, page);
       if (st === null || st.step === 'done') {
         startExchange(deps.store, loadAuthRaw(deps.store), deps.nowIso, page);
       }
-      // ⚠ `runExchangeStep` 返回的是 `{ok, note, done}`，不是 `TaskOutcome` ——
-      //   它用 `done` 而不是 `idle` 表示「这一趟走完了」。包一层对上 drain 的契约。
+      // 注意：`runExchangeStep` 返回的是 `{ok, note, done}`，不是 `TaskOutcome` ——
+      // 它用 `done` 而不是 `idle` 表示「本轮换票走完了」。包一层对上 drain 的契约。
       const r = await drain(
         async (d) => {
           const x = await runExchangeStep(d, page);
@@ -268,17 +295,17 @@ export async function runDaily(
 
   // ② 签到族。
   //
-  // ⚠ 这一族里三条是**多段**的，必须在一次触发里 drain 到走完 —— 见 shared.ts
-  //   里 `drain` 那段表格。最要命的是「签到」：它是「问状态 → 提交 → 回查」，
-  //   而**回查那一句才是成败判据**。只调一次的话签到会被提交出去、回查永远不跑，
-  //   而提交返回的是 ok ⇒ 整趟被判成功 ⇒ 落「今天已完成」标记 ⇒ 回查再也不发生。
+  // 注意：该协议族里三条是**多段**的，必须在一次触发里 drain 到走完 —— 见 shared.ts
+  // 里 `drain` 那段表格。最要命的是「签到」：它是「问状态 → 提交 → 回查」，
+  // 而**回查那一句才是成败判据**。只调一次的话签到会被提交出去、回查永远不跑，
+  // 而提交返回的是 ok ⇒ 整趟被判成功 ⇒ 落「今天已完成」标记 ⇒ 回查再也不发生。
   //
   // 判据从状态键读，不从返回值猜：`runSign` 提交完和回查完都是 ok。
-  // ⚠ 同样按账号（多账号下读模块级 store 会读到别的号那一格）
+  // 注意：同样按账号（多账号下读模块级 store 会读到别的号那一格）
   opts.onPhase?.('签到');
   const signSel = selected('signin');
   if (!signSel.run) {
-    // 关掉/没选中这一族的仍留一行（灰）：运行记录要能回答"这一趟为什么没签"
+    // 关掉/没选中该协议族的仍留一行（灰）：运行记录要能回答"本次运行为什么没签"
     push({ name: '签到', ok: true, note: signSel.skipNote ?? '', idle: true, skipped: true });
   } else {
     // 签到自己提交一次、看一眼状态就完事，不能 drain（每次执行独立）。
@@ -293,7 +320,7 @@ export async function runDaily(
   }
 
   // ③ 任务拓展（状态机：读 → 随机文件+快照触发备份 → 清理自己造的；不再领云朵）
-  // ⚠ 不能只看“键在不在”：`done` 是**当天**的完成标记，跨天必须重新起。
+  // 注意：不能只看“键在不在”：`done` 是**当天**的完成标记，跨天必须重新起。
   const expSel = selected('expansion');
   const expKick = expSel.run ? startExpansion(deps) : { ok: true, idle: true, note: expSel.skipNote ?? '' };
   if (expKick.idle) {
@@ -312,10 +339,10 @@ export async function runDaily(
   }
 
   // ④ App 任务：先读矩阵（只读），再做（写，且 `task/click` **不可回滚**）
-  // ⚠ 矩阵是**轮着读**的：一次调用只读一个市场（`MATRIX_MARKETS` 两个）。
-  //   旧的靠「每 15 分钟一跳」在几个小时内把一轮读满 —— 而一轮没读满时，
-  //   待办列表是**不全**的，App 任务就会漏做。
-  //   所以这里 drain **整一轮**：两发，很便宜，而且读完就是完整读数。
+  // 注意：矩阵是**轮着读**的：一次调用只读一个市场（`MATRIX_MARKETS` 两个）。
+  // 旧的靠「每 15 分钟一跳」在几个小时内把一轮读满 —— 而一轮没读满时，
+  // 待办列表是**不全**的，App 任务就会漏做。
+  // 所以这里 drain **整一轮**：两发，很便宜，而且读完就是完整读数。
   const appSel = selected('appTask');
   if (!appSel.run) {
     push({ name: 'App 任务', ok: true, note: appSel.skipNote ?? '', idle: true, skipped: true });
@@ -327,40 +354,40 @@ export async function runDaily(
         maxSteps: MATRIX_MARKETS.length,
       });
       // 它不报 idle（每读一个市场都是"有事做"），所以 drain 会正好跑满 maxSteps。
-      // 但对用户来说它是**只读**，不是这一趟做成了什么 ⇒ 运行记录里标 idle。
+      // 但对界面来说它是**只读**，不是本次运行做成了什么 ⇒ 运行记录里标 idle。
       return { name: 'App 任务矩阵（只看）', ok: r.ok, note: r.note, idle: true };
     })(),
   );
   // 没有在跑的就起一趟（起单只写字、不发请求）。
-  // ⚠ 起不出来时**用它自己的话**（「另有 4 条要在 App 里手动做」）——
-  //   这里硬写"没有待办"会和上一行「还能做 4 条」自相矛盾（用户就是这么发现的）。
-  // ⚠ 跨天的 `done` 不算「今天已经起过」—— 只看键在不在，昨天的「做完了」会把今天
-  //   永远挡在门外（现场：移动的 apptask.state 停在 10-17，连续几天一个任务都没做）。
+  // 注意：起不出来时**用它自己的话**（「另有 4 条要在 App 里手动做」）——
+  // 这里硬写"没有待办"会和上一行「还能做 4 条」自相矛盾（这个矛盾会直接暴露在读数里）。
+  // 注意：跨天的 `done` 不算「今天已经起过」—— 只看键在不在，昨天的「做完了」会把今天
+  // 永远挡在门外（故障现场：移动的 apptask.state 停在 10-17，连续几天一个任务都没做）。
   const kick = appTaskFresh(deps) ? null : startAppTask(deps);
   if (kick !== null && kick.idle) {
     push({ name: 'App 任务', ok: true, note: kick.note, idle: true });
   } else {
     const r = await drain(runAppTaskStep, deps, {
       label: 'App 任务',
-      // ⚠ 20 步是"一条没成整趟停"那会儿的数：那时候每次最多做到第 10 步就收工了。
-      //   现在逐条失败**不再中止**（2026-11-01，见 docs/app-task-ids.md），
-      //   十来条各自 2~6 步 ⇒ 20 步会在半路截断（截断不报错，下一次接着走，
-      //   但用户看到的是"这一趟只做了一半"）。现在没有时间闸，只受步数上限约束。
+      // 注意：20 步是"一条没成整趟停"那会儿的数：那时候每次最多做到第 10 步就收工了。
+      // 现在逐条失败**不再中止**，
+      // 十来条各自 2~6 步 ⇒ 20 步会在半路截断（截断不报错，下一次接着走，
+      // 但界面显示的是"本次运行只做了一半"）。现在没有时间闸，只受步数上限约束。
       maxSteps: 40,
-      // ⚠ 60 秒是**没有任务间间隔**时的数。现在每条之间随机隔 0.5–2 秒
-      //   （`gapMs`，十几条就是 10–25 秒）⇒ 预算必须跟着放宽，否则会被硬闸截在半路
-      //   （截断不报错，用户看到的是"这一趟只做了一半"）。
+      // 注意：60 秒是**没有任务间间隔**时的数。现在每条之间随机隔 0.5–2 秒
+      // （`gapMs`，十几条就是 10–25 秒）⇒ 预算必须跟着放宽，否则会被硬闸截在半路
+      // （截断不报错，界面显示的是"本次运行只做了一半"）。
       // 上传 / 访问日志 / 打卡 / 重试逐步打出来；否则日志只剩最后一句
-      // 「这一趟没有全确认」，用户看不到文件到底传没传。
+      // 「本次运行没有全确认」，看不到文件到底传没传。
       onStep: (note) => opts.onNote?.(`App 任务：${note}`),
     });
     push({ name: 'App 任务', ok: r.ok, note: r.note, idle: r.idle, pending: r.pending === true });
   }
 
   // ④b App 任务状态：这几条（备份好礼 / 两个 31 天通知 / 分享）由**服务端自己记账**，
-  //     我们既不点也不领 —— 但用户要知道"现在到哪了"：开了几天、是不是下月再来。
-  //     读的是刚刷新的矩阵读数（`buttonOutText` 就是 App 上那个按钮的字），一个请求都不发。
-  //     旧的三条任务 2026-11-01 删了，理由见 docs/findings.md F-124。
+  // 插件既不点也不领 —— 但用户要知道"现在到哪了"：开了几天、是不是下月再来。
+  // 读的是刚刷新的矩阵读数（`buttonOutText` 就是 App 上那个按钮的字），一个请求都不发。
+  // 旧的三条任务已删除，理由见 docs/findings.md F-124。
   const statusLines = appTaskStatusLines(deps.store, { backupOn: readBackupOn(deps.store), nowIso: deps.nowIso });
   if (statusLines.length > 0) {
     push({
@@ -373,25 +400,25 @@ export async function runDaily(
   }
 
   // ④c 分享文件领好礼（434）攒满 7/7 后的「领20豆」。
-  //     与 ④ 的攒份数**不是同一件事**：那一档服务端只收一发
-  //     `GET task/click?key=task&id=434`（抓包 2026-11-14），不走建外链。
-  //     ⚠ 放在 ④ 的 appTask drain **之后**：矩阵读数是 ④ 开头刷新的，
-  //       这一步读的是同一份读数；而且 ④ 若今天刚把 6/7 推到 7/7，
-  //       这一步仍要等下一次矩阵刷新才会看到（不赌「本地刚做完就算数」）。
-  //     ⚠ 放在 ⑤ 领取AI豆 **之前**：那一族只认 `receiveList` 账本，
-  //       这 20 豆不走它（抓包里 `receiveList` 只有 `cloudType=2` 下月可领）。
+  // 与 ④ 的攒份数**不是同一件事**：那一档服务端只收一发
+  // `GET task/click?key=task&id=434`（抓包 2026-11-14），不走建外链。
+  // 注意：放在 ④ 的 appTask drain **之后**：矩阵读数是 ④ 开头刷新的，
+  // 这一步读的是同一份读数；而且 ④ 若今天刚把 6/7 推到 7/7，
+  // 这一步仍要等下一次矩阵刷新才会看到（不赌「本地刚做完就算数」）。
+  // 注意：放在 ⑤ 领取AI豆 **之前**：那一族只认 `receiveList` 账本，
+  // 这 20 豆不走它（抓包里 `receiveList` 只有 `cloudType=2` 下月可领）。
   push(await once('分享领奖', runShareClaim, deps));
   }  // ← appTask 开关的 else 到这里结束（矩阵/做任务/状态/分享领奖同属一档）
 
   // ④.5 红包派对（移动云手机的活动站）—— 另一台主机、**另一套凭据**。
   //
   // 放在 App 任务之后、消息推送之前：参照实现也是这个相对位置，而且它之后
-  // 还有五步要跑（这一族的步数上限见 `REDPACK_BUDGET`）。
+  // 还有五步要跑（该协议族的步数上限见 `REDPACK_BUDGET`）。
   //
-  // ⚠ 这一族的成败判据**不在 `drain` 的 `note` 上**：一条任务一行，那些行由任务层
-  //   写进台账（`redpackState.takeRedpackLines`），这里取出来交给日志与运行记录。
-  // ⚠ `selected()` 已经把"要不要跑这一族"判过了；内层 `*Gate()` 会**再看一次开关**
-  //   （调试的 force 就过不去）。所以这里放行时给一个"不拦"的闸，别调内层那个。
+  // 注意：该协议族的成败判据**不在 `drain` 的 `note` 上**：一条任务一行，那些行由任务层
+  // 写进台账（`redpackState.takeRedpackLines`），这里取出来交给日志与运行记录。
+  // 注意：`selected()` 已经把"要不要跑该协议族"判过了；内层 `*Gate()` 会**再看一次开关**
+  // （调试的 force 就过不去）。所以这里放行时给一个"不拦"的闸，别调内层那个。
   const rpSel = selected('redpack');
   const rpKick = rpSel.run ? { ok: true, idle: false, note: '' } : { ok: true, idle: true, skipped: true, note: rpSel.skipNote ?? '' };
   if (rpKick.idle === true || rpKick.skipped === true) {
@@ -403,9 +430,9 @@ export async function runDaily(
       // 「进行中: X」这种内部进度走 debug（逐行的用户读数是上面那条通道）
       onStep: (note) => opts.onNote?.(`红包派对：${note}`),
     });
-    // ⚠ 小结用**台账**那一句话，不用 `r.note`：`drain` 会把超过 40 字的原话折成
-    //   「红包派对：好了」（那是给"每步一句"的 runs 表定的口径），而这一族的结论
-    //   就是那几张计数 —— 被折掉就什么都没说了。
+    // 注意：小结用**台账**那一句话，不用 `r.note`：`drain` 会把超过 40 字的原始文本折成
+    // 「红包派对：好了」（那是给"每步一句"的 runs 表定的口径），而该协议族的结论
+    // 就是那几张计数 —— 被折掉就什么都没说了。
     const tally = redpackSummary(deps.store, redpackDay(deps.nowIso));
     push({
       name: '红包派对',
@@ -419,16 +446,16 @@ export async function runDaily(
   // ④.6 算力大作战（`National_TokenPK`）—— 另一个活动站，与「待领取奖品」不是同一个口。
   //
   // 位置三条理由：
-  //   ① 与红包派对同属"活动站"，挨着读；
-  //   ② 它会往网盘写文件（上传/备份/分享），必须在 ⑨「清理临时文件」之前 ——
-  //      `ownedFiles` 那条兜底会把它造的文件在链尾删掉；
-  //   ③ 它**自带领奖**（`task/step/receivePrize`），不依赖第 ⑤ 步的 receiveList。
+  // ① 与红包派对同属"活动站"，挨着读；
+  // ② 它会往网盘写文件（上传/备份/分享），必须在 ⑨「清理临时文件」之前 ——
+  // `ownedFiles` 那条兜底会把它造的文件在链尾删掉；
+  // ③ 它**自带领奖**（`task/step/receivePrize`），不依赖第 ⑤ 步的 receiveList。
   //
   // 判据：抓包 2026-11-01（`mcloud-capture/.../app-tokenpk-playai-samples.txt` §8）+ 参照实现
   // `caiyun/tasks/tokenpk.go`；**抓包有的以抓包为准**（`click` 在动作之前、`openUrl` 只认 click、
   // `RESERVE` 成功后不再领）。
   //
-  // ⚠ 小结同样用**台账**那句（`drain` 的 note 会在 40 字处截断，这一族的结论就是几张计数）。
+  // 注意：小结同样用**台账**那句（`drain` 的 note 会在 40 字处截断，该协议族的结论就是几张计数）。
   const pkSel = selected('tokenpk');
   const pkKick = pkSel.run ? { ok: true, idle: false, note: '' } : { ok: true, idle: true, skipped: true, note: pkSel.skipNote ?? '' };
   if (pkKick.idle === true || pkKick.skipped === true) {
@@ -453,38 +480,41 @@ export async function runDaily(
 
   // ④.7 趣玩AI赢好礼（`National_playAI`）—— 与算力同一个 `funai` 端点族、同一张 H5 票。
   //
-  // ⚠ **第一版只读**：读门户页模块 + 主题模块，落读数（几个模块 / 几件任务 / 几件可做 / 能抽几次）。
-  //   写口（`page/register` / `page/lottery`）下一轮接 —— 理由是"点了不等于完成、判据要回读"，
-  //   得先有稳定的读（见 `src/mcloud/playAi.ts` 文件头）。
+  // 注意：**早期实现只读**：读门户页模块 + 主题模块，落读数（几个模块 / 几件任务 / 几件可做 / 能抽几次）。
+  // 写口（`page/register` / `page/lottery`）下一轮接 —— 理由是"点了不等于完成、判据要回读"，
+  // 得先有稳定的读（见 `src/mcloud/playAi.ts` 文件头）。
   //
-  // 位置：与算力挨着（同属活动站、同一张票），在所有领奖之前。
   const paSel = selected('playAI');
   if (!paSel.run) {
     push({ name: '趣玩AI', ok: true, note: paSel.skipNote ?? '', idle: true, skipped: true });
   } else {
-    // ⚠ 用 `drain`（不是 `once`）：这一族是 list → register → act → verify 四段，
-    //   一次调用只推一步。`maxSteps` 给宽一点（动作链本身也要走好几段）。
+    // 注意：用 `drain`（不是 `once`）：该协议族是 list → register → act → verify 四段，
+    // 一次调用只推一步。`maxSteps` 给宽一点（动作链本身也要走好几段）。
     //
-    // ⚠ **必须给 `onStep`**（2026-11-27 补）。别的族（任务拓展 / App 任务 / 红包派对 /
-    //   算力）都给了，只有这一族漏了 —— 于是日志里只看得到最后那句结论，
-    //   中间「准备做 / 已上报 / 回读还没翻位 / 接着做下一件」全没了。
-    //   用户问「为啥没有 debug 日志」，就是指这个。
-    //   尾巴那串读数（`—— 4 个模块 · 24 件任务 …`）截掉：它在结论那一行已经报过，
-    //   每步都带一遍只会把日志刷满。
+    // 注意：**必须给 `onStep`**。别的族（任务拓展 / App 任务 / 红包派对 /
+    // 算力）都给了，只有该协议族漏了 —— 于是日志里只看得到最后那句结论，
+    // 中间「准备做 / 已上报 / 回读还没翻位 / 接着做下一件」全没了。
+    // 这正是此前缺少 debug 日志的原因。
+    // 尾巴那串读数（`—— 4 个模块 · 24 件任务 …`）截掉：它在结论那一行已经报过，
+    // 每步都带一遍只会把日志刷满。
     const r = await drain(playAiStep, depsForced, {
       label: '趣玩AI',
       maxSteps: PLAYAI_MAX_STEPS,
       onStep: (note) => opts.onNote?.(`趣玩AI：${playAiStepLine(note)}`),
     });
-    // 小结用**读数那一句**（`drain` 会把超过 40 字的原话折成一句，这一族的结论是几个计数）。
-    // ⚠ **失败时不能用读数**：`userLine()` 会把它渲染成「趣玩AI：没成 —— 4 个模块 · 24 件任务 …」，
-    //   看起来像"读数是失败原因"，真正的失败原因（上报被拒 / 动作链断在哪）被盖掉了。
-    //   （2026-11-26 用 `scripts/check-playai.sh` 翻实例日志时看见的。）
-    const snap = loadPlayAiSnapshot(deps.store);
+    // 小结用**读数那一句**（`drain` 会把超过 40 字的原始文本折成一句，该协议族的结论是几个计数）。
+    // 注意：**失败时不能用读数**：`userLine()` 会把它渲染成「趣玩AI：没成 —— 4 个模块 · 24 件任务 …」，
+    // 看起来像"读数是失败原因"，真正的失败原因（上报被拒 / 动作链断在哪）被盖掉了。
+    // （用 `scripts/check-playai.sh` 翻实例日志时看见的。）
+    // 结论一句话，**不贴读数**。
+    //
+    // 读数（`4 个模块 · 24 件任务 · 12 件已完成 …`）是排查用的，不是结论 ——
+    // 它一行能占满屏，而用户要的是"成了没有"。读数仍然落快照、界面能看。
+    // 口径照参考实现：`网盘签到成功` / `本月复活奖励已领取，跳过`，一句到底。
     push({
       name: '趣玩AI',
       ok: r.ok,
-      note: r.ok && snap !== null && snap.line !== '' ? snap.line : r.note,
+      note: playAiConclusion(r),
       idle: true,
       pending: r.ok && /已上报/.test(r.note) ? true : undefined,
       lines: takePlayAiLines(deps.store, deps.nowIso),
@@ -492,16 +522,15 @@ export async function runDaily(
   }
 
   // ⑤ 领取类必须放在**所有会产生奖励的动作之后**：签到/任务拓展/App 任务
-  //    都会往 `receiveList` 里放新条目，先领就会漏掉这一趟刚挣到的。
+  // 都会往 `receiveList` 里放新条目，先领就会漏掉本次运行刚挣到的。
   //
-  //    ⚠ 2026-11-01 删掉三条旧任务：备份好礼 / 开启通知领AI豆 / 消息推送奖励。
-  //      它们完成与否**由服务端按新版 taskList 自己记账**，我们不发任何动作；
-  //      挣到的云朵会进 `receiveList`，由下面这一步领走（每趟重读，不用改）。
-  //      现在还需要知道的是那几条**现在什么状态** —— 见后面的「App 任务状态」。
-  //    「做完了」信号是 `skipped: true`，所以不给 `more`。
-  // ⚠ **调试运行（`only !== null`）跳过整段收尾**：领取AI豆 / 待领取奖品 / 清理 /
-  //   今日云朵 都是"这一趟全跑"的收尾，只跑一族时它们一个都不该发（用户没点它们）。
-  //   仍然各留一行灰的，运行记录里能看出"这几步这次不跑"。
+  // 注意： 删掉三条旧任务：备份好礼 / 开启通知领AI豆 / 消息推送奖励。
+  // 它们完成与否**由服务端按新版 taskList 自己记账**，插件不发任何动作；
+  // 挣到的云朵会进 `receiveList`，由下面这一步领走（每趟重读，不用改）。
+  // 现在还需要知道的是那几条**现在什么状态** —— 见后面的「App 任务状态」。
+  // 「做完了」信号是 `skipped: true`，所以不给 `more`。
+  // 注意：**调试运行（`only !== null`）跳过整段收尾**：领取AI豆 / 待领取奖品 / 清理 /
+  // 今日云朵 都是"完整日常运行"的收尾，只跑一族时它们一个都不该发（调试未选中它们）。
   const tailSkip = only !== null ? '这次不跑（调试只点了别的）' : '';
   for (const [name, fn] of [['领取AI豆', runReceive]] as const) {
     if (tailSkip !== '') {
@@ -510,14 +539,13 @@ export async function runDaily(
     }
     const r = await drain(fn, deps, {
       label: name,
-      // ⚠ 领取这一类是"队列里一条一个请求"：**队列空了就停**（`more`），
-      //   而不是靠步数上限兜 —— 靠上限兜的表现是"刚好领完"也被说成"没做完"。
+      // 注意：领取这一类是"队列里一条一个请求"：**队列空了就停**（`more`），
+      // 而不是靠步数上限兜 —— 靠上限兜的表现是"刚好领完"也被说成"没做完"。
       maxSteps: 24,
-      // 2026-11-02 15:55 现场（历史上这里还夹过"整趟预算"）：算力大作战
-      //   跑到 45 秒被截，而后面那一步的"剩余预算"早已过 ⇒ 0 步（时间闸已删，见 F-137），
-      //   这一天剩下的 AI豆 一颗都没领。150 秒 = 前面全跑满也还能领。
-      // ⚠ 这一条 drain 的"一步"**就是一个独立条目**（队列里一条一个请求）⇒
-      //   条与条之间要隔（`gapMs`，0.5–2 秒），否则就是一串连发。
+      // 跑到 45 秒被截，而后面那一步的"剩余预算"早已过 ⇒ 0 步（时间闸已删，见 F-137），
+      // 这一天剩下的 AI豆 一颗都没领。150 秒 = 前面全跑满也还能领。
+      // 注意：这一条 drain 的"一步"**就是一个独立条目**（队列里一条一个请求）⇒
+      // 条与条之间要隔（`gapMs`，0.5–2 秒），否则就是一串连发。
       gap: true,
       ...(name === '领取AI豆' ? { more: () => loadQueue(deps.store).length > 0 } : {}),
     });
@@ -525,29 +553,29 @@ export async function runDaily(
   }
 
   // ⑧ 收尾读数
-  // 收尾几发都是**只读**：它们回答"现在有什么"，不是"这一趟做成了什么"。
+  // 收尾几发都是**只读**：它们回答"现在有什么"，不是"本次运行做成了什么"。
   if (tailSkip !== '') {
     push({ name: '待领取奖品', ok: true, note: tailSkip, idle: true });
   } else {
     const prizeStep = await once('待领取奖品', runPrizes, deps);
     push({ ...prizeStep, idle: true });
   }
-  // mcloud 2026-10-07 起把 `cloud-snapshot` / `task-list` 从任务注册里摘掉，
+  // mcloud 起把 `cloud-snapshot` / `task-list` 从任务注册里摘掉，
   // 读数改由「上游状态 / 数据」页按需取 —— 这里不再作为日常一步跑。
 
-  // ⑨ 清理本账号由我们上传的文件。
+  // ⑨ 清理本账号由插件上传的文件。
   //
   // 照参考实现 `afterTask` 的「【清理临时文件】」：任务自己收尾成功时会注销，
   // 这里兜的是**没收尾的**——上传完链路被打断、跨天状态被重置、或某条路径
   // 忘了收尾。登记表按账号存，所以昨天的遗留今天还能清。
-  // ⚠ 只登记 `ownedByUs === true` 的 fileId；撞上用户已有文件的那一档绝不进来。
-  // ⚠ 今天这一趟还在用的（任务尚未收尾）跳过：现在删了，下一趟就没有那枚文件了。
+  // 注意：只登记 `ownedByUs === true` 的 fileId；撞上用户已有文件的那一档绝不进来。
+  // 注意：当天任务还在用的文件（任务尚未收尾）跳过：现在删了，后续运行就没有那枚文件了。
   const inUse = [activeAppTaskFileId(deps), activeExpansionFileId(deps), activePlayAiFileId(deps)].filter(
     (x): x is string => x !== undefined,
   );
-  // ⚠ 清理**不跟着调试跳过**：调试跑的那一族也可能往云盘写东西（AI 相机 / 上传 / 备份），
-  //   跳过清理就等于"调试一次留一份垃圾"。而它没有东西要清时**一个请求都不发**，
-  //   所以对"只跑一族"的请求数没有影响。
+  // 注意：清理**不跟着调试跳过**：调试跑的那一族也可能往云盘写东西（AI 相机 / 上传 / 备份），
+  // 跳过清理就等于"调试一次留一份垃圾"。而它没有东西要清时**一个请求都不发**，
+  // 所以对"只跑一族"的请求数没有影响。
   push(await once('清理临时文件', async (d) => await runOwnedCleanup(d, { skip: inUse }), deps));
 
   // ⑩ 今日云朵（参考实现 `afterTask::printTodayCloud` 那一行，但数据源用当前端点）。
@@ -561,7 +589,7 @@ export async function runDaily(
   }
 
   // ⑪ 云盘活动面（只读）：许愿 / 奖品 / 推送任务 / 美图备份 / AI通讯邀请。
-  // 5 个端点全 GET，没有写口。从 cmcc-plugin 迁来（2026-11-26 实测 5/5 端点 code=0）。
+  // 5 个端点全 GET，没有写口。从 cmcc-plugin 迁来。
   // 与「今日云朵」一样是**读数**，失败不染红整趟。
   if (tailSkip !== '') {
     push({ name: '云盘活动', ok: true, note: tailSkip, idle: true });
@@ -573,15 +601,15 @@ export async function runDaily(
   // 与上一步的区别：`云盘活动` 是**只读**（5 个 GET 拼一行），这一步是**写**
   // （`task/auto-advance`）。分开是因为口径不同 —— 只读失败不染红，写口失败要说清哪一条。
   //
-  // ⚠ 只做 `autoAdvanceable` 那几条（上游自己标的）。`clickAdvance` 的**不碰**：
-  //   它们要"真的先做那件事"（登录 PC 传文件、去云朵中心签到），点一下不算。
+  // 注意：只做 `autoAdvanceable` 那几条（上游自己标的）。`clickAdvance` 的**不碰**：
+  // 它们要"真的先做那件事"（登录 PC 传文件、去云朵中心签到），点一下不算。
   if (tailSkip !== '') {
     push({ name: '许愿码', ok: true, note: tailSkip, idle: true, skipped: true });
   } else {
     push(await once('许愿码', runWishCodes, depsForced));
   }
 
-  // ⚠ `pending` 不是失败：动作做了、服务端还没确认，不能把整趟染红。
+  // 注意：`pending` 不是失败：动作做了、服务端还没确认，不能把整趟染红。
   const pendingCount = steps.filter((s) => s.pending === true).length;
   const failed = steps.filter((s) => !s.ok && s.pending !== true);
   const elapsed = Date.now() - started;
@@ -594,7 +622,7 @@ export async function runDaily(
     idle: r.idle === true,
     ...(r.skipped === true ? { skipped: true } : {}),
     pending: r.pending === true,
-    // 逐行读数也要进运行记录（历史那一页得能看到"这一族今天看到了什么"），
+    // 逐行读数也要进运行记录（历史那一页得能看到"该协议族今天看到了什么"），
     // 但**空的就不带** —— 一堆 `lines: []` 会让记录里的每一步长得一样，
     // 而"这一步没有逐行"本身就是信息。
     ...(r.lines && r.lines.length > 0 ? { lines: r.lines } : {}),
@@ -614,13 +642,13 @@ export async function runDaily(
   }
   return {
     ok: false,
-    // ⚠ 不再把失败的名字串成一句：那是一张表塞进一行话里，
-    //   而"哪几步"已经在 `steps` 里、日志里也一行一步了。
+    // 注意：不再把失败的名字串成一句：那是一张表塞进一行话里，
+    // 而"哪几步"已经在 `steps` 里、日志里也一行一步了。
     // chip 上显示的就是这一句；不提步数（用户不看那个）
-    // ⚠ 全是「未登录」的时候要说一句 —— 但那句话是**给用户下一步**，
-    //   不是解释内部机制（票多长、什么时候到期，他既管不了也不需要知道）。
-    //   正常情况下这一趟根本不该走到这里：票由任务自己续（见上面 ① 换票）。
-    //   真走到这里 = 自动续票也没成（凭据废了），这时唯一有意义的动作就是重新导入。
+    // 注意：全是「未登录」的时候要说一句 —— 但那句话是**给用户下一步**，
+    // 不是解释内部机制（票多长、什么时候到期，他既管不了也不需要知道）。
+    // 正常情况下本次运行根本不该走到这里：票由任务自己续（见上面 ① 换票）。
+    // 真走到这里 = 自动续票也没成（凭据废了），这时唯一有意义的动作就是重新导入。
     note: (() => {
       const { bad, hard } = stepTally(steps);
       const skipped = bad - hard;

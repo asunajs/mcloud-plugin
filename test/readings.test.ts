@@ -5,11 +5,11 @@
 // 界面只调**一个**接口 —— 它成了「界面能不能显示东西」的单点。所以两条性质
 // 必须钉住：
 //
-//   ① **空库也不能炸**。刚装上的机器、刚清过库的机器上，这个接口要被调一次，
-//      而那时七个区块的读数一个都没有。任何一处 `undefined.foo` 都会让
-//      整个界面变成空白 —— 而用户看到的是「插件坏了」，不是「还没数据」。
-//   ② **它是只读的**。界面打开时不该因为上游慢而卡住 —— 所以这个接口
-//      一个上游请求都不发。这条要能被测出来（用一个"调用就失败"的 transport）。
+// ① **空库也不能炸**。刚装上的机器、刚清过库的机器上，这个接口要被调一次，
+// 而那时七个区块的读数一个都没有。任何一处 `undefined.foo` 都会让
+// 整个界面变成空白 —— 而用户看到的是「插件坏了」，不是「还没数据」。
+// ② **它是只读的**。界面打开时不该因为上游慢而卡住 —— 所以这个接口
+// 一个上游请求都不发。这条要能被测出来（用一个"调用就失败"的 transport）。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -33,9 +33,9 @@ const explodingTransport: Transport = async () => {
 };
 
 function deps(store: Store) {
-  // ⚠ 用 `explodingTransport`：**读数接口一个上游请求都不发**这条性质
-  //   就是靠它证明的（发了就抛）。推送那两条路由也在这份 deps 里，
-  //   而它们同样不该被读数触发。
+  // 注意：用 `explodingTransport`：**读数接口一个上游请求都不发**这条性质
+  // 就是靠它证明的（发了就抛）。推送那两条路由也在这份 deps 里，
+  // 而它们同样不该被读数触发。
   return testDeps(store, { transport: explodingTransport, now: NOW });
 }
 
@@ -49,7 +49,7 @@ async function readings(store: Store): Promise<Record<string, any>> {
   return JSON.parse(res.body);
 }
 
-// ── ① 空库不能炸 ──────────────────────────────────────────────────────
+// ① 空库不能炸
 
 test('空库：七个区块都在，且不抛（刚装上的机器上会被调一次）', async () => {
   const d = await readings(memStore());
@@ -66,8 +66,8 @@ test('空库：七个区块都在，且不抛（刚装上的机器上会被调�
 
 test('推送区块：没配时说「还没配」，配了之后列出渠道（**不给空表也不给假数据**）', async () => {
   // ⓘ 这一条原来断言的是「`implemented: false` ⇒ 界面显示『还没做』」——
-  //   那在阶段 ⑤ 之前是对的。⑤-1 做完之后它变成**过期断言**：
-  //   推送真的能用了，还钉着"还没做"就是在阻止功能上线。
+  // 那在阶段 ⑤ 之前是对的。⑤-1 做完之后它变成**过期断言**：
+  // 推送真的能用了，还钉着"还没做"就是在阻止功能上线。
   const d = await readings(memStore());
   assert.equal(d.push.channels.length, 10, '10 个渠道要都列出来（不然配不了）');
   assert.deepEqual(d.push.configured, [], '没配就是空数组');
@@ -85,8 +85,8 @@ test('⚠ 它是只读的：一个上游请求都不发（transport 一调就抛
 
 test('配置被改过也不炸（口子全是空串 / 畸形值时）', async () => {
   const store = memStore();
-  // ⚠ 这里原来写的是 `mcloud.baseUrl` —— 那是**改名前留下的旧键**
-  //   （真键是 `mcloud.base_url`），所以这一行一直是个空操作。
+  // 注意：这里原来写的是 `mcloud.baseUrl` —— 那是**改名前留下的旧键**
+  // （真键是 `mcloud.base_url`），所以这一行一直是个空操作。
   store.setState('mcloud.base_url', '', NOW);
   store.setState('mcloud.live.url', 'not a url', NOW);
   const d = await readings(store);
@@ -94,7 +94,7 @@ test('配置被改过也不炸（口子全是空串 / 畸形值时）', async ()
   assert.equal(typeof d.settings.liveUrl, 'string');
 });
 
-// ── ② 「一次运行」读数 ────────────────────────────────────────────────
+// ② 「一次运行」读数
 
 test('`readDailyRun`：库里那段 JSON 坏了 ⇒ 当作"还没跑过"，不抛', async () => {
   const store = memStore();
@@ -143,5 +143,6 @@ test('`doneToday` 认的是标记里的日期，不是"有没有过运行记录"
 
 test('读数里带**插件版本**（界面右上角那一格就是它）', async () => {
   const d = await readings(memStore());
-  assert.match(String(d.version), /^\d+\.\d+\.\d+$/, `实际：${String(d.version)}`);
+  // 允许预发布 `x.y.z-rc.N`：rc 版只发群、不发 Release，用来收集反馈
+  assert.match(String(d.version), /^\d+\.\d+\.\d+(-rc\.\d+)?$/, `实际：${String(d.version)}`);
 });
