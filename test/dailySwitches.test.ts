@@ -30,7 +30,7 @@ function depsFor(off: string[]): { deps: TaskDeps; sent: BuiltRequest[] } {
   );
   store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   // 先把五族都打开（云手机缺省关），再按参数关掉
-  for (const id of ['signin', 'expansion', 'appTask', 'redpack', 'tokenpk'] as const) {
+  for (const id of ['signin', 'expansion', 'appTask', 'redpack', 'tokenpk', 'playAI'] as const) {
     setTaskOn(store, id, true, NOW);
   }
   for (const id of off) {
@@ -203,4 +203,22 @@ test('⚠ 调试日志打的是**账号名**，不是 id（id 可能是 `anon-�
   assert.ok(scope, `要有范围那一行：${lines.slice(0, 6).join(' | ')}`);
   assert.match(scope, /账号 移动/, '要打 label（「移动」）');
   assert.equal(scope.includes('anon-'), false, `不许把 anon id 打进日志：${scope}`);
+});
+
+test('⚠ 关掉「趣玩AI」⇒ 整族跳过：一发请求都不发（不是"跑了但不抽"）', async () => {
+  // 与 mcloud-sign 同口径：开不开这一族**只在入口判一次**。
+  // 关着就该整族不跑 —— 不存在"跑完了再决定抽不抽"这种状态。
+  const { deps, sent } = depsFor(['playAI']);
+  await runDaily(deps);
+  // 该族的两个特征端点一个都不该出现
+  assert.equal(
+    sent.filter((r) => String(r.url).includes('/page/lottery')).length,
+    0,
+    '族关着时不许抽奖',
+  );
+  assert.equal(
+    sent.filter((r) => String(r.url).includes('funai/api/page/getmodule')).length,
+    0,
+    '族关着时连读模块都不该发',
+  );
 });

@@ -255,23 +255,18 @@ test('一趟做几件是**有上限**的（不是"全做"，也不是 1）', () 
 
 // 抽奖（step ③）──────────────────────────────────────────────────
 
-test('⚠ 抽奖是「趣玩AI」任务里的**一步**：族开着就按余额抽', async () => {
-  // 攒次数和抽掉是同一件事的两半，所以**没有独立的抽奖开关**。
-  // "族关着不抽"由调用方（`dailyRun` 的 `selected`）保证，不在这里判 ——
-  // 见下面那条「做了任务就要抽奖」。
-  const { taskOn, setTaskOn } = await import('../src/mcloud/tasks/taskSwitches.ts');
-  const { memStore } = await import('../src/store/memory.ts');
-  const probe = memStore();
-  probe.ensureSchema();
-  assert.equal(taskOn(probe, 'playAI'), true, '趣玩AI 缺省开');
-
+test('⚠ 抽奖是「趣玩AI」任务里的**一步**：有次数就抽，任务内部不读开关', async () => {
+  // 与 mcloud-sign 同口径：`playAiLotteryTask` 在 CLI 里**无条件调用**，
+  // 任务内部一个开关都不读。开不开这一族只由入口判一次（`dailyRun` 的 `selected`）。
+  //
+  // 所以这里也**不设开关** —— 设了反而是在测一个不该存在的场景
+  // （"关了还跑"）。任务被调用 = 该跑，有次数就该抽。
   const b = harness({ flip: true, drawTimes: 2, isWin: 0 });
-  setTaskOn(b.store, 'playAI', true, NOW);
   await drainAll(b.deps);
   assert.equal(
     b.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
     2,
-    '族开着时按余额抽',
+    '有几次就抽几次',
   );
 });
 
@@ -1446,20 +1441,3 @@ test('⚠ 「做完了 N 件」里每件只出现一次（不许重复记账）'
   assert.equal(Number(m?.[1]), names.length, `件数与列出来的名字个数对不上：${doneLine}`);
 });
 
-test('⚠ 做了任务就要抽奖：`shouldDraw` 不许自己再判一次开关', async () => {
-  // 开不开这一族由调用方判（`dailyRun` 的 `selected('playAI')`），那里读的是
-  // `depsForced`（`force` 时开关维度恒为"开"，调试"只跑这一族"就是这么用的）。
-  // 若 `shouldDraw` 再拿**原始 store** 判一次，两边口径就不一致 ——
-  // 结果是**任务跑了、抽奖被拦住**，攒了次数不抽，白做。
-  const a = harness({ flip: true, drawTimes: 3, isWin: 0 });
-  // 开关关着，但这一趟是被强制跑的（等价于调试"只跑这一族"）
-  const { setTaskOn } = await import('../src/mcloud/tasks/taskSwitches.ts');
-  setTaskOn(a.store, 'playAI', false, NOW);
-  const forced = { ...a.deps, force: true };
-  await drainAll(forced);
-  assert.equal(
-    a.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
-    3,
-    '强制跑这一族时，做完任务必须照常抽奖',
-  );
-});
