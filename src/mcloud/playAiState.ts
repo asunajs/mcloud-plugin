@@ -165,7 +165,14 @@ export function takePlayAiLines(store: Store, nowIso: string): string[] {
   const done = st.doneNames ?? [];
   const pending = st.pendingNames ?? [];
   if (done.length > 0) lines.push(`做完了 ${done.length} 件：${done.join('、')}`);
-  if (pending.length > 0) lines.push(`${pending.length} 件服务端还没认：${pending.join('、')}`);
+  // 「服务端还没认」是内部黑话：用户不知道"认"是什么、也不知道该怎么办。
+  // 实情是**动作已经做了、那边还没把这个号标成完成** —— 抓包里翻位要隔 68 秒，
+  // 而面板一趟只有 2 秒预算。说清"等它自己更新"就够了，下一趟会再回读确认。
+  if (pending.length > 0) {
+    lines.push(
+      `${pending.length} 件已经做了、那边还没更新（${pending.join('、')}）—— 下次会再确认`,
+    );
+  }
   // 本趟一件都没做（攒够了 / 没得做）：不写"没做"，那已经在别处说过。
   lines.push(...st.lines);
 

@@ -729,14 +729,14 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         return { ok: true, idle: true, note: line };
       }
       if (now?.isComplete === true) {
-        // 做成了 ⇒ 记一笔（一件一行），然后看"本次运行还做不做下一件"
+        // 做成了 ⇒ 记一笔，然后看"本次运行还做不做下一件"。
+        //
+        // 只记**一处**：`doneNames` 是末尾那条汇总（「做完了 3 件：A、B、C」）的原料。
+        // 之前这里连着 push 了两次（一行写 `lines`、一行写 `doneNames`，改日志时只换了
+        // 前者没删后者），于是每件都被记两遍、汇总里出现「老图片修复、老图片修复」。
         const doneCount = (st.doneCount ?? 0) + 1;
         st.doneCount = doneCount;
-        st.doneNames = [...(st.doneNames ?? []), t.name];
-        // 注意：**追加**不是覆盖：一趟现在会连做几件，覆盖的话前面几件的成绩就没了
-        // （只有最后一件留在账上）。逐行账要说明"本次运行做成了哪几件"。
-        // 不逐件写 `lines`：那是**过程**，末尾一条汇总说"做了几件"就够。
-        // 逐件只在 debug（`note`）里出现。
+        // 注意：**追加**不是覆盖：一趟会连做几件，覆盖的话前面几件的成绩就没了。
         st.doneNames = [...(st.doneNames ?? []), t.name];
         // 次数应该 +1 ⇒ 抽奖排在"本次运行做完所有能做之后"，别每件后面插一发
         const more = shouldKeepGoing(got.modules, doneCount)

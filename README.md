@@ -53,7 +53,7 @@ node scripts/check-phone-leak.mjs --all  # 隐私门禁：含未跟踪文件
 npm test                                 # 单测
 ```
 
-构建产物放在 `dist/`，已 gitignore、不进仓库，由 `npm run build` 重建。
+构建产物（**gitignore，不进仓库**）放在 `dist/`，由 `npm run build` 重建。
 
 发版一句话：四处版本（`package.json`、`src/version.ts`、`mcloud.panel.json`、`plugins/mcloud-*.panel.json`）一致后 `npm run build && npm run pack`，发布后同步商店 `catalog.json`。仓库规则见 [AGENTS.md](AGENTS.md)。
 

@@ -128,7 +128,10 @@ export function playAiConclusion(r: { ok: boolean; note: string; idle?: boolean 
   if (/抽了一次，没中|抽了 \d+ 发，都没中/.test(r.note)) return r.note;
   if (/判不出/.test(r.note)) return r.note;
   if (/做满/.test(r.note)) return '做满了，收工';
-  if (/已上报/.test(r.note)) return '上报了，服务端还没认';
+  // 说清"发生了什么、接下来会怎样"，别用「上报」「认」这种内部黑话 ——
+  // 用户不知道谁在认什么，也不知道要不要管。实情是：动作已经做了，
+  // 移动云盘那边还没把这个号标成完成（抓包里翻位要隔 68 秒，一趟只有 2 秒预算）。
+  if (/已上报/.test(r.note)) return '动作做了，移动云盘那边还没更新 —— 下次会再确认';
   if (r.note === '') return '跑完了';
   // 其余形状（"做完了 N 件"这类）原样用 —— 它本身就是结论
   return r.note.replace(/[（(][^（()）]*个模块[^（()）]*[）)]\s*$/, '').replace(/ —— .*$/, '').trim();

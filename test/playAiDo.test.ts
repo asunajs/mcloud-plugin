@@ -1393,10 +1393,16 @@ test('⚠ 一件都没做成时不写"没做"那一行（没做就是没做，�
     false,
     `没做成不该有"做完了"：${lines.join(' | ')}`,
   );
-  // 但"服务端还没认"要如实说（那是结论，不是过程）
+  // 但"那边还没更新"要如实说（那是结论，不是过程）。
+  // 措辞不许用「服务端还没认」那种黑话：用户不知道谁在认什么、要不要管。
   assert.ok(
+    lines.some((l) => /那边还没更新/.test(l)),
+    `没更新要如实说：${lines.join(' | ')}`,
+  );
+  assert.equal(
     lines.some((l) => /服务端还没认/.test(l)),
-    `没认要如实说：${lines.join(' | ')}`,
+    false,
+    `「服务端还没认」是内部黑话，不该出现在给用户看的行里：${lines.join(' | ')}`,
   );
 });
 
@@ -1426,4 +1432,26 @@ test('⚠ 抽了几发都没中：结论说清次数，不让人以为只抽了�
     notes.some((n) => /抽了 2 发，都没中/.test(n)),
     `要说清抽了几发：${notes.join(' | ')}`,
   );
+});
+
+test('⚠ 「做完了 N 件」里每件只出现一次（不许重复记账）', async () => {
+  // 故障现场：「做完了 4 件：老图片修复、老图片修复、画质修复、画质修复」——
+  // 同一个 `doneNames` 被 push 了两次（一行原写 `lines`、一行写 `doneNames`，
+  // 改日志时只换前者没删后者）。
+  const { deps, store } = harness({ flip: true, drawTimes: 0 });
+  await drainAll(deps);
+  const { takePlayAiLines } = await import('../src/mcloud/playAiState.ts');
+  const lines = takePlayAiLines(store, NOW);
+  const doneLine = lines.find((l) => /^做完了 \d+ 件/.test(l));
+  assert.ok(doneLine !== undefined, `要有那条汇总：${lines.join(' | ')}`);
+  const names = (doneLine.split('：')[1] ?? '').split('、');
+  assert.equal(
+    new Set(names).size,
+    names.length,
+    `同一件被记了两次：${doneLine}`,
+  );
+  // 件数也要与名字个数对得上
+  const m = /做完了 (\d+) 件/.exec(doneLine);
+  assert.notEqual(m, null, `件数取不到：${doneLine}`);
+  assert.equal(Number(m?.[1]), names.length, `件数与列出来的名字个数对不上：${doneLine}`);
 });
