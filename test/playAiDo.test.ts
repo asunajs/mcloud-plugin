@@ -255,26 +255,16 @@ test('一趟做几件是**有上限**的（不是"全做"，也不是 1）', () 
 
 // 抽奖（step ③）──────────────────────────────────────────────────
 
-test('⚠ 抽奖是「趣玩AI」任务里的**一步**，不是独立开关：族关着就一发不抽', async () => {
-  // 攒次数和抽掉是同一件事的两半。拆成两格会让用户以为可以"只攒不抽"，
-  // 而整族关掉时两格都不跑 —— 那两格的状态就成了纯噪声。
+test('⚠ 抽奖是「趣玩AI」任务里的**一步**：族开着就按余额抽', async () => {
+  // 攒次数和抽掉是同一件事的两半，所以**没有独立的抽奖开关**。
+  // "族关着不抽"由调用方（`dailyRun` 的 `selected`）保证，不在这里判 ——
+  // 见下面那条「做了任务就要抽奖」。
   const { taskOn, setTaskOn } = await import('../src/mcloud/tasks/taskSwitches.ts');
   const { memStore } = await import('../src/store/memory.ts');
   const probe = memStore();
   probe.ensureSchema();
   assert.equal(taskOn(probe, 'playAI'), true, '趣玩AI 缺省开');
 
-  // 族关掉 ⇒ 有次数也一发都不抽
-  const a = harness({ flip: true, drawTimes: 3, isWin: 0 });
-  setTaskOn(a.store, 'playAI', false, NOW);
-  await drainAll(a.deps);
-  assert.equal(
-    a.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
-    0,
-    '族关着时一发都不抽',
-  );
-
-  // 族开着 ⇒ 照余额抽
   const b = harness({ flip: true, drawTimes: 2, isWin: 0 });
   setTaskOn(b.store, 'playAI', true, NOW);
   await drainAll(b.deps);
@@ -1454,4 +1444,22 @@ test('⚠ 「做完了 N 件」里每件只出现一次（不许重复记账）'
   const m = /做完了 (\d+) 件/.exec(doneLine);
   assert.notEqual(m, null, `件数取不到：${doneLine}`);
   assert.equal(Number(m?.[1]), names.length, `件数与列出来的名字个数对不上：${doneLine}`);
+});
+
+test('⚠ 做了任务就要抽奖：`shouldDraw` 不许自己再判一次开关', async () => {
+  // 开不开这一族由调用方判（`dailyRun` 的 `selected('playAI')`），那里读的是
+  // `depsForced`（`force` 时开关维度恒为"开"，调试"只跑这一族"就是这么用的）。
+  // 若 `shouldDraw` 再拿**原始 store** 判一次，两边口径就不一致 ——
+  // 结果是**任务跑了、抽奖被拦住**，攒了次数不抽，白做。
+  const a = harness({ flip: true, drawTimes: 3, isWin: 0 });
+  // 开关关着，但这一趟是被强制跑的（等价于调试"只跑这一族"）
+  const { setTaskOn } = await import('../src/mcloud/tasks/taskSwitches.ts');
+  setTaskOn(a.store, 'playAI', false, NOW);
+  const forced = { ...a.deps, force: true };
+  await drainAll(forced);
+  assert.equal(
+    a.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
+    3,
+    '强制跑这一族时，做完任务必须照常抽奖',
+  );
 });
