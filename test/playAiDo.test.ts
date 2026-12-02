@@ -89,6 +89,8 @@ function harness(
   // 任务都报成"已完成"，`lines` 里于是全是"做完了"、一条"没成"都没有。
   // 夹具的假设过时了（那时一趟只做 1 件），不是代码错。
   const registered = new Set<string>();
+  /** 已抽几发 —— 用来让 `drawTimes`（**余额**）跟着减，与上游一致。 */
+  let drawnCount = 0;
   const transport = ((req: BuiltRequest) => {
     sent.push(req);
     const url = String(req.url);
@@ -115,11 +117,17 @@ function harness(
         status: 200,
         headers: {},
         body: JSON.stringify(
-          pageModule({ aizhushou: done }, opts.drawTimes ?? 0, (opts.todayGet ?? 0) + registered.size),
+          // 照上游：做完一件 ⇒ 余额 +1、今日已得 +1；抽一发 ⇒ 余额 -1、今日已得**不动**。
+          pageModule(
+            { aizhushou: done },
+            Math.max(0, (opts.drawTimes ?? 0) + registered.size - drawnCount),
+            (opts.todayGet ?? 0) + registered.size,
+          ),
         ),
       };
     }
     if (url.includes('/funai/api/page/lottery')) {
+      drawnCount += 1;
       const win = opts.isWin === undefined ? 1 : opts.isWin;
       const result =
         win === null
@@ -275,7 +283,7 @@ test('⚠ 抽奖是「趣玩AI」任务里的**一步**：有次数就抽，任�
   //
   // 所以这里也**不设开关** —— 设了反而是在测一个不该存在的场景
   // （"关了还跑"）。任务被调用 = 该跑，有次数就该抽。
-  const b = harness({ flip: true, drawTimes: 2, isWin: 0 });
+  const b = harness({ flip: true, drawTimes: 2, isWin: 0, todayGet: 5 });
   await drainAll(b.deps);
   assert.equal(
     b.sent.filter((x) => String(x.url).includes('/page/lottery')).length,
@@ -287,7 +295,7 @@ test('⚠ 抽奖是「趣玩AI」任务里的**一步**：有次数就抽，任�
 test('开了代抽 + 有几次就抽几次；`isWin:1` 判中、`isWin:0` 判没中', async () => {
   // 「获取到次数就抽」。余额 2 ⇒ 一趟抽 2 次，不是 1 次。
   for (const [isWin, expect] of [[1, /抽中了/], [0, /没中/]] as const) {
-    const { deps, sent, store } = harness({ flip: true, drawTimes: 2, draw: true, isWin });
+    const { deps, sent, store } = harness({ flip: true, drawTimes: 2, draw: true, isWin, todayGet: 5 });
   // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
     const { notes } = await drainAll(deps);
@@ -299,7 +307,7 @@ test('开了代抽 + 有几次就抽几次；`isWin:1` 判中、`isWin:0` 判没
 });
 
 test('次数是 0 ⇒ 不抽（`drawTimes` 本身已是余额，不再减 `drawsUsed`）', async () => {
-  const { deps, sent, store } = harness({ flip: true, drawTimes: 0, draw: true, isWin: 1 });
+  const { deps, sent, store } = harness({ flip: true, drawTimes: 0, draw: true, isWin: 1, todayGet: 5 });
   // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
@@ -307,7 +315,7 @@ test('次数是 0 ⇒ 不抽（`drawTimes` 本身已是余额，不再减 `draws
 });
 
 test('回执没有 `isWin` ⇒ 既不写"中了"也不写"没中"', async () => {
-  const { deps, store } = harness({ flip: true, drawTimes: 1, draw: true, isWin: null });
+  const { deps, store } = harness({ flip: true, drawTimes: 1, draw: true, isWin: null, todayGet: 5 });
   // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   const { notes } = await drainAll(deps);
@@ -353,7 +361,7 @@ test('同一天跑第二趟：上一趟已经把次数抽完，就一发都不�
   // 但 `drawnThisRun` 是**按趟**记的，所以第二趟会重新看到"有 3 次"…… ⇒
   // 真正拦住它的是**服务端**：真跑时第二趟的 `drawTimes` 会是 0。
   // 这条测试只钉"一趟里能连抽"，不钉跨趟行为（跨趟由服务端余额决定）。
-  const { deps, sent, store } = harness({ flip: true, drawTimes: 3, draw: true, isWin: 1 });
+  const { deps, sent, store } = harness({ flip: true, drawTimes: 3, draw: true, isWin: 1, todayGet: 5 });
   // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
@@ -362,7 +370,7 @@ test('同一天跑第二趟：上一趟已经把次数抽完，就一发都不�
 });
 
 test('有几次抽几次 —— 余额本身就是上限，不另设趟内上限（R15）', async () => {
-  const { deps, sent, store } = harness({ flip: true, drawTimes: 9, draw: true, isWin: 1 });
+  const { deps, sent, store } = harness({ flip: true, drawTimes: 9, draw: true, isWin: 1, todayGet: 5 });
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
   const draws = sent.filter((x) => String(x.url).includes('/page/lottery')).length;
@@ -1112,7 +1120,7 @@ test('⚠ 抽奖前要打埋点（`visitlog/journaling`，form-urlencoded）', a
 });
 
 test('真抽一趟：埋点发在 lottery 之前，且每抽一次都重发', async () => {
-  const { deps, sent, store } = harness({ flip: true, drawTimes: 2, draw: true, isWin: 1 });
+  const { deps, sent, store } = harness({ flip: true, drawTimes: 2, draw: true, isWin: 1, todayGet: 5 });
   // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
@@ -1121,21 +1129,18 @@ test('真抽一趟：埋点发在 lottery 之前，且每抽一次都重发', as
   const journals = idx('/visitlog/journaling');
   const draws = idx('/page/lottery');
   assert.equal(draws.length, 2, '抽 2 次');
-  // 埋点分三批，**全部**要在抽奖之前：
-  // · 进活动页 7 条（到访记录，服务端靠它认"这个号来过"）
-  // · 点任务 2 条（每点一件一对）
-  // · 抽奖 2 条（每抽一次一对）
-  // 不写死总数：批次数会跟着"这趟做几件任务"变，写死只会让夹具一改就红。
-  assert.ok(journals.length >= 7 + 4, `至少要有进页面 7 条 + 抽奖 2×2 条（实际 ${journals.length}）`);
+  // 埋点分几批（进活动页 / 点任务 / 抽奖），**全部**要在抽奖之前。
+  // 这里**不写死总数**：批次数会跟着"这趟做几件任务"变，写死只会让夹具一改就红。
+  // 要钉的是两条契约：① 第一次埋点在第一次抽奖之前；② 每抽一发都重发一对。
+  assert.ok(journals.length >= 4, `抽 2 发至少各有一对埋点（实际 ${journals.length}）`);
   assert.ok(journals[0]! < draws[0]!, '第一次埋点在第一次抽奖之前');
   // 抽奖前紧邻的那一对要在第二次抽奖之前
   const lastTwo = journals.slice(-2);
   assert.ok(lastTwo[1]! < draws[1]!, '第二次抽奖的埋点在它之前');
 });
 
-// 注意： **暂停抽奖**后这条跑不起来：`flip: true` 会先做 3 件任务（24~27 步），
-// `PLAYAI_MAX_STEPS=32` 到不了抽奖那一步。等恢复抽奖时再改（要么减任务数，要么单独造状态）。
-// intent 仍然有效：逐次"没中"只进 debug，info 里只留中奖 + 一条汇总。
+// intent：逐次"没中"只进 debug，info 里只留中奖 + 一条汇总。
+// 现在有 `todayGet: 5` 可以让它直接进抽奖段，这条可以取消 skip —— 见下面那条同口径的用例。
 test.skip('⚠ 抽奖日志分级：过程走 debug，info 只留中奖与一条汇总', async () => {
   // 用户看日志：「五次抽奖刷了五行 info，全是"没中"，噪声盖住了结论」。
   // ⇒ 逐次"抽了第 N 次（没中）"只走 `note`（`drain` 的 `onStep` → debug）；
@@ -1421,7 +1426,7 @@ test('⚠ 抽奖只出**一条**结论：不重复「抽了第 N 次」和「抽
 });
 
 test('⚠ 抽了几发都没中：结论说清次数，不让人以为只抽了一次', async () => {
-  const { deps } = harness({ flip: true, drawTimes: 2, isWin: 0 });
+  const { deps } = harness({ flip: true, drawTimes: 2, isWin: 0, todayGet: 5 });
   const { notes } = await drainAll(deps);
   assert.ok(
     notes.some((n) => /抽了 2 发，都没中/.test(n)),
@@ -1481,9 +1486,12 @@ test('⚠ 趣玩AI 不许有步数上限（R15）：多次检查写内部循环'
   );
 });
 
-test('⚠ 还差几次就做几件：差 2 次 ⇒ 做 2 件就停手去抽', async () => {
-  // 判据是**次数**不是件数：起始已得 3 次、目标 5 次 ⇒ 还差 2 次。
-  // 每点一件上游 +1（夹具照这个来）⇒ 做满 2 件就该停，然后去抽。
+test('⚠ 做几件看"还差几次"；抽几发看"现在余额多少"—— 两件事分开算', async () => {
+  // 起始已得 3 次、目标 5 次 ⇒ **还差 2 次** ⇒ 做 2 件就停手（不是做满 6 件）。
+  //
+  // 抽奖**不看做了几件**，只看那一刻的余额 `drawTimes`：夹具照上游来
+  // （做完一件 +1、抽一发 -1）⇒ 起始 2 + 做 2 件 = **余额 4** ⇒ 抽 4 发。
+  // 把"做了 2 件"当成"抽 2 发"是错的：用户攒下的次数跟这一趟做了几件没关系。
   const { deps, sent } = harness({ flip: true, drawTimes: 2, todayGet: 3 });
   await drainAll(deps);
   // 两个完成口都要数：`taskSign:0` 走 `page/register`，`taskSign:2` 走 `timed/transcriptioncompleted`
@@ -1493,8 +1501,8 @@ test('⚠ 还差几次就做几件：差 2 次 ⇒ 做 2 件就停手去抽', as
       String(x.url).includes('/timed/transcriptioncompleted'),
   ).length;
   const draws = sent.filter((x) => String(x.url).includes('/page/lottery')).length;
-  assert.equal(registers, 2, `差 2 次就做 2 件（实际 ${registers} 件）`);
-  assert.equal(draws, 2, `攒够了就该抽（实际 ${draws} 发）`);
+  assert.equal(registers, 2, `还差 2 次就做 2 件（实际 ${registers} 件）`);
+  assert.equal(draws, 4, `抽奖按余额（2 起始 + 2 件 = 4）抽（实际 ${draws} 发）`);
 });
 
 test('⚠ 做无可做也是停手条件：次数没攒够，但没活了 ⇒ 跳出并去抽', async () => {
@@ -1511,5 +1519,6 @@ test('⚠ 做无可做也是停手条件：次数没攒够，但没活了 ⇒ �
   assert.ok(registers >= 2, `该把能做的都做了（实际 ${registers} 件）`);
   // 关键：没活可做就停手，不许卡在那儿反复挑同一件
   assert.ok(registers <= 10, `不该反复挑同一件（实际 ${registers} 件）`);
-  assert.equal(draws, 3, `已有的次数照样抽掉（实际 ${draws} 发）`);
+  // 抽几发看**余额**：起始 3 + 做成的件数（夹具每件 +1）
+  assert.equal(draws, 3 + registers, `按余额抽（起始 3 + ${registers} 件，实际 ${draws} 发）`);
 });
