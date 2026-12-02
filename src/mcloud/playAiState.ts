@@ -157,27 +157,58 @@ export function newPlayAi(day: string, at: string): PlayAiState {
  * 为什么在这里合并而不是每件写一行：用户要的是"这一趟成了没有"，
  * 不是任务流水。参考实现也是这个口径（`网盘签到成功` / `本月复活奖励已领取，跳过`）。
  */
-export function takePlayAiLines(store: Store, nowIso: string): string[] {
+/**
+ * 收走这一趟的逐行账，并给一句**能当结论**的话。
+ *
+ * 为什么要单独给 `conclusion`：`drain` 最后一句 `note` 可能是**过程句**
+ * （「回读还没翻位」）—— 把它当结论会印出一行 `info`，既不是成功也不是失败，
+ * 用户看了不知道要干嘛。结论只能来自账本（做成几件 / 几件查不到）。
+ */
+export function takePlayAiSummary(
+  store: Store,
+  nowIso: string,
+): { lines: string[]; conclusion: string } {
   const st = loadPlayAi(store);
-  if (st === null) return [];
+  if (st === null) return { lines: [], conclusion: '' };
   const lines: string[] = [];
+  const bits: string[] = [];
 
   const done = st.doneNames ?? [];
   const pending = st.pendingNames ?? [];
-  if (done.length > 0) lines.push(`做完了 ${done.length} 件：${done.join('、')}`);
+  if (done.length > 0) {
+    lines.push(`做完了 ${done.length} 件：${done.join('、')}`);
+    bits.push(`做完了 ${done.length} 件`);
+  }
   // 「服务端还没认」是内部黑话：用户不知道"认"是什么、也不知道该怎么办。
-  // 实情是**动作已经做了、那边还没把这个号标成完成** —— 抓包里翻位要隔 68 秒，
-  // 而面板一趟只有 2 秒预算。说清"等它自己更新"就够了，下一趟会再回读确认。
+  // 实情是**动作已经做了、等满了实测上界（68 秒）那边仍未把这个号标成完成**。
+  //
+  // **不留"下次再看"**：插件不保证会跑第二次。这一趟等到底、查不到就说查不到。
   if (pending.length > 0) {
     lines.push(
-      `${pending.length} 件已经做了、那边还没更新（${pending.join('、')}）—— 下次会再确认`,
+      `${pending.length} 件已经做了、等了 68 秒仍未确认完成（${pending.join('、')}）—— 这次查不到`,
     );
+    bits.push(`${pending.length} 件这次查不到`);
   }
   // 本趟一件都没做（攒够了 / 没得做）：不写"没做"，那已经在别处说过。
   lines.push(...st.lines);
 
   savePlayAi(store, { ...st, lines: [], doneNames: [], pendingNames: [] }, nowIso);
-  return lines;
+  return { lines, conclusion: bits.join('，') };
+}
+
+/** 只要逐行账（结论由调用方自己拼时用）。 */
+export function takePlayAiLines(store: Store, nowIso: string): string[] {
+  return takePlayAiSummary(store, nowIso).lines;
+}
+
+/**
+ * 这句是不是**过程**（不是结果）。
+ *
+ * 过程句不能当结论：`drain` 把最后一步的 `note` 当收尾句，而最后一步可能正停在
+ * 「回读还没翻位」这种中间态上 —— 印成 `info` 会让人以为"插件报了个没头没尾的错"。
+ */
+export function isPlayAiProcessNote(note: string): boolean {
+  return /回读还没翻位|正在做…|动作链走了 \d+ 步还没走完|^「[^」]+」已登记$/.test(note);
 }
 
 // 读数

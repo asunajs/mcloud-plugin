@@ -41,16 +41,11 @@ test('读数：按**市场**存 —— 连读 2 次，两格有数、其余是"�
     result: [{ id: 106, name: '永葆童心', groupid: 'beiyong1', state: 'DOING', enable: 1 }],
   });
   const deps = { store, transport: okTransport(() => body), nowIso: NOW, lateMs: 0 };
-  // 只读一次 ⇒ 只有第一格有数，第二格还是"还没读到"
+  // 一次调用读完所有市场（遍历在函数内部，R15）
   await runAppTaskMatrix(deps);
-  let rows = readMatrix(store);
-  assert.equal(rows.length, MATRIX_MARKETS.length, '两格都要在（没读到的给 null）');
-  assert.equal(rows.filter(Boolean).length, 1, '读了一个市场 ⇒ 1 格有数');
-  assert.equal(rows[1], null, '第二格还没读到');
-
-  await runAppTaskMatrix(deps); // 第二次 ⇒ 第二个市场
-  rows = readMatrix(store);
-  assert.equal(rows.filter(Boolean).length, 2, 'V3：每市场一发 ⇒ 两发覆盖一轮');
+  const rows = readMatrix(store);
+  assert.equal(rows.length, MATRIX_MARKETS.length, '每格都要在');
+  assert.equal(rows.filter(Boolean).length, MATRIX_MARKETS.length, '一次调用就把每格都读到了');
   assert.equal(rows[0]!.group, MATRIX_MARKETS[0]);
   assert.equal(rows[0]!.todo, 1);
   assert.deepEqual(rows[0]!.todoNames, ['永葆童心']);
@@ -65,6 +60,6 @@ test('读数：读到 0 条与"还没读到"是两件事', async () => {
   // 第一格：读过了，只是这一组真没有
   assert.notEqual(rows[0], null);
   assert.deepEqual({ done: rows[0]!.done, todo: rows[0]!.todo, skip: rows[0]!.skip }, { done: 0, todo: 0, skip: 0 });
-  // 第二格：还没读（V3 一轮两发，该测试只发了一发）
-  assert.equal(rows[1], null);
+  // 每一格都读过了：读到 0 条 ≠ 还没读到（一次调用读完全部市场）
+  for (const r of rows) assert.notEqual(r, null, '每格都该有读数（哪怕是 0 条）');
 });

@@ -57,7 +57,6 @@ export async function verifyCode(
       deps,
       {
         label: `验「${code}」`,
-        maxSteps: 14,
         // 注意：`more()` 必须看**这一步写进去的那个袋**（`deps.store`，不是外层 base 的袋）：
         // 两个袋不是同一个的时候，它读到的是旧状态（done）⇒ 立刻说"没得做了"，
         // 整条链只发第一枪，结论永远是「没结论」。

@@ -122,34 +122,26 @@ test('判据：FINISH 算已完成、enable=1 算可做、其余不参与（字�
   assert.deepEqual({ done: s.done, todo: s.todo, skip: s.skip }, { done: 1, todo: 1, skip: 1 });
 });
 
-test('一步只读一个**市场**、只发一个请求，2 次覆盖一轮并回卷（V3：每市场一发）', async () => {
+test('一步读完**所有市场**（遍历在函数内部，不靠 drain 的步数，R15）', async () => {
   const store = seeded();
   const r = router([[LIST_RE, () => JSON.stringify({ code: 0, msg: 'success', result: {} })]]);
   const deps = { store, transport: r.transport, nowIso: NOW, lateMs: 0 };
 
+  const out = await runAppTaskMatrix(deps);
+  assert.equal(out.ok, true);
+  assert.equal(out.idle, true, '读完就该 idle（它是只读，不是"还有事做"）');
+  assert.equal(r.sent.length, MATRIX_MARKETS.length, '一次调用读完所有市场');
+  // 每个市场一发，体里带自己的 marketname；V3 的 group 是空串
   for (let i = 0; i < MATRIX_MARKETS.length; i++) {
-    const before = r.sent.length;
-    const out = await runAppTaskMatrix(deps);
-    assert.equal(out.ok, true);
-    assert.equal(r.sent.length - before, 1, `第 ${i + 1} 次只该发一个请求`);
-    assert.equal(r.sent[before]!.method, 'POST');
-    // 注意：V3：`group` 是**空串**，市场在 `marketname` 上（一发拿整个市场）
+    const req = r.sent[i]!;
+    assert.equal(req.method, 'POST');
     assert.ok(
-      r.sent[before]!.body.includes(`"marketname":"${MATRIX_MARKETS[i]}"`),
-      `第 ${i + 1} 次的体里该有 marketname=${MATRIX_MARKETS[i]}，实际 ${r.sent[before]!.body.slice(0, 120)}`,
+      req.body.includes(`"marketname":"${MATRIX_MARKETS[i]}"`),
+      `第 ${i + 1} 发该有 marketname=${MATRIX_MARKETS[i]}，实际 ${req.body.slice(0, 120)}`,
     );
-    assert.ok(
-      r.sent[before]!.body.includes('"group":""'),
-      `V3 的 group 该是空串，实际 ${r.sent[before]!.body.slice(0, 120)}`,
-    );
-    // 日志里不再出现 `market=…`（那是给排查用的）；读数里仍有
-    assert.ok(String(out.note).includes('已完成'), out.note);
+    assert.ok(req.body.includes('"group":""'), `V3 的 group 该是空串，实际 ${req.body.slice(0, 120)}`);
   }
-  // 第 3 次回到第一个（2 个市场 ⇒ 两发一轮）
-  const before = r.sent.length;
-  await runAppTaskMatrix(deps);
-  assert.equal(r.sent.length - before, 1);
-  assert.equal(r.sent[before]!.body.includes(`"marketname":"${MATRIX_MARKETS[0]}"`), true);
+  assert.ok(String(out.note).includes('已完成'), out.note);
 });
 
 test('只读：整轮下来只碰 taskListV3，一个写请求都没有', async () => {
@@ -165,21 +157,17 @@ test('只读：整轮下来只碰 taskListV3，一个写请求都没有', async 
         }),
     ],
   ]);
-  for (let i = 0; i < MATRIX_MARKETS.length; i++) {
-    await runAppTaskMatrix({ store, transport: r.transport, nowIso: NOW, lateMs: 0 });
-  }
+  await runAppTaskMatrix({ store, transport: r.transport, nowIso: NOW, lateMs: 0 });
   assert.equal(r.sent.length, MATRIX_MARKETS.length);
   for (const q of r.sent) assert.ok(LIST_RE.test(q.url), `不该碰别的端点：${q.url}`);
-  // 游标真的在推进（2 次之后回到 0）
-  assert.equal(store.getState(STATE_GROUP_INDEX), '0');
 });
 
-test('上游报错时如实失败，且**不推进游标**（下一轮还能重试同一个 group）', async () => {
+test('上游报错时如实失败（不冒充成功）', async () => {
   const store = seeded();
   const r = router([[LIST_RE, () => JSON.stringify({ code: 40001, msg: '活动已结束' })]]);
   const out = await runAppTaskMatrix({ store, transport: r.transport, nowIso: NOW, lateMs: 0 });
-  assert.equal(out.ok, false);
-  assert.equal(store.getState(STATE_GROUP_INDEX) ?? '0', '0', '失败了不该跳过这一组');
+  assert.equal(out.ok, false, '所有市场都读不到 ⇒ 这一趟没成');
+  assert.match(out.note, /活动已结束|没成|失败/, `要说清原因：${out.note}`);
 });
 
 // 注意：实际环境形状：`result` 是**按组名分键**的对象。

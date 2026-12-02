@@ -10,8 +10,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { REDPACK_BUDGET, redpackGate, redpackOn, redpackStep } from '../src/mcloud/tasks/redpack.ts';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+import { redpackGate, redpackOn, redpackStep } from '../src/mcloud/tasks/redpack.ts';
 import {
   STATE_REDPACK,
   STATE_REDPACK_ENABLED,
@@ -491,7 +496,11 @@ test('一次调用只走一段：中途停住的状态，下一趟接着走完�
   assert.equal(nPath(sent, '/userCompleteTask'), 3, '被打断的趟里每条也只登记一次');
 });
 
-test('这一族只有步数上限：插件不设内部时间限制（2026-11-16 口径）', async () => {
-  assert.deepEqual(REDPACK_BUDGET, { maxSteps: 90 });
-  assert.ok(!('deadlineMs' in REDPACK_BUDGET), '时间闸已整类删除，不许再加回来');
+test('这一族既没有时间闸、也没有步数上限（R15）', async () => {
+  // 以前这里有 `REDPACK_BUDGET = { maxSteps: 90 }`。步数上限砍的是**本来能做完的活**，
+  // 而且现场看不出来（日志上只有"没成"）。现在两道都不设：
+  // 运行时长归面板的执行预算，单步内的多次检查写内部循环。
+  const src = readFileSync(resolve(root, 'src/mcloud/tasks/redpack.ts'), 'utf8');
+  assert.equal(/maxSteps\s*:/.test(src), false, 'redpack 里不许再出现步数上限');
+  assert.equal(/deadlineMs\s*:/.test(src), false, '时间闸已整类删除，不许再加回来');
 });

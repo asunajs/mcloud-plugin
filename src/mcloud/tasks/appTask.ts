@@ -1420,7 +1420,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       ok: true,
       note: code.ok
         ? `邮件已发送到 ${account}（PE 上报 ${pe?.ok ? 'ok' : `没成：${pe?.error ?? '未知'}`}；市场打卡 ${c.ok ? 'ok' : '没成'}）。${out.note}`
-        : `发邮件没成（code=${code.code} ${code.summary}）—— 记下，收尾看服务端认不认。${out.note}`,
+        : `发邮件没成（code=${code.code} ${code.summary}）—— 这次没成。${out.note}`,
     };
   }
 
@@ -1469,7 +1469,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       ok: true,
       note: got
         ? `AI 相机对话完成（events=${sse.events}）。${out.note}`
-        : `AI 相机对话没取到输出（events=${sse.events}）—— 记下，等到收尾看服务端认不认。${out.note}`,
+        : `AI 相机对话没取到输出（events=${sse.events}）—— 这次没成。${out.note}`,
     };
   }
 
@@ -1534,7 +1534,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
           ? `AI 对话成功（events=${sse.events}，回复 ${sse.text.slice(0, 20)}…）。${out.note}`
           : `AI 对话没取到输出（events=${sse.events}${sse.code === undefined ? '' : ` code=${sse.code}`}${
               sse.message === undefined ? '' : ` ${sse.message}`
-            }）${res.ok ? '' : `：${res.error ?? ''}`} —— 记下，等到收尾看服务端认不认。${out.note}`,
+            }）${res.ok ? '' : `：${res.error ?? ''}`} —— 这次没成。${out.note}`,
     };
   }
 
@@ -1595,7 +1595,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const out = advance(deps, doneState(deps, st));
     return {
       ok: true,
-      note: code.ok ? `PDF 转换完成。${out.note}` : `PDF 转换没成（code=${code.code} ${code.summary}）—— 记下，收尾看服务端认不认。${out.note}`,
+      note: code.ok ? `PDF 转换完成。${out.note}` : `PDF 转换没成（code=${code.code} ${code.summary}）—— 这次没成。${out.note}`,
     };
   }
 
@@ -1633,7 +1633,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const out = advance(deps, doneState(deps, st));
     return {
       ok: true,
-      note: `账单 #${st.itemId}（页 ${a.ok ? 'ok' : '没成'}；mid 已取；标读 ${c.ok ? 'ok' : '没成'}；读信 ${d.ok ? 'ok' : '没成'}；MQ ${mq.filter(Boolean).length}/3；像素 ${e.ok ? 'ok' : '没成'}）—— 记下，收尾看服务端认不认。${out.note}`,
+      note: `账单 #${st.itemId}（页 ${a.ok ? 'ok' : '没成'}；mid 已取；标读 ${c.ok ? 'ok' : '没成'}；读信 ${d.ok ? 'ok' : '没成'}；MQ ${mq.filter(Boolean).length}/3；像素 ${e.ok ? 'ok' : '没成'}）—— 这次没成。${out.note}`,
     };
   }
 
@@ -1678,7 +1678,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       ok: true,
       note: code.ok
         ? `邮件转存已提交（服务端认了）。${out.note}`
-        : `邮件转存没成（code=${code.code} ${code.summary}）—— 记下，收尾看服务端认不认。${out.note}`,
+        : `邮件转存没成（code=${code.code} ${code.summary}）—— 这次没成。${out.note}`,
     };
   }
 

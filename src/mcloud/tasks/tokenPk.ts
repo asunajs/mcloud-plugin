@@ -68,16 +68,6 @@ import type { PkDrawDay } from '../tokenPkState.ts';
 import type { PkAction } from '../tokenPkRules.ts';
 import { taskGate } from './taskSwitches.ts';
 
-/**
- * 整趟的调度上限（`dailyRun` 那边用）。
- * 注意：这里**只有步数上限**：插件不设内部时间限制（设计约束，见 F-137）；
- * 不是"该协议族自己的 90 秒"。所以它必须大于前面所有步的预算，否则一慢就 0 步。
- * 2026-11-02 15:55 故障现场：45 秒那一档在 15:55:30 到点，**领奖领到一半被截**
- * （3 条可领只领了 1 条），紧接着「领取AI豆」的 40 秒也已过 ⇒ 0 步。
- * 90 秒 = 前面 App 任务/红包派对跑满也还留得下本次运行（验证该协议族约 27 秒）。
- */
-export const TOKENPK_BUDGET = { maxSteps: 80 };
-
 /** 开没开（**默认开**：参照实现 `DefaultEnabled: true`）。 */
 /**
  * 本次运行的汇总句（**给用户的结论**）。

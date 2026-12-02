@@ -53,7 +53,7 @@ async function ensureSignInSession(deps: TaskDeps, label: string, log: CliLogger
       return { ok: x.ok, note: x.note, idle: x.done };
     },
     deps,
-    { label: `${label} 换票`, maxSteps: 4 },
+    { label: `${label} 换票` },
   );
   if (!r.ok) {
     log.error(`换票：${r.note}`);
@@ -97,7 +97,6 @@ async function collectOnce(
 
   const gateOut = await drain(runLiveGate, deps, {
     label: '有没有开播',
-    maxSteps: 3,
   });
   const gate = readGateReading(deps.store);
   const liveCount = gate === null ? 0 : gate.liveCount;
@@ -174,7 +173,6 @@ async function drawFor(
     deps,
     {
       label: opts.label,
-      maxSteps: 12,
     },
   );
   return {

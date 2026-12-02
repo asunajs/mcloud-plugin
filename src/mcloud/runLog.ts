@@ -34,8 +34,11 @@ export const RUN_LOG_KEY = 'mcloud.run.log';
 export const RUNS_PER_TASK = 20;
 
 /**
- * 注意：必须有上限：`drain` 的步数由**上游的待办条数**决定，
- * 上游多给几条就是几十步；而一条坏数据可能给上百步。
+ * 运行记录里最多**显示**几步。
+ *
+ * ⚠ 这是**显示截断**，不是执行上限（R15：任务里不许有步数上限）。
+ * 它只决定 `runs` 那一页列几行，不参与任何"该不该继续做"的判断 ——
+ * 任务照跑，记录里只留前 40 步并标 `truncated`。
  */
 export const MAX_STEPS = 40;
 

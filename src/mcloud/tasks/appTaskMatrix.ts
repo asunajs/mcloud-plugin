@@ -287,7 +287,49 @@ export function summarize(items: MatrixItem[]): MatrixSummary {
 }
 
 /** 一步：读**一个** group（只读）。读完推进游标；到末尾就回到第一个。 */
+/**
+ * 读一遍**所有**市场的任务矩阵（R15：遍历写在一步之内，不靠 drain 的步数）。
+ *
+ * 以前这里一次只读一个市场、靠游标轮转，由调用方传 `maxSteps = MATRIX_MARKETS.length`
+ * 让它正好跑一轮 —— 那是拿"步数上限"当循环控制。`maxSteps` 一改（或有人给它加别的
+ * 用途），表现就是"只读了半个矩阵"，而日志上看不出来。
+ *
+ * 现在一步读完全部市场：每读一个都落一条读数（界面照旧），跑完返回 `idle`。
+ * 游标仍保留（跨市场续读用得上），但**不再决定这一步走几拍**。
+ */
 export async function runAppTaskMatrix(deps: TaskDeps): Promise<TaskOutcome> {
+  const notes: string[] = [];
+  let done = 0;
+  let todo = 0;
+  let failed: string | undefined;
+  for (const market of MATRIX_MARKETS) {
+    const one = await readOneMarket(deps, market);
+    if (!one.ok) {
+      failed = one.note;
+      continue;
+    }
+    notes.push(one.note);
+    done += one.done;
+    todo += one.todo;
+  }
+  if (failed !== undefined && notes.length === 0) {
+    return { ok: false, note: failed };
+  }
+  // 一句话说完：做了几条、还剩几条（各市场明细在读数里，界面上按市场看）
+  const note =
+    todo === 0
+      ? `已完成 ${done} 条，没有还能做的`
+      : `已完成 ${done} 条，另有 ${todo} 条没做完（哪一条能不能做，看它自己那句）`;
+  return { ok: failed === undefined, idle: true, note, ...(failed === undefined ? {} : { pending: true }) };
+}
+
+/** 读一个市场。返回这一桶的条数与那句人话。 */
+type MatrixMarket = (typeof MATRIX_MARKETS)[number];
+
+async function readOneMarket(
+  deps: TaskDeps,
+  market: MatrixMarket,
+): Promise<{ ok: boolean; done: number; todo: number; note: string }> {
   // 注意：凭据过期时**不要**发这一枪：`taskListV3` 对过期会话回的是
   // `{"code":0,"msg":"success","result":[…全 WAIT…]}` —— 一份 200 的"游客清单"。
   // **一模一样**的全零矩阵，才看出来不是各自的数据）。
@@ -295,14 +337,15 @@ export async function runAppTaskMatrix(deps: TaskDeps): Promise<TaskOutcome> {
   if (exp !== null && exp.expired) {
     return {
       ok: false,
+      done: 0,
+      todo: 0,
       note: `凭据已过期（${exp.atIso.slice(0, 16).replace('T', ' ')}）—— 先「刷新/重新导入」再读任务清单，这次不发请求（免得把好读数盖成全零）`,
     };
   }
-  const raw = deps.store.getState(STATE_GROUP_INDEX);
-  const parsed = raw === undefined || raw === null ? 0 : Number(raw);
-  const idx = Number.isFinite(parsed) && parsed >= 0 && parsed < MATRIX_MARKETS.length ? parsed : 0;
-  // 注意：游标现在是**市场**（不是 group）：V3 一发拿整个市场，每市场一发 ⇒ 2 发跑完一轮
-  const market = MATRIX_MARKETS[idx]!;
+  // 游标只用于"界面默认看哪个市场"，**不决定这一步读几个**
+  const idx = MATRIX_MARKETS.indexOf(market);
+  if (idx >= 0) deps.store.setState(STATE_GROUP_INDEX, String(idx), deps.nowIso);
+  let seen = { done: 0, todo: 0 };
 
   const out = await runTask(
     deps,
@@ -333,22 +376,20 @@ export async function runAppTaskMatrix(deps: TaskDeps): Promise<TaskOutcome> {
       };
       deps.store.setState(matrixKey(market), JSON.stringify(reading), deps.nowIso);
       // 名字列表留在读数里（界面吃那个）；日志只留几条 —— 太长会被截成一句废话
-      const names = '';
+      seen = { done: s.done, todo: s.todo };
       return {
         ok: true,
-        // 说人话：做了几条、还剩几条（`market=`/`[1/2]` 是给排查用的，进日志没人看）
-        idle: s.todo === 0,
         note:
           s.todo === 0
             ? `已完成 ${s.done} 条，没有还能做的`
             : // 注意：别说成"要在 App 里手动做"：这一桶里混着「下月再来」「次月可领」
               // 这类**这个月做不了**的（§12.10），而"怎么做"上游是逐条写在按钮上的。
-              `已完成 ${s.done} 条，另有 ${s.todo} 条没做完（哪一条能不能做，看它自己那句）`,
+              `已完成 ${s.done} 条，另有 ${s.todo} 条没做完`,
         snapshot: { group: market, ...s, items: items.slice(0, 20) },
       };
     },
   );
-  return out;
+  return { ok: out.ok, done: seen.done, todo: seen.todo, note: out.note };
 }
 
 /** 让 `resultObject` 在这个模块里也被用到（保持与其它任务同一套信封解析）。 */

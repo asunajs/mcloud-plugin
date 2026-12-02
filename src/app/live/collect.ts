@@ -141,7 +141,6 @@ export async function collectOnce(
   // ① 先验开播 —— 没开播时抓到的口令一定是无效的，所以"先验开播"是判据，不是限制。
   const gateOut = await drain(runLiveGate, deps, {
     label: '有没有开播',
-    maxSteps: 3,
   });
   // 注意：必须读**这个账号**的袋（deps.store），不能读模块级 `store`：
   // 模块级是 `default` 袋，直播检查/池子都写在第一个账号的袋里；读错袋

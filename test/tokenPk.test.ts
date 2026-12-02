@@ -9,8 +9,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { tokenPkGate, tokenPkStep, tokenPkSummary, TOKENPK_BUDGET } from '../src/mcloud/tasks/tokenPk.ts';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+import { tokenPkGate, tokenPkStep, tokenPkSummary } from '../src/mcloud/tasks/tokenPk.ts';
 import { setTokenPkDraw, setTokenPkEnabled } from '../src/mcloud/tokenPkState.ts';
 import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
@@ -343,9 +348,11 @@ test('月上限到了的那条不做（连 click 都不发）', async () => {
   assert.equal(sent.filter((x) => x === 'POST /ycloud/tokenpk/task/step/click').length, 1, sent.join(', '));
 });
 
-test('这一族只有步数上限：插件不设内部时间限制（2026-11-16 口径）', async () => {
-  assert.equal(TOKENPK_BUDGET.maxSteps, 80);
-  // 那次"领奖领到一半被截、紧接着 0 步"正是时间闸造成的；
-  // 现在整类删掉，运行时长归面板的执行预算。
-  assert.ok(!('deadlineMs' in TOKENPK_BUDGET));
+test('这一族既没有时间闸、也没有步数上限（R15）', async () => {
+  // 那次"领奖领到一半被截、紧接着 0 步"是时间闸造成的；步数上限同样会截断
+  // （`TOKENPK_BUDGET.maxSteps = 80` 就是这个角色）。两道都不设：
+  // 运行时长归面板的执行预算，单步内的多次检查写内部循环。
+  const src = readFileSync(resolve(root, 'src/mcloud/tasks/tokenPk.ts'), 'utf8');
+  assert.equal(/maxSteps\s*:/.test(src), false, 'tokenPk 里不许再出现步数上限');
+  assert.equal(/deadlineMs\s*:/.test(src), false);
 });

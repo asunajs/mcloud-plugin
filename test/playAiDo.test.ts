@@ -7,9 +7,13 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 import {
-  PLAYAI_MAX_STEPS,
   PLAYAI_TASKS_PER_RUN,
   playAiStep,
 } from '../src/mcloud/tasks/playAi.ts';
@@ -19,6 +23,9 @@ import { SESSION_KEY } from '../src/store/types.ts';
 import { memStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
+
+/** 测试自己的循环护栏（产品侧没有步数上限，见 R15）。撞上它就是状态机没收敛。 */
+const TEST_LOOP_GUARD = 400;
 
 const NOW = '2026-11-26T07:00:00.000Z';
 
@@ -143,9 +150,10 @@ function harness(
 /** 一直推，直到 idle（`drain` 的语义）。 */
 async function drainAll(deps: TaskDeps): Promise<{ notes: string[]; idle: boolean }> {
   const notes: string[] = [];
-  // 注意：上限要跟着 `PLAYAI_MAX_STEPS`（一趟现在会连做几件，12 步走不完）——
-  // 走不完时 `lines` 停在半路，测试会看到"做完了"消失这种假失败。
-  for (let i = 0; i < PLAYAI_MAX_STEPS + 4; i++) {
+  // 测试自己的循环护栏（产品侧没有步数上限，见 R15）。
+  // 真机上"转不停"由面板的执行预算掐掉；测试里没有那个预算，所以给一个够大的数，
+  // 撞上它就是被测状态机没收敛 —— 那是 bug，不是预算不够。
+  for (let i = 0; i < TEST_LOOP_GUARD; i++) {
     const r = await playAiStep(deps);
     notes.push(r.note);
     if (r.idle === true) return { notes, idle: true };
@@ -178,10 +186,11 @@ test('回读翻位了 ⇒ 判"做完了"（唯一判据是回读，不是 regist
   );
 });
 
-test('回读没翻位 ⇒ `pending`（不是失败，也不是成功）', async () => {
+test('回读没翻位 ⇒ 当场给结论「这次查不到」，且标 `pending`（不是失败）', async () => {
   const { deps } = harness({ flip: false });
-  let last: { ok: boolean; pending?: boolean; note: string } | null = null;
-  for (let i = 0; i < 12; i++) {
+  let last: { ok: boolean; pending?: boolean; idle?: boolean; note: string } | null = null;
+  // 步数要够：做完任务后还要按 `PLAYAI_VERIFY_TRIES` 次重读（每次之间等一段）
+  for (let i = 0; i < 60; i++) {
     const r = await playAiStep(deps);
     last = r;
     if (r.idle === true) break;
@@ -189,7 +198,9 @@ test('回读没翻位 ⇒ `pending`（不是失败，也不是成功）', async 
   assert.ok(last, '要走到收尾');
   assert.equal(last!.ok, true, '该做的都做了 ⇒ 不是失败');
   assert.equal(last!.pending, true, '要标 pending —— 等服务端认');
-  assert.match(last!.note, /还没认/);
+  // **当场结论**：等满额度仍未翻位就说"这次查不到"，不写"下次再看"（R9）。
+  assert.match(last!.note, /这次查不到/);
+  assert.equal(/下次/.test(last!.note), false, `不许押在下次：${last!.note}`);
 });
 
 test('`register` 被拒 ⇒ 判失败，且**不再**往下做动作', async () => {
@@ -246,11 +257,6 @@ test('一趟做几件是**有上限**的（不是"全做"，也不是 1）', () 
   // 数字以后可能再调，但"不能是 1、不能是无穷、步数够走完"这三条要一直成立。
   assert.ok(PLAYAI_TASKS_PER_RUN >= 2, '别退回"一件一趟"');
   assert.ok(PLAYAI_TASKS_PER_RUN <= 10, '一趟做太多会把执行预算吃光');
-  // 一件的链 8~9 步 ⇒ 步数预算至少够做满
-  assert.ok(
-    PLAYAI_MAX_STEPS >= PLAYAI_TASKS_PER_RUN * 8,
-    `步数预算 ${PLAYAI_MAX_STEPS} 不够做满 ${PLAYAI_TASKS_PER_RUN} 件（每件约 8 步）`,
-  );
 });
 
 // 抽奖（step ③）──────────────────────────────────────────────────
@@ -302,12 +308,6 @@ test('回执没有 `isWin` ⇒ 既不写"中了"也不写"没中"', async () => 
   assert.equal(notes.some((n) => /抽中了/.test(n) || /^抽了一次，没中$/.test(n)), false);
 });
 
-test('`drain` 的步数上限够走完一整趟（给紧了会报假失败）', () => {
-  // 最长那条：list 1 + register 1 + 相机链 5 + verify 1 + 再读 1 + verify 1 + draw 1 = 11
-  assert.ok(PLAYAI_MAX_STEPS >= 11, `上限 ${PLAYAI_MAX_STEPS} 太小`);
-  // 还要留重试余量：撞上限时 `drain` 报「走到第 N 步就停了」，那是假失败
-  assert.ok(PLAYAI_MAX_STEPS >= 13, `上限 ${PLAYAI_MAX_STEPS} 没留重试余量`);
-});
 
 test('动作那一步没成，也**照样回读**（判据只有回读，失败那一句进 lines）', async () => {
   // 夹具里动作链一律回 500 ⇒ 第一步就 fail；但回读仍要发生，且结论按 isComplete 走
@@ -747,7 +747,7 @@ test('动作没成 ⇒ 不等那 3 秒、也不多读一次（服务端不会因
   // 动作没成时那件**只读一次**（list 一次 + verify 一次），不该出现"再读一次"。
   const { deps, sent } = harness({ flip: false });
   const notes: string[] = [];
-  for (let i = 0; i < PLAYAI_MAX_STEPS + 4; i++) {
+  for (let i = 0; i < TEST_LOOP_GUARD; i++) {
     const r = await playAiStep(deps);
     notes.push(r.note);
     if (r.idle === true) break;
@@ -1378,16 +1378,22 @@ test('⚠ 一件都没做成时不写"没做"那一行（没做就是没做，�
     false,
     `没做成不该有"做完了"：${lines.join(' | ')}`,
   );
-  // 但"那边还没更新"要如实说（那是结论，不是过程）。
+  // 查不到要**当场**说清（那是结论，不是过程）。
   // 措辞不许用「服务端还没认」那种黑话：用户不知道谁在认什么、要不要管。
   assert.ok(
-    lines.some((l) => /那边还没更新/.test(l)),
-    `没更新要如实说：${lines.join(' | ')}`,
+    lines.some((l) => /这次查不到/.test(l)),
+    `查不到要如实说：${lines.join(' | ')}`,
   );
   assert.equal(
     lines.some((l) => /服务端还没认/.test(l)),
     false,
     `「服务端还没认」是内部黑话，不该出现在给用户看的行里：${lines.join(' | ')}`,
+  );
+  // 不许把结论押在"下次"上 —— 插件不保证会跑第二次（R9）。
+  assert.equal(
+    lines.some((l) => /下次/.test(l)),
+    false,
+    `不许写"下次再看"：${lines.join(' | ')}`,
   );
 });
 
@@ -1441,3 +1447,32 @@ test('⚠ 「做完了 N 件」里每件只出现一次（不许重复记账）'
   assert.equal(Number(m?.[1]), names.length, `件数与列出来的名字个数对不上：${doneLine}`);
 });
 
+
+test('⚠ 趣玩AI 不许有步数上限（R15）：多次检查写内部循环', async () => {
+  // 反例就在这：`PLAYAI_MAX_STEPS = 52` 按"每件 8~9 拍"手算，后来给回读加了
+  // 4 次重试、每件多占 4 拍，预算没跟着改 ⇒ 步数中途见底 ⇒ **4 件做完了、一发没抽**，
+  // 日志末尾还印了句没头没尾的「回读还没翻位」。
+  //
+  // 一个自己发明的数把本来能做完的活砍掉，是最难查的一类故障：
+  // 日志上看不出是预算用完了，只看到"没成"。
+  const src = readFileSync(resolve(root, 'src/mcloud/tasks/playAi.ts'), 'utf8');
+  assert.equal(
+    /PLAYAI_MAX_STEPS|PLAYAI_ACT_MAX_STEPS/.test(src),
+    false,
+    '步数上限已删，不许再加回来',
+  );
+  // 内部循环必须靠真实终态退出，不能靠计数器
+  assert.equal(
+    /guard\s*<\s*\w+_MAX_STEPS/.test(src),
+    false,
+    '内部循环不许用步数计数器当终止条件',
+  );
+  // 调用方也不许给它传 maxSteps
+  const daily = readFileSync(resolve(root, 'src/mcloud/dailyRun.ts'), 'utf8');
+  const block = daily.slice(daily.indexOf('const r = await drain(playAiStep'));
+  assert.equal(
+    block.slice(0, 400).includes('maxSteps'),
+    false,
+    '趣玩AI 的 drain 不该带 maxSteps',
+  );
+});

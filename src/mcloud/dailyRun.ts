@@ -14,15 +14,15 @@ import {
   runExchangeStep,
   startExchange,
 } from './sessionExchange.ts';
-import { MATRIX_MARKETS, runAppTaskMatrix } from './tasks/appTaskMatrix.ts';
+import { runAppTaskMatrix } from './tasks/appTaskMatrix.ts';
 import { activeAppTaskFileId, appTaskFresh, runAppTaskStep, startAppTask } from './tasks/appTask.ts';
 import { appTaskStatusLines } from './tasks/appTaskStatus.ts';
 import { runShareClaim } from './tasks/shareClaim.ts';
 import { runMultiple } from './tasks/multiple.ts';
 import { runPrizes } from './tasks/prizes.ts';
-import { REDPACK_BUDGET, redpackStep } from './tasks/redpack.ts';
+import { redpackStep } from './tasks/redpack.ts';
 import { redpackDay, redpackSummary, takeRedpackLines } from './tasks/redpackState.ts';
-import { TOKENPK_BUDGET, tokenPkStep, tokenPkSummary } from './tasks/tokenPk.ts';
+import { tokenPkStep, tokenPkSummary } from './tasks/tokenPk.ts';
 import { takeTokenPkLines } from './tokenPkState.ts';
 import { runReceive } from './tasks/receive.ts';
 import { runRevival } from './tasks/revival.ts';
@@ -36,8 +36,8 @@ import { runCloudActs } from './tasks/cloudActs.ts';
 import { runWishCodes } from './tasks/wishCodes.ts';
 import { runMCloudDay } from './tasks/mcloudDay.ts';
 import { TASK_SWITCH_BY_ID, type TaskSwitchId, taskOn } from './tasks/taskSwitches.ts';
-import { PLAYAI_MAX_STEPS, activePlayAiFileId, playAiStep } from './tasks/playAi.ts';
-import { takePlayAiLines } from './playAiState.ts';
+import { activePlayAiFileId, playAiStep } from './tasks/playAi.ts';
+import { isPlayAiProcessNote, takePlayAiSummary } from './playAiState.ts';
 import { loadPlayAiSnapshot } from './playAiState.ts';
 
 /**
@@ -117,8 +117,14 @@ async function once(
  * 三种结局：做完了 / 攒够了不用做 / 没做成（带原因）。
  * 读数（模块数、任务数、可抽次数）不进结论 —— 那是快照的活。
  */
-export function playAiConclusion(r: { ok: boolean; note: string; idle?: boolean }): string {
+export function playAiConclusion(
+  r: { ok: boolean; note: string; idle?: boolean },
+  fromState = '',
+): string {
   if (!r.ok) return r.note;
+  // 过程句不能当结论（「回读还没翻位」既不是成功也不是失败，印成 info 让人无从下手）。
+  // 结论只能来自账本：做成几件、几件查不到。
+  if (isPlayAiProcessNote(r.note)) return fromState !== '' ? fromState : '跑完了';
   // 攒够次数这件事**已经在 `note` 里说过一遍**（debug），结论这行不再重复同一句话，
   // 只说结果：不用做。
   if (/攒够/.test(r.note)) return '不用做';
@@ -128,10 +134,13 @@ export function playAiConclusion(r: { ok: boolean; note: string; idle?: boolean 
   if (/抽了一次，没中|抽了 \d+ 发，都没中/.test(r.note)) return r.note;
   if (/判不出/.test(r.note)) return r.note;
   if (/做满/.test(r.note)) return '做满了，收工';
-  // 说清"发生了什么、接下来会怎样"，别用「上报」「认」这种内部黑话 ——
+  // 说清"发生了什么"，别用「上报」「认」这种内部黑话 ——
   // 用户不知道谁在认什么，也不知道要不要管。实情是：动作已经做了，
-  // 移动云盘那边还没把这个号标成完成（抓包里翻位要隔 68 秒，一趟只有 2 秒预算）。
-  if (/已上报/.test(r.note)) return '动作做了，移动云盘那边还没更新 —— 下次会再确认';
+  // 等满了 68 秒（实测上界）移动云盘那边仍未把这个号标成完成。
+  //
+  // **不留"下次再看"**：插件不保证会跑第二次，把结论押在下一次等于永远没有结论。
+  // 这一趟等到底、查不到就说查不到 —— 那也是结论。
+  if (/已上报/.test(r.note)) return '动作做了，等了 68 秒移动云盘仍未确认完成 —— 这次查不到';
   if (r.note === '') return '跑完了';
   // 其余形状（"做完了 N 件"这类）原样用 —— 它本身就是结论
   return r.note.replace(/[（(][^（()）]*个模块[^（()）]*[）)]\s*$/, '').replace(/ —— .*$/, '').trim();
@@ -297,7 +306,7 @@ export async function runDaily(
           return { ok: x.ok, note: x.note, idle: x.done };
         },
         deps,
-        { label: `换票（${PAGE_LABEL[page]}）`, maxSteps: 4 },
+        { label: `换票（${PAGE_LABEL[page]}）` },
       );
       push({ name: `换票（${PAGE_LABEL[page]}）`, ok: r.ok, note: r.note, idle: r.idle });
     } else {
@@ -342,7 +351,6 @@ export async function runDaily(
       await (async () => {
         const r = await drain(runExpansionStep, deps, {
           label: '任务拓展',
-          maxSteps: 12,
           onStep: (note) => opts.onNote?.(`任务拓展：${note}`),
         });
         return { name: '任务拓展', ok: r.ok, note: r.note, idle: r.idle };
@@ -351,22 +359,18 @@ export async function runDaily(
   }
 
   // ④ App 任务：先读矩阵（只读），再做（写，且 `task/click` **不可回滚**）
-  // 注意：矩阵是**轮着读**的：一次调用只读一个市场（`MATRIX_MARKETS` 两个）。
-  // 旧的靠「每 15 分钟一跳」在几个小时内把一轮读满 —— 而一轮没读满时，
-  // 待办列表是**不全**的，App 任务就会漏做。
-  // 所以这里 drain **整一轮**：两发，很便宜，而且读完就是完整读数。
+  // 矩阵一步读完所有市场（遍历在 `runAppTaskMatrix` 内部）。一轮没读满时待办列表
+  // 是**不全**的，App 任务就会漏做 —— 所以这里要整一轮，而"整一轮"是那个函数
+  // 自己的职责，不是靠 drain 走几拍。
   const appSel = selected('appTask');
   if (!appSel.run) {
     push({ name: 'App 任务', ok: true, note: appSel.skipNote ?? '', idle: true, skipped: true });
   } else {
   push(
     await (async () => {
-      const r = await drain(runAppTaskMatrix, deps, {
-        label: 'App 任务矩阵',
-        maxSteps: MATRIX_MARKETS.length,
-      });
-      // 它不报 idle（每读一个市场都是"有事做"），所以 drain 会正好跑满 maxSteps。
-      // 但对界面来说它是**只读**，不是本次运行做成了什么 ⇒ 运行记录里标 idle。
+      // 一步读完全部市场（遍历在 `runAppTaskMatrix` 内部，见 R15），这里不给步数上限。
+      const r = await drain(runAppTaskMatrix, deps, { label: 'App 任务矩阵' });
+      // 对界面来说它是**只读**，不是本次运行做成了什么 ⇒ 运行记录里标 idle。
       return { name: 'App 任务矩阵（只看）', ok: r.ok, note: r.note, idle: true };
     })(),
   );
@@ -385,7 +389,6 @@ export async function runDaily(
       // 现在逐条失败**不再中止**，
       // 十来条各自 2~6 步 ⇒ 20 步会在半路截断（截断不报错，下一次接着走，
       // 但界面显示的是"本次运行只做了一半"）。现在没有时间闸，只受步数上限约束。
-      maxSteps: 40,
       // 注意：60 秒是**没有任务间间隔**时的数。现在每条之间随机隔 0.5–2 秒
       // （`gapMs`，十几条就是 10–25 秒）⇒ 预算必须跟着放宽，否则会被硬闸截在半路
       // （截断不报错，界面显示的是"本次运行只做了一半"）。
@@ -425,7 +428,7 @@ export async function runDaily(
   // ④.5 红包派对（移动云手机的活动站）—— 另一台主机、**另一套凭据**。
   //
   // 放在 App 任务之后、消息推送之前：参照实现也是这个相对位置，而且它之后
-  // 还有五步要跑（该协议族的步数上限见 `REDPACK_BUDGET`）。
+  // 还有五步要跑。
   //
   // 注意：该协议族的成败判据**不在 `drain` 的 `note` 上**：一条任务一行，那些行由任务层
   // 写进台账（`redpackState.takeRedpackLines`），这里取出来交给日志与运行记录。
@@ -438,7 +441,6 @@ export async function runDaily(
   } else {
     const r = await drain(redpackStep, deps, {
       label: '红包派对',
-      maxSteps: REDPACK_BUDGET.maxSteps,
       // 「进行中: X」这种内部进度走 debug（逐行的用户读数是上面那条通道）
       onStep: (note) => opts.onNote?.(`红包派对：${note}`),
     });
@@ -475,7 +477,6 @@ export async function runDaily(
   } else {
     const r = await drain(tokenPkStep, deps, {
       label: '算力大作战',
-      maxSteps: TOKENPK_BUDGET.maxSteps,
       // 「已登记 X —— 下一步 Y」这种内部进度走 debug；用户读数是下面那些逐行
       onStep: (note) => opts.onNote?.(`算力大作战：${note}`),
     });
@@ -511,7 +512,6 @@ export async function runDaily(
     // 每步都带一遍只会把日志刷满。
     const r = await drain(playAiStep, depsForced, {
       label: '趣玩AI',
-      maxSteps: PLAYAI_MAX_STEPS,
       onStep: (note) => opts.onNote?.(`趣玩AI：${playAiStepLine(note)}`),
     });
     // 小结用**读数那一句**（`drain` 会把超过 40 字的原始文本折成一句，该协议族的结论是几个计数）。
@@ -523,13 +523,18 @@ export async function runDaily(
     // 读数（`4 个模块 · 24 件任务 · 12 件已完成 …`）是排查用的，不是结论 ——
     // 它一行能占满屏，而用户要的是"成了没有"。读数仍然落快照、界面能看。
     // 口径照参考实现：`网盘签到成功` / `本月复活奖励已领取，跳过`，一句到底。
+    //
+    // 结论与逐行账**同源**（都来自账本）：`drain` 最后那句 `note` 可能停在
+    // 中间过程上（「回读还没翻位」），拿它当结论会印出一行没头没尾的 info。
+    const summary = takePlayAiSummary(deps.store, deps.nowIso);
     push({
       name: '趣玩AI',
       ok: r.ok,
-      note: playAiConclusion(r),
+      note: playAiConclusion(r, summary.conclusion),
       idle: true,
-      pending: r.ok && /已上报/.test(r.note) ? true : undefined,
-      lines: takePlayAiLines(deps.store, deps.nowIso),
+      // `pending`：有「查不到」的件时标上（不是失败，也不该染红整趟）
+      pending: r.ok && summary.conclusion.includes('查不到') ? true : undefined,
+      lines: summary.lines,
     });
   }
 
@@ -553,7 +558,6 @@ export async function runDaily(
       label: name,
       // 注意：领取这一类是"队列里一条一个请求"：**队列空了就停**（`more`），
       // 而不是靠步数上限兜 —— 靠上限兜的表现是"刚好领完"也被说成"没做完"。
-      maxSteps: 24,
       // 跑到 45 秒被截，而后面那一步的"剩余预算"早已过 ⇒ 0 步（时间闸已删，见 F-137），
       // 这一天剩下的 AI豆 一颗都没领。150 秒 = 前面全跑满也还能领。
       // 注意：这一条 drain 的"一步"**就是一个独立条目**（队列里一条一个请求）⇒

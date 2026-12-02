@@ -89,7 +89,7 @@ export async function exchangeOnce(deps: TokenGateDeps, recipe: SessionRecipe): 
       return { ok: x.ok, note: x.note, idle: x.done };
     },
     taskDeps,
-    { label: `换票（${recipe}）`, maxSteps: 4 },
+    { label: `换票（${recipe}）` },
   );
   return { ok: r.ok && jwtFresh(deps.store, Date.now(), recipe), note: r.note };
 }

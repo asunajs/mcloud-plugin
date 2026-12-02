@@ -51,18 +51,32 @@ import { waitGap, type TaskDeps, type TaskOutcome } from './mcloud/tasks/base.ts
  * 返回的是 `ok: true`，于是整趟会被判成功、落「今天已完成」的标记，
  * 回查**再也**不会发生。签到等于没确认。
  * （这个 bug 是重写时差点漏掉的：老的「一次一步 + 每 15 分钟」结构恰好绕开了它。）
- * # 唯一的护栏：`maxSteps`
- * 状态机可能因为上游一直给新待办而**永不**停。走满 `maxSteps` 时：
- * · 调用方给了 `more()` 且它仍说"还有" ⇒ `ok: false`（**没走完就是没走完**，
- * 不冒充成功；点「现在跑一次」可以接着走）
- * · 否则（没有 `more` 判据）⇒ `ok: true`，用最后一步自己的原始文本收尾
+ * # 为什么**没有**步数上限（R15）
+ *
+ * 这里曾经有一道 `maxSteps`：走满就停。它砍掉的是**本来能做完的活**，而且现场
+ * 看不出来 —— 日志上只有"没成"，没有"步数用完了"。
+ *
+ * 反例：`PLAYAI_MAX_STEPS = 52` 按"每件 8~9 拍"手算，后来给回读加了 4 次重试、
+ * 每件多占 4 拍，预算没跟着改 ⇒ **4 件任务做完了、一发奖没抽**。
+ *
+ * 现在口径：**一步就是一件事**，需要多次检查就在这一步之内循环到底
+ * （回读等服务端翻位、轮询生成结果、动作链的多段）。每步的循环都有真实终止条件
+ * （拿到终态 / 上游明说失败 / 有上游依据的等待额度用完）。
+ * 运行时长由**面板的执行预算**（`budget_ms`）管 —— 那是外部的、用户看得见的。
+ *
+ * 调用方仍可传 `maxSteps`（例如"这一步就是遍历 N 个市场"，N 是真实的迭代数）；
+ * 不传就一直跑到终态。
  */
 export async function drain(
   step: (d: TaskDeps) => TaskOutcome | Promise<TaskOutcome>,
   deps: TaskDeps,
   opts: {
     label: string;
-    maxSteps: number;
+    /**
+     * 最多走几步。**只在"步数就是真实迭代次数"时给**（例如遍历 N 个市场）；
+     * 拿它当"防止跑太久"的护栏是禁止的（见文件头 R15）。
+     */
+    maxSteps?: number | undefined;
     /**
      * 「状态里还有没做完的段吗」。给了就在每轮**开头**判（除外 ——
      * 总得先跑一次才知道要干嘛）。没给就只认 `idle` / `skipped`。
@@ -91,7 +105,7 @@ export async function drain(
   /** 上一次真正回调出去的 note（连续重复的就不再刷屏）。 */
   let lastShown: string | undefined;
 
-  for (let i = 0; i < opts.maxSteps; i++) {
+  for (let i = 0; opts.maxSteps === undefined || i < opts.maxSteps; i++) {
     if (i > 0 && opts.gap === true) waitGap(deps);
     if (i > 0 && opts.more && !(await opts.more())) {
       return {

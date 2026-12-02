@@ -99,15 +99,6 @@ import type { RedpackQueueItem, RedpackState } from './redpackState.ts';
 import { taskGate, taskOn } from './taskSwitches.ts';
 
 /**
- * 整趟的调度上限（`dailyRun` 那边用）。
- * 注意：这里**只有步数上限**：插件不设内部时间限制，
- * 红包之后还有领取、清理、今日云朵。给该协议族 90 秒的
- * 表现是"红包跑爽了，后面的步骤全没跑"。当时靠 sharedDeadline 挡，现在不再设时间闸。
- * 参照实现整趟验证 3.7 秒，所以 60 秒不是将就，是宽松。
- */
-export const REDPACK_BUDGET = { maxSteps: 90 };
-
-/**
  * 开没开（**默认开**）。
  * 参照实现的账号默认值就是 `红包派对.开启 = true` ⇒ "没写过这一格"必须是开着。
  * 自造一道默认关的闸，等于偷偷把该协议族停掉，而日志里一句都不说。

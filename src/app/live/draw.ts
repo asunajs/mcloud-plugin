@@ -34,7 +34,6 @@ export async function drawOnce(
     // 注意：必须带 `more()`（F-137 立的规矩）：走满步数而轮次没走完 ⇒ 如实 `ok:false`，
     // 不冒充成功。没有它的话，口令一多就在半路被掐却报"都成了"；停在哪一步
     // 还决定后续运行拿什么当基准 —— 算出来的"进账"是废的（findings F-145）。
-    maxSteps: 24,
     more: () => {
       const s = loadDrawState(deps.store);
       return s !== null && s.step !== 'done';

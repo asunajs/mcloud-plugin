@@ -84,7 +84,8 @@ import type { TaskDeps, TaskOutcome } from './base.ts';
  * · 每件之间**不等**：`register → act → verify` 本身就是十来发请求，
  * 再叠一层等待只会把预算吃光（面板的执行预算是外部的，见 `drain` 文件头）；
  * · 做过的任务记在 `tried`（`(moduleId|taskId) → 时刻`）里，**同一趟不会再挑**；
- * · 真正兜底的是 `drain` 的 `PLAYAI_MAX_STEPS`：步数走满就如实说"没走完"。
+ * · **没有步数上限**（R15）：一步就是一件事，内部请求在一步之内循环到底；
+ *   运行时长归面板的执行预算。
  * 动作链本身失败（换票/登录/对话没成）时**立刻收工**：那种情况下再挑一件也一样做不成，
  * 继续撞只会把同一段错误刷 N 遍。
  */
@@ -126,18 +127,21 @@ export function playAiDrawGapMs(rand: () => number = Math.random): number {
 }
 
 /**
- * 该协议族一趟最多推几步（`drain` 的 `maxSteps`）。
- * 账（**按"做满 `PLAYAI_TASKS_PER_RUN` 件"算**，一件的链是）：
- * `list` 1 + `register` 1 + **相机链 5**（换票 → 邮箱登录 → 拿鉴权 → 识图 → 对话）
- * + `verify` 1（+ 没翻位时再读 1）= **8~9 步**。
- * · 5 件（最坏每件 9 步）：45 步
- * · 抽奖：1 步
- * ⇒ **给到 52**，够 5 件满链（45 步）+ 余量。
- * 注意：这个数**跟着 `PLAYAI_TASKS_PER_RUN` 一起改**：改大件数忘了改这里，表现是
- * `drain` 报「走到第 N 步就停了」—— 那是**假失败**（事情在推进，只是本次运行没走完），
- * 而用户看到的是"该协议族没成"。两个常量挨着放就是为了让人看见这件事。
+ * 做完任务后回读几次算"这次查不到"。
+ *
+ * 服务端翻位是**事后异步**的：抓包里做完任务到 `isComplete` 翻位隔了 **68 秒**。
+ * 所以回读一次就下结论必然错 —— 要么误判成功，要么把问题推给"下次"（而插件不保证
+ * 会跑第二次）。
+ *
+ * 取 `PLAYAI_VERIFY_GAP_MS × PLAYAI_VERIFY_TRIES` ≈ 68 秒，正贴着抓包那个数
+ * （4 × 17s）。额度用完仍未翻位时**当场**给结论（「这次查不到」），
+ * 不留"下次再确认" —— 插件不保证会跑第二次。
+ *
+ * 节奏取 17 秒而不是 6 秒：回读本身要发请求，太密就是拿请求量换时间；
+ * 而 68 秒是**实测的上界**，不是平均，等够它就不会把"其实成了"判成"没成"。
  */
-export const PLAYAI_MAX_STEPS = 52;
+export const PLAYAI_VERIFY_GAP_MS = 17_000;
+export const PLAYAI_VERIFY_TRIES = 4;
 
 /**
  * 趣玩AI 的任务 → 动作层认识的那把钥匙。
@@ -577,7 +581,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         if (shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
           st.phase = 'draw';
           save(deps, st);
-          return { ok: true, note: `没有要做的任务，但还有次数 —— 去抽一次（${line}）` };
+          return { ok: true, note: `没有要做的任务（${line}）` };
         }
         st.phase = 'done';
         save(deps, st);
@@ -637,7 +641,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         // 转写是"提交完成口、服务端事后翻位"，跟动作链那种"动作没成就不用等"不是一回事。
         // 验证：转写提交后回读确实要等一下才翻（抓包里页面版隔了几十秒）。
         save(deps, st);
-        return { ok: true, note: `「${t.name}」完成口已提交 —— 回读看服务端认不认` };
+        return { ok: true, note: `「${t.name}」完成口已提交` };
       }
       // 上报成功之后，照实拍换一枚**工具站**的票再去做。
       // 浏览器在这一步之后就是拿这枚票打开 `yun.139.com/aiTools/…` 真正干活的；
@@ -661,7 +665,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         data: { aiTask: String(t.taskId) },
       };
       save(deps, st);
-      return { ok: true, note: `「${t.name}」已上报 —— 下一步去做那件事` };
+      return { ok: true, note: `「${t.name}」已登记` };
     }
 
     // ③ 真的做一遍（复用算力族的动作层）
@@ -674,12 +678,22 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       }
       // 动作层要的那份会话形状（与算力族同一个 `PkSession`）
       const attempt = st.attempt as Parameters<typeof stepAction>[2];
-      const r = await stepAction(deps, { jwt: s.jwt, cookie: s.cookie, userAgent: s.userAgent }, attempt);
-      st.attempt = attempt;
-      if (!r.finished) {
-        save(deps, st);
-        return { ok: true, note: r.note };
+      const pk = { jwt: s.jwt, cookie: s.cookie, userAgent: s.userAgent };
+      // 动作链在**这一步里**跑完，不再一拍走一小步。
+      //
+      // 为什么：`drain` 的 `maxSteps` 是**保险丝**，不是进度条。让每个内部小步
+      // （换 SSO → 登录邮箱 → 拿鉴权 → 对话、生成后轮询 12 次）各占一拍，
+      // 一件任务就能吃掉十几步 —— 几件下来步数见底，**抽奖那一段永远走不到**
+      // （故障现场：4 件做完了，一发没抽）。
+      //
+      // 内部小步的进度不丢：`attempt.step` 一直记着走到哪；失败时 `r.note` 带出原因。
+      // 循环到 `finished` 为止 —— 那是动作层自己的终态（成功或失败），
+      // 不另设步数上限（R15）。真转不停，面板的执行预算会掐掉这一趟。
+      let r = await stepAction(deps, pk, attempt);
+      while (!r.finished) {
+        r = await stepAction(deps, pk, attempt);
       }
+      st.attempt = attempt;
       st.attempt = undefined;
       st.actOk = r.ok;
       st.phase = 'verify';
@@ -687,7 +701,9 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       // 判据只有回读。失败那一句进 `lines`（运行记录里看得到），不吞掉。
       if (!r.ok) st.lines = [...(st.lines ?? []), `做「${t.name}」那一步没成：${r.note}`];
       save(deps, st);
-      return { ok: true, note: `${r.note} —— 回读看服务端认不认` };
+      // 只报动作本身的结果。**不挂"回读看服务端认不认"** —— 那是把结论推给下一步，
+      // 而 `verify` 就在下一拍、当场就给结论（成功 / 没成 / 这次查不到）。
+      return { ok: true, note: r.note };
     }
 
     // ④ 回读：**唯一**的完成判据
@@ -711,11 +727,32 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         st.backLogged = true;
         save(deps, st);
       }
-      const got = await readModules(deps.transport, s, deps.baseUrl);
+      let got = await readModules(deps.transport, s, deps.baseUrl);
       if (!got.ok) {
         st.phase = 'done';
         save(deps, st);
         return { ok: false, note: `回读没成：${got.error}` };
+      }
+      // 没翻位就在**这一步里**等+重读，直到翻位或额度用完（同动作链的理由：
+      // 一拍一小步会把 `maxSteps` 吃光，抽奖那段就走不到了）。
+      //
+      // 服务端翻位是事后异步的 —— 抓包里隔 68 秒；`PLAYAI_VERIFY_GAP_MS ×
+      // PLAYAI_VERIFY_TRIES` ≈ 68 秒正是照它定的。
+      {
+        const target = st.target;
+        const flipped = (mods: readonly PlayAiModule[]): boolean =>
+          mods
+            .flatMap((m) => m.tasks)
+            .find((x) => x.id === target?.taskId && x.moduleId === target?.moduleId)?.isComplete === true;
+        if (!flipped(got.modules) && st.actOk !== false) {
+          for (let i = 0; i < PLAYAI_VERIFY_TRIES; i += 1) {
+            waitMs(deps, PLAYAI_VERIFY_GAP_MS);
+            const again = await readModules(deps.transport, s, deps.baseUrl);
+            if (!again.ok) break;
+            got = again;
+            if (flipped(again.modules)) break;
+          }
+        }
       }
       const line = snapshot(deps, got.modules, true, '');
       st.modules = got.modules;
@@ -753,31 +790,19 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
           save(deps, st);
           const gotNow = pageModule(got.modules)?.todayGetLotteryCount ?? null;
           const prog = gotNow !== null ? `今天 ${gotNow}/${PLAYAI_TARGET_DRAWS} 次` : `${doneCount} 件`;
-          return { ok: true, note: `「${t.name}」做完了（${prog}）—— 接着做下一件` };
+          return { ok: true, note: `「${t.name}」做完了（${prog}）` };
         }
         if (shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
           st.phase = 'draw';
           save(deps, st);
-          return { ok: true, note: `「${t.name}」做完了 —— 还有次数，去抽一次` };
+          return { ok: true, note: `「${t.name}」做完了` };
         }
         st.phase = 'done';
         save(deps, st);
         return { ok: true, idle: true, note: `「${t.name}」做完了 —— ${line}` };
       }
-      // 没翻位：**再读一次**再下结论。
-      // 注意：服务端翻位是**事后**的（抓包里隔了 68 秒），刚聊完就回读很容易读到"还没翻"。
-      // 只多读一次、等 3 秒 —— 不无限重试；仍未确认时由后续运行再验证。
-      // 注意：只有**动作成了**才值得等：动作没成（换票/登录/对话失败）时，服务端不会因为
-      // 等 3 秒就翻位 —— 那 3 秒是白等的，还占着面板的执行位。
-      const tries = st.verifyTries ?? 0;
-      if (st.actOk !== false && tries < 1) {
-        st.verifyTries = tries + 1;
-        save(deps, st);
-        waitMs(deps, 3000);
-        return { ok: true, note: `「${t.name}」回读还没翻位 —— 等一会儿再读一次` };
-      }
-      // 两次都没翻位：**如实说**。这不是失败（插件该做的都做了），也不是成功（服务端没认）
-      // 同样不写 `lines`：这是过程。末尾汇总里算作"没认"的件数。
+      // 等到额度用完仍未翻位：**当场结论**。这不是失败（插件该做的都做了），
+      // 也不是成功（服务端没认），而是"这次查不到"。
       st.pendingNames = [...(st.pendingNames ?? []), t.name];
       // 注意：**这一件没翻位，不代表别的也做不成** —— 接着挑下一件（真号故障现场：
       // 挑中「扫描文档」回读没翻位，整趟就收工了，而后面「AI云笔记」「AI录音转写」
@@ -791,17 +816,17 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         st.actOk = undefined;
         st.attempt = undefined;
         save(deps, st);
-        return { ok: true, pending: true, note: `「${t.name}」已上报，服务端还没认 —— 接着做下一件` };
+        return { ok: true, pending: true, note: `「${t.name}」做了，等了 68 秒仍未确认完成` };
       }
       // 没有下一件了：要是前面做成过、次数也在，抽奖照样给机会
       if ((st.doneCount ?? 0) > 0 && shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
         st.phase = 'draw';
         save(deps, st);
-        return { ok: true, pending: true, note: `「${t.name}」已上报，服务端还没认 —— 但前面做成的还有次数，去抽一次` };
+        return { ok: true, pending: true, note: `「${t.name}」做了，等了 68 秒仍未确认完成` };
       }
       st.phase = 'done';
       save(deps, st);
-      return { ok: true, pending: true, idle: true, note: `「${t.name}」已上报，服务端还没认 —— ${line}` };
+      return { ok: true, pending: true, idle: true, note: `「${t.name}」做了，等了 68 秒仍未确认完成 —— 这次查不到 —— ${line}` };
     }
 
     // ⑤ 抽一发（**写**：花次数）。只在"开了代抽 + 今天还有次数"时才走到这里

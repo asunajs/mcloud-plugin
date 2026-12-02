@@ -387,7 +387,6 @@ export async function runExchange(
       startOrder(deps, plan);
       const a = await drain(runOrderStep, { ...deps, waitBudgetMs }, {
         label: '兑换',
-        maxSteps: 8,
         // 停在 `order` 之前 —— 下单那一枪留给阶段 B（那时才压整点）
         more: () => currentStep(deps.store) !== 'order' && currentStep(deps.store) !== null,
       });
@@ -416,7 +415,6 @@ export async function runExchange(
     }
     const one = await drain(runOrderStep, { ...deps, waitBudgetMs }, {
       label: '兑换',
-      maxSteps: 10,
       // 注意：干跑：停在 `order` **之前** —— 一枪都不发
       ...(opts.dryRun
         ? { more: () => currentStep(deps.store) !== 'order' && currentStep(deps.store) !== null }
