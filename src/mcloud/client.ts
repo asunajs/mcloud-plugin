@@ -127,7 +127,7 @@ export async function callOnce(transport: Transport, req: BuiltRequest): Promise
   try {
     res = await transport(req);
   } catch (e) {
-    return fail(`请求失败：${e instanceof Error ? e.message : String(e)}`);
+    return fail(`请求没发出去：${e instanceof Error ? e.message : String(e)}`);
   }
 
   // 注意：宿主失败时返回的是 `{"error": "…"}`，**没有 body** —— 先认形状再取字段。
@@ -238,7 +238,7 @@ export async function callRawText(transport: Transport, req: BuiltRequest): Prom
   try {
     res = await transport(req);
   } catch (e) {
-    return fail(`请求失败：${e instanceof Error ? e.message : String(e)}`);
+    return fail(`请求没发出去：${e instanceof Error ? e.message : String(e)}`);
   }
   const tookMs = Date.now() - t0;
 

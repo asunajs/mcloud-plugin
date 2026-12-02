@@ -275,7 +275,7 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
           deps,
           sliderPuzzleRequest(c, newTid(), sliderPuzzleBody(s.phone), loadLoginBase(deps.store)),
         );
-        if (r.env === null) return json(502, { error: `取滑块失败：${r.error}` });
+        if (r.env === null) return json(502, { error: `取滑块：${r.error}` });
         if (!isSuccessCode(r.env.code)) {
           return json(200, { ok: false, note: `取滑块：${r.env.message || `code=${r.env.code}`}` });
         }
@@ -699,7 +699,7 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
           return json(400, { error: `这个号（${found.label || found.id}）还没有原生凭据 —— 先在「账号」页登录` });
         }
         const res = await callRawText(deps.transport, specTokenRequest(PLAY_AI_RECIPE, auth, loadBaseUrl(deps.store)));
-        if (!res.ok) return json(502, { error: `换口令失败：${res.error ?? '未知失败'}` });
+        if (!res.ok) return json(502, { error: `换口令：${res.error ?? '未知失败'}` });
         const p = parseSsoToken(res.text);
         if (!p.ok || p.value === undefined) return json(502, { error: p.error });
         // URL 拼装与换票链的 referer **同一处**（`pageUrl`），不另造第二份拼接。

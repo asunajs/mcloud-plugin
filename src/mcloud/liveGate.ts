@@ -140,7 +140,7 @@ export function cmliveLine(env: CmliveEnvelope): string {
 /** 取 `object`（必须是对象，否则如实报错）。 */
 function objectOf(env: CmliveEnvelope, what: string): Parsed<Record<string, unknown>> {
   if (!cmliveOk(env)) {
-    return { ok: false, error: `${what}失败：${cmliveLine(env)}` };
+    return { ok: false, error: `${what}：${cmliveLine(env)}` };
   }
   const o = env.object;
   if (o === null || typeof o !== 'object' || Array.isArray(o)) {
@@ -216,7 +216,7 @@ export function cmpassLoginRequest(ssoToken: string, base?: string | undefined):
  * —— 上游改形状时那种解析器不会响。
  */
 export function parseCmpassLogin(env: CmliveEnvelope): Parsed<string> {
-  if (!cmliveOk(env)) return { ok: false, error: `直播侧登录失败：${cmliveLine(env)}` };
+  if (!cmliveOk(env)) return { ok: false, error: `直播侧登录：${cmliveLine(env)}` };
   const raw = env.object;
   if (typeof raw !== 'string' || raw === '') {
     return {

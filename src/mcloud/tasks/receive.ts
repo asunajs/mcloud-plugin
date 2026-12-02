@@ -201,7 +201,7 @@ export async function runReceive(deps: TaskDeps): Promise<TaskOutcome> {
   // ① 队列空 → 去问一下清单（这一步**只读**，不领东西）
   if (queue.length === 0) {
     const info = await fetchInfoV3({ store: deps.store, transport: deps.transport, baseUrl: deps.baseUrl });
-    if (!info.ok) return { ok: false, note: `查询待领清单失败：${info.error}` };
+    if (!info.ok) return { ok: false, note: `查询待领清单：${info.error}` };
     if (info.info.receiveList.length === 0) {
       return { ok: true, skipped: true, note: '无待领取的云朵' };
     }

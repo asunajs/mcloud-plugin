@@ -176,14 +176,14 @@ async function handshake(deps: TaskDeps, st: GateState, base: string | undefined
   }
 
   const r2 = await callRawText(deps.transport, cmpassLoginRequest(sso.value, base));
-  if (!r2.ok) return stepFail(deps, TASK, `② 换门户票失败：${r2.error ?? '未知失败'}`);
+  if (!r2.ok) return stepFail(deps, TASK, `② 换门户票：${r2.error ?? '未知失败'}`);
   const env = parseCmlive(r2.text);
   if (!env.ok || env.value === undefined) {
-    return stepFail(deps, TASK, `② 换门户票失败：${env.error ?? '响应解不出来'}`);
+    return stepFail(deps, TASK, `② 换门户票：${env.error ?? '响应解不出来'}`);
   }
   const jwt = parseCmpassLogin(env.value);
   if (!jwt.ok || jwt.value === undefined) {
-    return stepFail(deps, TASK, `② 换门户票失败：${jwt.error ?? '响应里没有票'}`);
+    return stepFail(deps, TASK, `② 换门户票：${jwt.error ?? '响应里没有票'}`);
   }
 
   st.jwt = jwt.value;

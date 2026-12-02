@@ -431,7 +431,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
     });
     const res = await callRawText(deps.transport, req);
     if (!res.ok) {
-      save(deps, { ...st, step: 'recheck', snapError: `建快照失败：${res.error ?? '未知失败'}` });
+      save(deps, { ...st, step: 'recheck', snapError: `建快照：${res.error ?? '未知失败'}` });
       return { ok: true, note: `${label}：${res.error ?? '请求没发出去'} —— 照实记下，继续复查` };
     }
     const parsed = parseSnapshotCreate(res.text);
@@ -524,7 +524,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     const res = await callRawText(deps.transport, trashRequest([fileId]));
     // 注意：清失败**不推进游标**：文件还在网盘里，后续运行要接着清（链尾那一枪也还留着它）。
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}（文件先留着，过一会儿点「现在跑一次」再清）` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}（文件先留着，过一会儿点「现在跑一次」再清）` };
     const parsed = parseTrashResult(res.text);
     if (!parsed.ok) return { ok: false, note: `${label}：${parsed.why}（文件先留着，过一会儿点「现在跑一次」再清）` };
     // 确认删掉了才从兜底名单里注销；否则留给链尾那一枪重试。
@@ -542,7 +542,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
 
   if (st.step === 'read' || st.step === 'recheck') {
     const res = await callRawText(deps.transport, signedGet(deps, '/ycloud/signin/page/taskExpansion'));
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     let read: ExpandRead;
     try {
       read = parseExpand(digResult(res.text));

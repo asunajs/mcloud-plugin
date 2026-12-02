@@ -25,7 +25,7 @@ export async function runMultiple(deps: TaskDeps): Promise<TaskOutcome> {
   }
 
   const info = await fetchInfoV3({ store: deps.store, transport: deps.transport, baseUrl: deps.baseUrl });
-  if (!info.ok) return { ok: false, note: `查询状态失败：${info.error}` };
+  if (!info.ok) return { ok: false, note: `查询状态：${info.error}` };
 
   const { curMonthBackup, curMonthBackupSignAccept } = info.info;
   if (!curMonthBackup) {

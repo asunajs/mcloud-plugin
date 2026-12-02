@@ -353,7 +353,7 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         try {
           report = applyLegacyImport(deps.store, plan, deps.now());
         } catch (e) {
-          return json(500, { error: `导入失败：${e instanceof Error ? e.message : String(e)}` });
+          return json(500, { error: `导入：${e instanceof Error ? e.message : String(e)}` });
         }
         deps.log(
           `导入旧配置：${report.accounts} 个账号、${report.settings.length} 格设置`

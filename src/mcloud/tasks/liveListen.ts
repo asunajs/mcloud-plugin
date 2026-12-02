@@ -522,14 +522,14 @@ async function handshakeStep(deps: ListenDeps, st: ListenState): Promise<TaskOut
   }
 
   const r2 = await callRawText(deps.transport, cmpassLoginRequest(sso.value, base));
-  if (!r2.ok) return stepFail(deps, st, `② 换门户票失败：${r2.error ?? '未知失败'}`);
+  if (!r2.ok) return stepFail(deps, st, `② 换门户票：${r2.error ?? '未知失败'}`);
   const env = parseCmlive(r2.text);
   if (!env.ok || env.value === undefined) {
-    return stepFail(deps, st, `② 换门户票失败：${env.error ?? '响应解不出来'}`);
+    return stepFail(deps, st, `② 换门户票：${env.error ?? '响应解不出来'}`);
   }
   const jwt = parseCmpassLogin(env.value);
   if (!jwt.ok || jwt.value === undefined) {
-    return stepFail(deps, st, `② 换门户票失败：${jwt.error ?? '响应里没有票'}`);
+    return stepFail(deps, st, `② 换门户票：${jwt.error ?? '响应里没有票'}`);
   }
 
   st.jwt = jwt.value;
@@ -637,10 +637,10 @@ async function userTokenStep(deps: ListenDeps, st: ListenState): Promise<TaskOut
   const jwt = st.jwt ?? '';
   if (jwt === '') return stepFail(deps, st, '③ 没有票（上一拍的门户票不在）');
   const r = await callRawText(deps.transport, userTokenRequest(jwt, base));
-  if (!r.ok) return stepFail(deps, st, `③ 取 WS 凭据失败：${r.error ?? '未知失败'}`);
+  if (!r.ok) return stepFail(deps, st, `③ 取 WS 凭据：${r.error ?? '未知失败'}`);
   const parsed = parseUserToken(r.text);
   if (!parsed.ok || parsed.value === undefined) {
-    return stepFail(deps, st, `③ 取 WS 凭据失败：${parsed.error ?? '响应里没有 access_token'}`);
+    return stepFail(deps, st, `③ 取 WS 凭据：${parsed.error ?? '响应里没有 access_token'}`);
   }
   st.accessToken = parsed.value.accessToken;
   st.step = 'roomBeat';
@@ -704,9 +704,9 @@ async function applyStep(deps: ListenDeps, st: ListenState, nowMs: number): Prom
     base: loadImBase(deps.store),
   });
   const r = await callRawText(deps.transport, req);
-  if (!r.ok) return stepFail(deps, st, `⑤ 进房间失败：${r.error ?? '未知失败'}`);
+  if (!r.ok) return stepFail(deps, st, `⑤ 进房间：${r.error ?? '未知失败'}`);
   const out = parseApplyRoom(r.text);
-  if (!out.ok) return stepFail(deps, st, `⑤ 进房间失败：${out.error}`);
+  if (!out.ok) return stepFail(deps, st, `⑤ 进房间：${out.error}`);
   st.applied = true;
   st.step = 'open';
   persist(deps, st);

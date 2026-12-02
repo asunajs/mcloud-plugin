@@ -241,7 +241,7 @@ export async function autoDrawRedFlower(rt: Runtime): Promise<void> {
     const printed = printDraw(deps, before, log);
     // 口令没变、此前已跑完 ⇒ 没有新结果可打，就把状态机那句「已跑完」说出来。
     if (!printed) log.info(r.note);
-    if (!r.ok) log.error(`领取失败：${r.note}`);
+    if (!r.ok) log.error(`领取：${r.note}`);
   }
 }
 
@@ -276,7 +276,7 @@ export async function drawRedFlower(rt: Runtime, codes: string[]): Promise<void>
     // 照 mcloud-sign：读余额失败就是「获取用户信息失败」，别拿内部步骤名糊上去。
     if (!r.ok) {
       const st = loadDrawState(deps.store);
-      log.error(st?.balanceBefore === undefined ? '获取用户信息失败' : `领取失败：${r.note}`);
+      log.error(st?.balanceBefore === undefined ? '获取用户信息失败' : `领取：${r.note}`);
     }
   }
 }

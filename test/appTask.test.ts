@@ -1079,9 +1079,9 @@ test('434 分享：建外链失败**不能静默**（要记进 failed，复查�
     if (out.idle) break;
   }
   const all = notes.join('\n');
-  assert.match(all, /分享 #434 ：建外链失败/, `失败要说出原因：${all.slice(-300)}`);
+  assert.match(all, /分享 #434 ：建外链：HTTP 500/, `要说出原因：${all.slice(-300)}`);
   // 复查那一步要**点名**（只有矩阵回 FINISH 才算成功）
-  assert.match(all, /没做成（#434 建外链失败/, `复查要带上这条：${all.slice(-400)}`);
+  assert.match(all, /没做成（#434 建外链：HTTP 500/, `复查要带上这条：${all.slice(-400)}`);
   // 而且该测试要如实报"没成"（`ok:false`），别只是 note
   const settle = notes.find((n) => n.includes('复查完成')) ?? '';
   assert.ok(settle !== '', '要有复查那一步');

@@ -409,7 +409,7 @@ export async function runExchangeStep(
   // ② 取服务端时间戳
   if (st.step === 'timestamp') {
     const res = await callRawText(deps.transport, timestampRequest(rp, st.referer ?? '', deps.baseUrl));
-    if (!res.ok) return failStep(deps, st, `② 取时间戳失败：${res.error ?? '未知失败'}`);
+    if (!res.ok) return failStep(deps, st, `② 取时间戳：${res.error ?? '未知失败'}`);
     const p = parseServerTimestamp(res.text);
     if (!p.ok || p.value === undefined) return failStep(deps, st, `② ${p.error}`);
     // 存进 ssoToken 旁边的临时位：下一步的签名要用它

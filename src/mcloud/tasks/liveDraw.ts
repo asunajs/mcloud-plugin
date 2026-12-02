@@ -185,7 +185,7 @@ export async function probeLiveRoom(deps: TaskDeps): Promise<{ ok: boolean; note
   }
   const res = await callOnce(deps.transport, withSession(userInfoRequest(deps.baseUrl), session.jwt));
   if (res.env === undefined) {
-    return { ok: false, note: `读余额失败：${res.error ?? '未知失败'}` };
+    return { ok: false, note: `读余额：${res.error ?? '未知失败'}` };
   }
   const code = res.env.code;
   if (code === 0) {

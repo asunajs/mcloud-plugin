@@ -111,7 +111,7 @@ export function selftest(store: Store): SelftestResult {
   return {
     ok: bad.length === 0,
     detail:
-      (bad.length === 0 ? `${checks.length}/${checks.length} 通过` : `失败：${bad.join('、')}`) +
+      (bad.length === 0 ? `${checks.length}/${checks.length} 通过` : `：${bad.join('、')}`) +
       (storeWhy === '' ? '' : `（状态存储：${storeWhy}）`) +
       (tlsWhy === '' ? '' : `（tls：${tlsWhy}）`) +
       ` · ${caps}`,

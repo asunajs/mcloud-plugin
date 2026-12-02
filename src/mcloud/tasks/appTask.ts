@@ -983,7 +983,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   // ①b 记访问日志（漏了它打卡不生效）
   if (st.phase === 'visit') {
     const res = await callRawText(deps.transport, journalingRequest(deps, st.itemId));
-    if (!res.ok) return itemFailed(deps, st, `记访问日志失败：${res.error ?? '未知失败'}`);
+    if (!res.ok) return itemFailed(deps, st, `记访问日志：${res.error ?? '未知失败'}`);
     save(deps, { ...st, phase: 'click', day: today(deps) });
     return { ok: true, note: `已记访问日志 #${st.itemId}（HTTP ${res.status}）—— 下一步打卡` };
   }
@@ -1045,7 +1045,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     const res = await callRawText(deps.transport, clickRequest(deps, st.itemId));
     // 打卡失败也只是**这一条**没成（参考实现里它是 `continue` 下一条，不是整趟停）。
-    if (!res.ok) return itemFailed(deps, st, `打卡失败：${res.error ?? '未知失败'}`);
+    if (!res.ok) return itemFailed(deps, st, `打卡：${res.error ?? '未知失败'}`);
     // 点了就记下来（哪怕响应不理想 —— 不可回滚的东西不能"当没发过"）
     const clicked = [...freshClicked(st, deps), st.itemId];
     // 参考实现：`task/click` 之后补一发 visitlog（`click_with_key` 的第二发）。
@@ -1189,7 +1189,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 注意：分享失败也**不拖垮整趟**（参考实现里它只是这一条的 problem）——
     // 但"这一条没成"这件事必须说出来，见上面 `trashNext` 的注释。
     if (!res.ok) {
-      return trashNext(`建外链失败：${res.error ?? '未知失败'}`);
+      return trashNext(`建外链：${res.error ?? '未知失败'}`);
     }
     const ids = parseLinkIds(res.text);
     if (ids.length === 0) {
@@ -1224,7 +1224,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     if (st.fileId !== undefined && st.fileOwned === true) {
       // 删链失败也要**记进 `failed`**：只写 note 的话，这一条到底成没成，
       // 复查那句话里一个字都不会提（失败要有错误提示）。
-      const delWhy = req === undefined ? '' : res!.ok ? '' : `删外链失败：${res!.error ?? '未知失败'}`;
+      const delWhy = req === undefined ? '' : res!.ok ? '' : `删外链：${res!.error ?? '未知失败'}`;
       const failed =
         delWhy === ''
           ? st.failed ?? []
@@ -1272,7 +1272,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.phase === 'mailLogin2') {
     const sso = st.data?.sso ?? '';
     const res = await callRawText(deps.transport, mailLoginRequest(sso));
-    if (!res.ok) return itemFailed(deps, st, `邮箱登录失败：${res.error ?? '未知失败'}`);
+    if (!res.ok) return itemFailed(deps, st, `邮箱登录：${res.error ?? '未知失败'}`);
     const sess = parseMailSession(res.text);
     if (!sess) return itemFailed(deps, st, '邮箱登录响应里没有 var.sid / var.rmkey');
     const nextPhase =
@@ -1306,7 +1306,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       return { ok: true, note: `云笔记 #${st.itemId}：没有 authToken，跳过。${out.note}` };
     }
     const res = await callRawText(deps.transport, noteAuthRequest(auth.token, auth.phone));
-    if (!res.ok) return itemFailed(deps, st, `云笔记鉴权失败：${res.error ?? '未知失败'}`);
+    if (!res.ok) return itemFailed(deps, st, `云笔记鉴权：${res.error ?? '未知失败'}`);
     const headers = parseNoteHeaders(res.text);
     if (!headers) {
       const out = advance(deps, doneState(deps, st));

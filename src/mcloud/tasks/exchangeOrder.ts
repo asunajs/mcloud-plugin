@@ -389,7 +389,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
         method: 'GET',
       }),
     );
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     // 注意：复用 `exchangeList.ts` 的 `parseExchangeList` —— **不要**在这里自己walk一遍：
     // 早期实现按此分组，结果对着实际环境清单说"清单里没有这件奖品"，
     // 而清单里明明有（字段名与分组形状都与插件猜的不一样）。
@@ -425,7 +425,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
       deps.transport,
       signedReq(deps, { url: `${hostBase(deps, MCLOUD_HOST)}/ycloud/signin/page/infoV3?client=app`, method: 'GET' }),
     );
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     let balance: number | undefined;
     try {
       const env = digResult(res.text);
@@ -507,7 +507,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
         isDeviceId: false,
       }),
     );
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     let puzzle: string | undefined;
     let picture: string | undefined;
     try {
@@ -584,7 +584,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     });
     req.headers.origin = MCLOUD_HOST;
     const res = await callRawText(deps.transport, req);
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
 
     let code: number | undefined;
     let said = '';
@@ -636,7 +636,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
       deps.transport,
       signedReq(deps, { url: `${hostBase(deps, MCLOUD_HOST)}/ycloud/signin/page/infoV3?client=app`, method: 'GET' }),
     );
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     let after: number | undefined;
     try {
       const env = digResult(res.text);

@@ -174,7 +174,7 @@ export async function runLiveRoom(deps: TaskDeps): Promise<TaskOutcome> {
   });
 
   if (!res.ok) {
-    const note = `抓小红书主页失败：${res.error ?? '未知失败'}`;
+    const note = `抓小红书主页：${res.error ?? '未知失败'}`;
     recordError(deps.store, 'live-room', note, deps.nowIso);
     return { ok: false, note };
   }

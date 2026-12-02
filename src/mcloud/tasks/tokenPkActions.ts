@@ -429,7 +429,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     if (created === undefined) {
       return done(
         `云笔记没建成（鉴权没通过：回包里没有 noteid）——「${a.name}」。` +
-          `服务端 ${res.ok ? '回 200 但正文是空模板' : `失败：${res.error ?? '未知失败'}`}`,
+          `服务端 ${res.ok ? '回 200 但正文是空模板' : `：${res.error ?? '未知失败'}`}`,
       );
     }
     advance(a, 'note-wait', { noteCreated: '1' });

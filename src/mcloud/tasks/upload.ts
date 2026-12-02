@@ -190,7 +190,7 @@ export async function runUploadStep(
       contentType: st.contentType,
     });
     const res = await callRawText(deps.transport, req);
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     const parsed = parseCreate(res.text);
     if (!parsed.ok || !parsed.created) return { ok: false, note: `${label}：${parsed.error}` };
     const c = parsed.created;
@@ -248,7 +248,7 @@ export async function runUploadStep(
       };
     }
     const res = await callRawText(deps.transport, req);
-    if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+    if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     save(deps, { ...st, step: 'complete' }, key);
     return { ok: true, note: `${label}：${body.length} 字节已发（HTTP ${res.status}）—— 下一步确认` };
   }
@@ -258,7 +258,7 @@ export async function runUploadStep(
     deps.transport,
     buildCompleteRequest(st.fileId!, st.uploadId!, st.contentHash, st.op ?? 'backup', st.channel ?? 'android'),
   );
-  if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}` };
+  if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
   const parsed = parseComplete(res.text);
   if (!parsed.ok) return { ok: false, note: `${label}：${parsed.error}` };
   save(deps, { ...st, step: 'done' }, key);
