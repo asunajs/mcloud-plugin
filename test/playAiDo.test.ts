@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 import {
-  PLAYAI_TASKS_PER_RUN,
   playAiStep,
 } from '../src/mcloud/tasks/playAi.ts';
 import { loadPlayAi } from '../src/mcloud/playAiState.ts';
@@ -251,12 +250,21 @@ test('点完之后**真的进动作链**：第一发是灵犀的换票（`toSour
   assert.equal(sso.length, 1, `要有一发灵犀换票（实际 ${sso.length}）`);
 });
 
-test('一趟做几件是**有上限**的（不是"全做"，也不是 1）', () => {
-  // 从 1 改成 3：一件一趟等于要手动点二十来次，而用户一趟只想跑一次。
-  // 注意：这条钉的是**有上限且与步数预算配套**，不是钉某个具体数字 ——
-  // 数字以后可能再调，但"不能是 1、不能是无穷、步数够走完"这三条要一直成立。
-  assert.ok(PLAYAI_TASKS_PER_RUN >= 2, '别退回"一件一趟"');
-  assert.ok(PLAYAI_TASKS_PER_RUN <= 10, '一趟做太多会把执行预算吃光');
+test('⚠ 做几件由"还差几次"和"还有没有活"决定，**不由件数决定**（R15）', async () => {
+  // 攒够 5 次就停；没攒够就接着做，直到做无可做。
+  const m = await import('../src/mcloud/tasks/playAi.ts');
+  assert.equal(
+    'PLAYAI_TASKS_PER_RUN' in m,
+    false,
+    '「一趟最多做几件」是件数上限，已删（R15）',
+  );
+  assert.equal('PLAYAI_DRAWS_PER_RUN' in m, false, '抽奖次数上限也删了：余额本身就是上限');
+
+  // 行为：次数还差很多、可做的任务也够多 ⇒ 会连着做多件（不是一件一趟）
+  const { deps, sent } = harness({ flip: true, drawTimes: 0, todayGet: 0 });
+  await drainAll(deps);
+  const registers = sent.filter((x) => String(x.url).includes('/page/register')).length;
+  assert.ok(registers >= 2, `没攒够就该接着做（实际只登记了 ${registers} 件）`);
 });
 
 // 抽奖（step ③）──────────────────────────────────────────────────
@@ -353,16 +361,12 @@ test('同一天跑第二趟：上一趟已经把次数抽完，就一发都不�
   assert.equal(draws, 3, `余额 3 ⇒ 一趟抽 3 发（实际 ${draws}）`);
 });
 
-test('一趟最多抽 `PLAYAI_DRAWS_PER_RUN`（5）发 —— 余额再多也到这为止', async () => {
-  // 上游每天 5 次；余额 9 是造出来的越界场景，用来钉"保险丝"。
-  const { PLAYAI_DRAWS_PER_RUN } = await import('../src/mcloud/tasks/playAi.ts');
-  assert.equal(PLAYAI_DRAWS_PER_RUN, 5, '与上游每日 5 次对齐');
+test('有几次抽几次 —— 余额本身就是上限，不另设趟内上限（R15）', async () => {
   const { deps, sent, store } = harness({ flip: true, drawTimes: 9, draw: true, isWin: 1 });
-  // 抽奖现在缺省**关**，测试里显式打开
   await (await import('../src/mcloud/playAiState.ts')).setPlayAiDrawEnabled(store, true, NOW);
   await drainAll(deps);
   const draws = sent.filter((x) => String(x.url).includes('/page/lottery')).length;
-  assert.equal(draws, PLAYAI_DRAWS_PER_RUN, `一趟最多 ${PLAYAI_DRAWS_PER_RUN} 发（实际 ${draws}）`);
+  assert.equal(draws, 9, `余额 9 就该抽 9 发（实际 ${draws}）—— 不许有趟内次数上限`);
 });
 
 test('入口步骤问动作层，不硬编（动作层换入口时这一族跟着走）', async () => {
@@ -1475,4 +1479,37 @@ test('⚠ 趣玩AI 不许有步数上限（R15）：多次检查写内部循环'
     false,
     '趣玩AI 的 drain 不该带 maxSteps',
   );
+});
+
+test('⚠ 还差几次就做几件：差 2 次 ⇒ 做 2 件就停手去抽', async () => {
+  // 判据是**次数**不是件数：起始已得 3 次、目标 5 次 ⇒ 还差 2 次。
+  // 每点一件上游 +1（夹具照这个来）⇒ 做满 2 件就该停，然后去抽。
+  const { deps, sent } = harness({ flip: true, drawTimes: 2, todayGet: 3 });
+  await drainAll(deps);
+  // 两个完成口都要数：`taskSign:0` 走 `page/register`，`taskSign:2` 走 `timed/transcriptioncompleted`
+  const registers = sent.filter(
+    (x) =>
+      String(x.url).includes('/page/register') ||
+      String(x.url).includes('/timed/transcriptioncompleted'),
+  ).length;
+  const draws = sent.filter((x) => String(x.url).includes('/page/lottery')).length;
+  assert.equal(registers, 2, `差 2 次就做 2 件（实际 ${registers} 件）`);
+  assert.equal(draws, 2, `攒够了就该抽（实际 ${draws} 发）`);
+});
+
+test('⚠ 做无可做也是停手条件：次数没攒够，但没活了 ⇒ 跳出并去抽', async () => {
+  // 起始 0 次、目标 5 次 ⇒ 还差 5 次；但这套夹具里能做的只有 3 件。
+  // 做完全部可做的之后必须**跳出**（不是空转到攒够，也不是报没成），并把已有的次数抽掉。
+  const { deps, sent } = harness({ flip: true, drawTimes: 3, todayGet: 0 });
+  await drainAll(deps);
+  const registers = sent.filter(
+    (x) =>
+      String(x.url).includes('/page/register') ||
+      String(x.url).includes('/timed/transcriptioncompleted'),
+  ).length;
+  const draws = sent.filter((x) => String(x.url).includes('/page/lottery')).length;
+  assert.ok(registers >= 2, `该把能做的都做了（实际 ${registers} 件）`);
+  // 关键：没活可做就停手，不许卡在那儿反复挑同一件
+  assert.ok(registers <= 10, `不该反复挑同一件（实际 ${registers} 件）`);
+  assert.equal(draws, 3, `已有的次数照样抽掉（实际 ${draws} 发）`);
 });

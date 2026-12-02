@@ -3,7 +3,7 @@
 // # 三段，一次跑完（不跨趟）
 //
 // ```text
-// list 读门户页 + 主题模块，挑**一件**可做的（预算见 PLAYAI_TASKS_PER_RUN）
+// list 读门户页 + 主题模块，挑**一件**可做的（做几件见 shouldKeepGoing）
 // register POST page/register {moduleId,taskId} ← 抓包里官方顺序就是"先点后做"
 // act 把那件事**真的做一遍**（复用算力族已有的动作层）
 // verify 回读 getmodule，看那条 isComplete 有没有翻位
@@ -89,10 +89,6 @@ import type { TaskDeps, TaskOutcome } from './base.ts';
  * 动作链本身失败（换票/登录/对话没成）时**立刻收工**：那种情况下再挑一件也一样做不成，
  * 继续撞只会把同一段错误刷 N 遍。
  */
-/** 一趟最多做几件 —— **只是保险丝**，真正的停手判据是 `PLAYAI_TARGET_DRAWS`。
- * 给 6 是为了「差一件就补一件」时还留一格余地；多数情况 4~5 件就攒够 5 次了。 */
-export const PLAYAI_TASKS_PER_RUN = 6;
-
 /**
  * 今天攒够几次就不再做任务。
  *
@@ -101,13 +97,6 @@ export const PLAYAI_TASKS_PER_RUN = 6;
  * "今天已经抽满 5 次"误当成"还能再攒"。
  */
 export const PLAYAI_TARGET_DRAWS = 5;
-
-/**
- * 一趟最多抽几次。**5** —— 与上游"每天最多 5 次"对齐（`PLAYAI_DAILY_CHANCE_CAP`）。
- * 「获取到次数就抽」。所以是"有几次抽几次"，不是"一趟一发"。
- * 注意：真正的上限由**服务端**的 `drawTimes` 兜着：抽到 0 就自然停。这个常量只是保险丝。
- */
-export const PLAYAI_DRAWS_PER_RUN = 5;
 
 /**
  * 两次抽奖之间的间隔（毫秒区间，闭区间）。
@@ -393,24 +382,24 @@ function shouldDraw(deps: TaskDeps, modules: readonly PlayAiModule[], drawnSoFar
   const page = pageModule(modules);
   if (page === undefined) return false;
   if (page.drawTimes === null || page.drawTimes <= 0) return false;
-  if (drawnSoFar >= PLAYAI_DRAWS_PER_RUN) return false;
   if (page.drawTimes - drawnSoFar <= 0) return false;
   return true;
 }
 
 /**
- * 还该不该再做一件。
+ * 还**需不需要**再做任务。
  *
- * 两道闸，先到先停：
- * ① **今天攒够 5 次**（`todayGetLotteryCount >= PLAYAI_TARGET_DRAWS`）—— 主判据。
- *    次数来自页面模块（它本身已是"今日已获得 = 剩余 + 已用"），读不到时跳过这道闸。
- * ② `PLAYAI_TASKS_PER_RUN` —— 保险丝，防止"次数读不到 + 上游一直派新活"时走不完。
+ * 只有一个判据：**今天攒够没有**（`todayGetLotteryCount >= PLAYAI_TARGET_DRAWS`）。
+ * 攒够了就停手去抽，没攒够就接着做 —— 做几件由"还差几次"和"还有没有可做的"决定，
+ * **不由件数决定**（R15：不许拿"最多做几件"当循环条件）。
  *
- * 为什么不用 `doneCount` 单独判：件数不等于次数。一件任务未必换来一次抽奖机会
- * （`taskDesc` 写着「抽奖次数+1」的才是），所以只能拿回读到的次数说话。
+ * 次数来自页面模块（它本身已是"今日已获得 = 剩余 + 已用"），读不到时**不拦**
+ * （宁可多做一件，也不因为读不到次数就停手）。
+ *
+ * 为什么不用件数判：一件任务未必换来一次抽奖机会（`taskDesc` 写着「抽奖次数+1」
+ * 的才是），所以只能拿回读到的次数说话。
  */
-function shouldKeepGoing(modules: readonly PlayAiModule[], doneCount: number): boolean {
-  if (doneCount >= PLAYAI_TASKS_PER_RUN) return false;
+function shouldKeepGoing(modules: readonly PlayAiModule[]): boolean {
   const got = pageModule(modules)?.todayGetLotteryCount ?? null;
   if (got !== null && got >= PLAYAI_TARGET_DRAWS) return false;
   return true;
@@ -555,12 +544,8 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       }
       // 本次运行做满了就收工（`verify` 那边已经判过一次，这里再判一道 —— 因为
       // `list` 也可能是本次运行的第一拍：上一趟 `done` 之后重开、而 `doneCount` 没清）。
-      if (!shouldKeepGoing(got.modules, st.doneCount ?? 0)) {
-        const got5 = pageModule(got.modules)?.todayGetLotteryCount ?? null;
-        const why =
-          got5 !== null && got5 >= PLAYAI_TARGET_DRAWS
-            ? `今天已经攒够 ${PLAYAI_TARGET_DRAWS} 次了，不再做任务`
-            : `做满 ${PLAYAI_TASKS_PER_RUN} 件了`;
+      if (!shouldKeepGoing(got.modules)) {
+        const why = `今天已经攒够 ${PLAYAI_TARGET_DRAWS} 次了，不再做任务`;
         // 注意：**"不做任务"不等于"不抽"**。攒够次数正是为了抽 —— 这里要是直接 `done`，
         // 次数就永远躺在账上（实跑现场：日志说"已经攒够 5 次了"，然后一趟结束，一发没抽）。
         if (shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
@@ -777,8 +762,8 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         // 注意：**追加**不是覆盖：一趟会连做几件，覆盖的话前面几件的成绩就没了。
         st.doneNames = [...(st.doneNames ?? []), t.name];
         // 次数应该 +1 ⇒ 抽奖排在"本次运行做完所有能做之后"，别每件后面插一发
-        const more = shouldKeepGoing(got.modules, doneCount)
-          && pickTarget(got.modules, st.tried ?? {}) !== null;
+        // 还差次数、且**还有活可干** ⇒ 接着做；否则去抽（做无可做也是停手条件）
+        const more = shouldKeepGoing(got.modules) && pickTarget(got.modules, st.tried ?? {}) !== null;
         if (more) {
           // 注意：回 `list` 继续挑下一件，**不返回 `idle`** —— `idle` 是 `drain` 的出口，
           // 一返回本次运行就收工了（那就又变成"一件一趟"）。
@@ -809,7 +794,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       // 本来都做得成）。`tried` 已经记下这件，不会重复点它。
       // 挑不到下一件时才收工。
       const next = pickTarget(got.modules, st.tried ?? {});
-      if (shouldKeepGoing(got.modules, st.doneCount ?? 0) && next !== null) {
+      if (shouldKeepGoing(got.modules) && next !== null) {
         st.phase = 'list';
         st.target = undefined;
         st.verifyTries = 0;
@@ -901,7 +886,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       const what = d.win === true ? `中了「${d.prizeName || '没给名字'}」` : d.win === false ? '没中' : '判不出中没中';
       // 逐次**只走 `note`**（→ `onStep` → debug）：那是过程，不是结论。
       // 不进 `lines` —— 进了就会与末尾那条结论重复（同一件事被印两遍）。
-      if (left > 0 && drawn < PLAYAI_DRAWS_PER_RUN) {
+      if (left > 0) {
         // 照人手节奏：2~4 秒随机。放在**返回之前**等 —— 状态机下一拍进来才发下一发，
         // 所以等在这里等于"两发之间隔这么久"。
         const gap = playAiDrawGapMs();
