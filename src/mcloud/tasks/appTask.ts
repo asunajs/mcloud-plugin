@@ -1086,8 +1086,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     waitGap(deps);
     // 409 / 1005 的“补那一发”都是 task2（参考实现 409 验证靠它翻 FINISH）。
     const c = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task2'));
-    const bits = [a.ok ? 'doTaskPost ok' : `doTaskPost 没成：${a.error ?? ''}`, b.ok ? 'page/doTask ok' : `page/doTask 没成：${b.error ?? ''}`];
-    if (!c.ok) bits.push(`补打卡没成：${c.error ?? '未知失败'}`);
+    const bits = [a.ok ? 'doTaskPost ok' : `doTaskPost ：${a.error ?? ''}`, b.ok ? 'page/doTask ok' : `page/doTask ：${b.error ?? ''}`];
+    if (!c.ok) bits.push(`补打卡：${c.error ?? '未知失败'}`);
     const out = advance(deps, doneState(deps, st));
     return {
       // `advance` 现在只回 `ok:true`；这里写死 true，别让人以为还有判死逻辑（评审）。
@@ -1107,18 +1107,18 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const market = st.data?.marketName ?? 'sign_in_3';
     const bits: string[] = [];
     const a1 = await callRawText(deps.transport, entryPostRequest(deps, market));
-    bits.push(a1.ok ? 'doTaskPost ok' : `doTaskPost 没成：${a1.error ?? ''}`);
+    bits.push(a1.ok ? 'doTaskPost ok' : `doTaskPost ：${a1.error ?? ''}`);
     waitGap(deps);
     const c1 = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task'));
-    bits.push(c1.ok ? 'key=task ok' : `key=task 没成：${c1.error ?? ''}`);
+    bits.push(c1.ok ? 'key=task ok' : `key=task ：${c1.error ?? ''}`);
     // 两次请求之间要隔开：抓包间隔约 35 秒；这里使用任务间隔，不硬等 35 秒。
     // `currstep` 由服务端结算，隔一个 gap 足够让上一枪落账。
     waitGap(deps);
     const a2 = await callRawText(deps.transport, entryPostRequest(deps, market));
-    bits.push(a2.ok ? 'doTaskPost#2 ok' : `doTaskPost#2 没成：${a2.error ?? ''}`);
+    bits.push(a2.ok ? 'doTaskPost#2 ok' : `doTaskPost#2 ：${a2.error ?? ''}`);
     waitGap(deps);
     const c2 = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task2'));
-    bits.push(c2.ok ? 'key=task2 ok' : `key=task2 没成：${c2.error ?? ''}`);
+    bits.push(c2.ok ? 'key=task2 ok' : `key=task2 ：${c2.error ?? ''}`);
     const out = advance(deps, doneState(deps, st));
     return {
       // 四发里有一发没发出去才判失败；状态是否真的翻 FINISH 由收尾那次矩阵复查判。
@@ -1144,9 +1144,9 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     if (st.itemId === 1017) {
       waitGap(deps);
       const c = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task2'));
-      if (!c.ok) page += `；补打卡没成：${c.error ?? ''}`;
+      if (!c.ok) page += `；补打卡：${c.error ?? ''}`;
     }
-    const bits = [a.ok ? 'doTaskPost ok' : 'doTaskPost 没成', b.ok ? 'page/doTask ok' : 'page/doTask 没成', page];
+    const bits = [a.ok ? 'doTaskPost ok' : 'doTaskPost 失败', b.ok ? 'page/doTask ok' : 'page/doTask 失败', page];
     const out = advance(deps, doneState(deps, st));
     return { ok: true, note: `入口页 #${st.itemId}（${bits.join('；')}）。${out.note}` };
   }
@@ -1178,10 +1178,10 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       const failed = [...(st.failed ?? []).filter((f) => f.id !== st.itemId), { id: st.itemId, why }];
       if (fileOwned === true) {
         save(deps, { ...st, phase: 'trash', fileId, fileOwned: true, failed, day: today(deps) });
-        return { ok: true, note: `分享 #${st.itemId} 没成：${why} —— 先把文件收尾（原因已记下）` };
+        return { ok: true, note: `分享 #${st.itemId} ：${why} —— 先把文件收尾（原因已记下）` };
       }
       const out = advance(deps, { ...doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }), failed });
-      return { ok: false, note: `分享 #${st.itemId} 没成：${why}${out.note}` };
+      return { ok: false, note: `分享 #${st.itemId} ：${why}${out.note}` };
     };
     const req = getOutLinkRequest(deps, [fileId]);
     if (!req) return trashNext(`外链请求没造出来（拿不到手机号/凭据？）`);
@@ -1337,7 +1337,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     save(deps, { ...st, phase: 'noteDelete', day: today(deps) });
     return {
       ok: true,
-      note: res.ok ? '云笔记已创建 —— 下一步移进回收站' : `建笔记没成（旧实现也忽略）：${res.error ?? ''} —— 下一步移进回收站`,
+      note: res.ok ? '云笔记已创建 —— 下一步移进回收站' : `建笔记：${res.error ?? '没建成'}（旧实现也忽略）—— 下一步移进回收站`,
     };
   }
 
@@ -1352,7 +1352,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const out = advance(deps, doneState(deps, st));
     return {
       ok: true,
-      note: res.ok ? `云笔记已移进回收站。${out.note}` : `删云笔记没成（旧实现也忽略）：${res.error ?? ''}。${out.note}`,
+      note: res.ok ? `云笔记已移进回收站。${out.note}` : `删云笔记：${res.error ?? '没删成'}（旧实现也忽略）。${out.note}`,
     };
   }
 
@@ -1364,7 +1364,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const out = advance(deps, doneState(deps, st));
     return {
       ok: true,
-      note: `邮箱活跃 #${st.itemId}（autologin ${a.ok ? 'ok' : '没成'}；市场打卡 ${b.ok ? 'ok' : '没成'}）。${out.note}`,
+      note: `邮箱活跃 #${st.itemId}（autologin ${a.ok ? 'ok' : '失败'}；市场打卡 ${b.ok ? 'ok' : '失败'}）。${out.note}`,
     };
   }
 
@@ -1419,8 +1419,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       // 这一条进 `clicked`、收尾那段复查会把它列进"本机动过、服务端仍是待办"。
       ok: true,
       note: code.ok
-        ? `邮件已发送到 ${account}（PE 上报 ${pe?.ok ? 'ok' : `没成：${pe?.error ?? '未知'}`}；市场打卡 ${c.ok ? 'ok' : '没成'}）。${out.note}`
-        : `发邮件没成（code=${code.code} ${code.summary}）—— 这次没成。${out.note}`,
+        ? `邮件已发送到 ${account}（PE 上报 ${pe?.ok ? 'ok' : `：${pe?.error ?? '未知'}`}；市场打卡 ${c.ok ? 'ok' : '失败'}）。${out.note}`
+        : `发邮件：code=${code.code} ${code.summary}。${out.note}`,
     };
   }
 
@@ -1434,7 +1434,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     );
     const rec = res.ok ? parseAiRecognize(res.text) : undefined;
     if (!rec || !rec.success || !rec.fileId) {
-      return itemFailed(deps, st, `AI 相机识图没成：${rec?.message ?? res.error ?? '没有 fileId'}`);
+      return itemFailed(deps, st, `AI 相机识图：${rec?.message ?? res.error ?? '没有 fileId'}`);
     }
     // 注意：识图会在用户网盘里落一个文件 ⇒ 登记成"插件造的"，否则清理那一步不会删它
     registerOwnedFile(deps, rec.fileId);
@@ -1469,7 +1469,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       ok: true,
       note: got
         ? `AI 相机对话完成（events=${sse.events}）。${out.note}`
-        : `AI 相机对话没取到输出（events=${sse.events}）—— 这次没成。${out.note}`,
+        : `AI 相机对话没取到输出（events=${sse.events}）。${out.note}`,
     };
   }
 
@@ -1534,7 +1534,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
           ? `AI 对话成功（events=${sse.events}，回复 ${sse.text.slice(0, 20)}…）。${out.note}`
           : `AI 对话没取到输出（events=${sse.events}${sse.code === undefined ? '' : ` code=${sse.code}`}${
               sse.message === undefined ? '' : ` ${sse.message}`
-            }）${res.ok ? '' : `：${res.error ?? ''}`} —— 这次没成。${out.note}`,
+            }）${res.ok ? '' : `：${res.error ?? ''}`}。${out.note}`,
     };
   }
 
@@ -1589,13 +1589,13 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
         ok: true,
         note: code.ok
           ? 'PDF 转换完成 —— 下一步收尾'
-          : `PDF 转换没成（code=${code.code} ${code.summary}）—— 仍然先收尾（文件不能留在网盘里）`,
+          : `PDF 转换code=${code.code} ${code.summary}）—— 仍然先收尾（文件不能留在网盘里）`,
       };
     }
     const out = advance(deps, doneState(deps, st));
     return {
       ok: true,
-      note: code.ok ? `PDF 转换完成。${out.note}` : `PDF 转换没成（code=${code.code} ${code.summary}）—— 这次没成。${out.note}`,
+      note: code.ok ? `PDF 转换完成。${out.note}` : `PDF 转换：code=${code.code} ${code.summary}。${out.note}`,
     };
   }
 
@@ -1633,7 +1633,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const out = advance(deps, doneState(deps, st));
     return {
       ok: true,
-      note: `账单 #${st.itemId}（页 ${a.ok ? 'ok' : '没成'}；mid 已取；标读 ${c.ok ? 'ok' : '没成'}；读信 ${d.ok ? 'ok' : '没成'}；MQ ${mq.filter(Boolean).length}/3；像素 ${e.ok ? 'ok' : '没成'}）—— 这次没成。${out.note}`,
+      note: `账单 #${st.itemId}（页 ${a.ok ? 'ok' : '失败'}；mid 已取；标读 ${c.ok ? 'ok' : '失败'}；读信 ${d.ok ? 'ok' : '失败'}；MQ ${mq.filter(Boolean).length}/3；像素 ${e.ok ? 'ok' : '失败'}）。${out.note}`,
     };
   }
 
@@ -1678,7 +1678,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       ok: true,
       note: code.ok
         ? `邮件转存已提交（服务端认了）。${out.note}`
-        : `邮件转存没成（code=${code.code} ${code.summary}）—— 这次没成。${out.note}`,
+        : `邮件转存：code=${code.code} ${code.summary}。${out.note}`,
     };
   }
 

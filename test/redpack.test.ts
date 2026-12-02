@@ -464,7 +464,7 @@ test('换不到票 ⇒ 如实说登录失败、整趟收尾，后面一条都不
   const { outcomes, lines } = await runLeg(deps);
   assert.equal(outcomes.length, 1, '登录那一步就收尾了');
   assert.equal(outcomes[0]?.ok, false);
-  assert.ok(lines.includes('红包派对登录失败: 换 SSO 票没成（querySpecTokenV2 失败：code=9999 message=凭据不认了）'), lines.join('\n'));
+  assert.ok(lines.includes('红包派对登录失败: 换 SSO 票：querySpecTokenV2 失败：code=9999 message=凭据不认了'), lines.join('\n'));
   assert.equal(nPath(sent, '/configTaskLoginList'), 0);
 
   // 没有原生凭据 ⇒ 连换票那一枪都不发（别拿空 Authorization 去撞上游）

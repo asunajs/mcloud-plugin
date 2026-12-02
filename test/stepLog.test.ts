@@ -61,17 +61,37 @@ test('等服务端确认不是失败：日志不许写没成、段尾不许算�
   assert.deepEqual(stepTally([{ ok: true, pending: true, note: line! }]), { bad: 0, hard: 0 });
 });
 
-test('lineLevel：没成是 fail，要用户动手是 info（不是 warn）', async () => {
-  assert.equal(lineLevel('复活卡：没成 —— 服务端说：2025年无云朵记录'), 'fail');
-  // 带「没成」的仍是 fail —— 失败优先于"要动手"
-  assert.equal(lineLevel('App 任务：没成 —— 请前往移动云盘手动完成'), 'fail');
-  // 纯"要用户动手"是**正常收尾**：那一族本来就做不了，每次都这样 ⇒ info，别天天黄
+test('lineLevel：坏消息是 fail，要用户动手是 info（不是 warn）', async () => {
+  // 句子里**不再写「没成」**（那是评价，成没成由级别表达）。
+  // 所以判红要靠"说得出口的坏消息"特征词，不靠那个词。
+  assert.equal(lineLevel('复活卡：2025年无云朵记录'), 'info', '上游说了句事实，不是坏消息');
+  assert.equal(lineLevel('复活卡：领奖被拒（code=403）'), 'fail');
+  assert.equal(lineLevel('App 任务：分享文件失败'), 'fail');
+  // "要用户动手"是**正常收尾**：那一族本来就做不了，每次都这样 ⇒ info，别天天黄
+  assert.equal(lineLevel('App 任务：请前往移动云盘手动完成'), 'info');
   assert.equal(lineLevel('请前往移动云盘手动完成：447'), 'info');
   assert.equal(
     lineLevel('算力大作战：执行任务1项；需手动：分享活动给好友（inviteFriend）；1项待服务端确认'),
     'info',
   );
-  assert.equal(lineLevel('签到：没成 —— 还没有网页会话'), 'debug');
+  // 级联失败：根因已经单独一行红，这一行不重复红
+  assert.equal(lineLevel('签到：还没有网页会话'), 'debug');
+});
+
+test('⚠ userLine：失败也不写「没成」，直接说该干什么', async () => {
+  const { userLine } = await import('../src/mcloud/tasks/stepLog.ts');
+  // `App 任务：请前往移动云盘手动完成` 已经说清了；
+  // 前面再挂个"没成"只是复述一遍"这件事没做成"，而用户要的是"我该干什么"。
+  assert.equal(
+    userLine({ name: 'App 任务', ok: false, note: '请前往移动云盘手动完成' }),
+    'App 任务：请前往移动云盘手动完成',
+  );
+  assert.equal(
+    userLine({ name: '领取AI豆', ok: false, note: '2025年无云朵记录' }),
+    '领取AI豆：2025年无云朵记录',
+  );
+  // 连原因都没有时才留一句"没拿到原因"（那是"没有信息"，不是评价）
+  assert.equal(userLine({ name: 'X', ok: false, note: '' }), 'X：没拿到原因（这次连错都没报）');
 });
 // 「已经领取过不是错误；没有口令、口令错误才是错误」。
 test('idleReason：已经领过 ≠ 错误；没有口令 / 口令无效 才是', async () => {

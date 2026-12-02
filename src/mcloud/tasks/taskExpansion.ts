@@ -290,7 +290,7 @@ export function startExpansion(deps: TaskDeps): TaskOutcome {
       const cleaned = cur.step === 'done' ? true : cur.cleanupDone;
       // `attempted: true` —— 本次运行**只读**：当天已经试过了，别在读那一步又起一次上传。
       save(deps, { ...cur, step: 'read', retryMode: 'recheck', cleanupDone: cleaned, attempted: true });
-      return { ok: true, note: '上次没成，这次只复查（不再传文件）' };
+      return { ok: true, note: '上次没传成，这次只复查（不再传文件）' };
     }
     return { ok: true, note: '今天还在走，接着推' };
   }
@@ -432,12 +432,12 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
     const res = await callRawText(deps.transport, req);
     if (!res.ok) {
       save(deps, { ...st, step: 'recheck', snapError: `建快照失败：${res.error ?? '未知失败'}` });
-      return { ok: true, note: `${label}：没成（${res.error ?? '未知失败'}）—— 照实记下，继续复查` };
+      return { ok: true, note: `${label}：${res.error ?? '请求没发出去'} —— 照实记下，继续复查` };
     }
     const parsed = parseSnapshotCreate(res.text);
     if (!parsed.ok || !parsed.created) {
       save(deps, { ...st, step: 'recheck', snapError: parsed.error ?? '快照响应解析不了' });
-      return { ok: true, note: `${label}：没成（${parsed.error ?? '响应解析不了'}）—— 照实记下，继续复查` };
+      return { ok: true, note: `${label}：${parsed.error ?? '响应解析不了'} —— 照实记下，继续复查` };
     }
     const c = parsed.created;
     const step: ExpandStep = c.rapidUpload ? 'snapshot-complete' : 'snapshot-put';
@@ -457,13 +457,13 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.step === 'snapshot-put') {
     if (!st.snapUploadUrl || !st.snapUploadId) {
       save(deps, { ...st, step: 'recheck', snapError: '快照状态缺 uploadUrl/uploadId' });
-      return { ok: true, note: `${label}：没成（状态缺 uploadUrl/uploadId）—— 照实记下，继续复查` };
+      return { ok: true, note: `${label}：状态里缺 uploadUrl/uploadId —— 照实记下，继续复查` };
     }
     const { req } = buildPutRequest(st.snapUploadUrl, EMPTY_ZIP, 'snapshot');
     const res = await callRawText(deps.transport, req);
     if (!res.ok) {
       save(deps, { ...st, step: 'recheck', snapError: `快照 PUT 失败：${res.error ?? '未知失败'}` });
-      return { ok: true, note: `${label}：没成（${res.error ?? '未知失败'}）—— 照实记下，继续复查` };
+      return { ok: true, note: `${label}：${res.error ?? '请求没发出去'} —— 照实记下，继续复查` };
     }
     save(deps, { ...st, step: 'snapshot-complete' });
     return { ok: true, note: `${label}：快照体已传完 —— 下一步确认` };
@@ -472,7 +472,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.step === 'snapshot-complete') {
     if (!st.snapFileId || !st.snapHash) {
       save(deps, { ...st, step: 'recheck', snapError: '快照状态缺 fileId/contentHash' });
-      return { ok: true, note: `${label}：没成（状态缺 fileId/contentHash）—— 照实记下，继续复查` };
+      return { ok: true, note: `${label}：状态里缺 fileId/contentHash —— 照实记下，继续复查` };
     }
     const req = buildSnapshotCompleteRequest({
       fileId: st.snapFileId,

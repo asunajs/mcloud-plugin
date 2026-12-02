@@ -219,7 +219,7 @@ async function login(deps: TaskDeps, st: RedpackState, base: string | undefined)
   if (!ssoRes.ok) return badLogin(deps, st, `换 SSO 票没回来（${ssoRes.error ?? '未知失败'}）`);
   const sso = parseSsoToken(ssoRes.text);
   if (!sso.ok || sso.value === undefined) {
-    return badLogin(deps, st, `换 SSO 票没成（${sso.error ?? '响应里没有 token'}）`);
+    return badLogin(deps, st, `换 SSO 票：${sso.error ?? '响应里没有 token'}`);
   }
 
   const deviceId = deps.store.getState(STATE_DEVICE_ID) ?? '';
@@ -336,10 +336,10 @@ async function dailySign(deps: TaskDeps, st: RedpackState, base: string | undefi
   if (!env.ok || status !== 1) {
     // 注意：签到是**严格**判据（照参照实现 `isOk && status === 1`）。它与"登记任务"
     // 那一枪不同：那一枪回执缺状态也算登记过了，这一枪没回 1 就是没签到。
-    rpLine(st, `签到失败: ${env.error ?? '活动站说没成'}`);
+    rpLine(st, `签到：${env.error ?? '活动站没给原因'}`);
     st.phase = 'walk';
     save(deps, st);
-    return { ok: true, note: '签到没成，继续后面的任务' };
+    return { ok: true, note: '签到没成，接着做后面的任务' };
   }
   sign.wrote = true;
   sign.done = true;
