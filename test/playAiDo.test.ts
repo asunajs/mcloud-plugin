@@ -74,6 +74,8 @@ function harness(
      * 任务全做完 + 没刮过 ⇒ 可刮一次；刮完 `drawTime` 有值。
      */
     theme?: { allDone?: boolean; drawn?: boolean; prize?: string } | undefined;
+    /** 抽奖时服务端说"次数用完啦"（读到的余额比真实值大时会这样）。 */
+    exhausted?: boolean;
   } = {},
 ) {
   const store = memStore();
@@ -135,6 +137,14 @@ function harness(
     }
     if (url.includes('/funai/api/page/lottery')) {
       drawnCount += 1;
+      // 模拟"读到的余额比真实值大"：服务端回「次数用完啦」
+      if (opts.exhausted === true) {
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({ code: 500, msg: '抽奖次数用完啦' }),
+        };
+      }
       const win = opts.isWin === undefined ? 1 : opts.isWin;
       const result =
         win === null
@@ -1616,5 +1626,21 @@ test('⚠ 刮到的奖品要进 info（那是本趟的成绩），过程句只�
     notes.filter((n) => /20G云空间年卡/.test(n)).length,
     0,
     `奖品不该在过程句里重复：${notes.join(' | ')}`,
+  );
+});
+
+test('⚠ 「抽奖次数用完啦」是正常终态，不是失败', async () => {
+  // 余额由服务端说了算：我们读到的 `drawTimes` 可能比真实值大（另一台设备刚抽过）。
+  // 这时服务端回的就是这句 —— 那是"没有了"，不是"出错了"。
+  // 标成 `[fail]` 会让整趟染红，用户以为插件坏了，而实际是"该领的都领完了"。
+  const { deps, sent } = harness({ flip: true, drawTimes: 1, todayGet: 5, exhausted: true });
+  await drainAll(deps);
+  assert.ok(sent.some((x) => String(x.url).includes('/page/lottery')), '这一发该发出去');
+  const { notes } = await drainAll(harness({ flip: true, drawTimes: 1, todayGet: 5, exhausted: true }).deps);
+  // 结论里不许出现"没成/被拒"
+  assert.equal(
+    notes.some((n) => /没成|被拒/.test(n)),
+    false,
+    `次数用完不该说成失败：${notes.join(' | ')}`,
   );
 });

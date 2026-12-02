@@ -898,6 +898,11 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         if (!env.ok) {
           st.phase = 'done';
           save(deps, st);
+          // 「已经刮过了」也是**正常终态**：我们读到的 `drawTime` 可能比真实值旧
+          // （另一台设备刚刮过）。那不是出错，是"没有了"。
+          if (/已刮|已经刮|重复|已抽|次数用完/.test(env.error)) {
+            return { ok: true, idle: true, note: `「${who}」已经刮过了` };
+          }
           return { ok: false, note: `刮「${who}」被拒：${env.error}` };
         }
         const d = parseDraw(env.result);
@@ -958,6 +963,17 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (!env.ok) {
         st.phase = 'done';
         save(deps, st);
+        // 「次数用完啦」是**正常终态**，不是失败。
+        //
+        // 余额由服务端说了算：我们读到的 `drawTimes` 可能比真实值大一点（另一台设备刚抽过、
+        // 或者上一发刚把最后一发花掉）。这时候服务端回的就是这句 —— 那是"没有了"，
+        // 不是"出错了"。把它标成 `[fail]` 会让整趟染红，用户以为插件坏了，
+        // 而实际结果是"该领的都领完了"。
+        //
+        // 与许愿码「攒码截止时间已过」同口径：上游明说时间/次数过去了，当场给正常结论。
+        if (/次数用完|次数已用完|用完啦|次数不足|没有抽奖次数/.test(env.error)) {
+          return { ok: true, idle: true, note: '抽奖次数用完了' };
+        }
         return { ok: false, note: `抽奖被拒：${env.error}` };
       }
       const d = parseDraw(env.result);
