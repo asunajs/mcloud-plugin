@@ -69,6 +69,11 @@ function harness(
     isWin?: number | null;
     /** 起始的「今日已获得次数」；每点过一件会 +1，与上游一致 */
     todayGet?: number;
+    /**
+     * 主题模块（`2-…`）的刮刮乐夹具，形状照 2026-12-02 的实拍 HAR：
+     * 任务全做完 + 没刮过 ⇒ 可刮一次；刮完 `drawTime` 有值。
+     */
+    theme?: { allDone?: boolean; drawn?: boolean; prize?: string } | undefined;
   } = {},
 ) {
   const store = memStore();
@@ -91,6 +96,8 @@ function harness(
   const registered = new Set<string>();
   /** 已抽几发 —— 用来让 `drawTimes`（**余额**）跟着减，与上游一致。 */
   let drawnCount = 0;
+  /** 主题模块刮了几次（刮刮乐每模块一次）。 */
+  let timedDrawn = 0;
   const transport = ((req: BuiltRequest) => {
     sent.push(req);
     const url = String(req.url);
@@ -136,7 +143,39 @@ function harness(
       return { status: 200, headers: {}, body: JSON.stringify({ code: 0, msg: 'success', result }) };
     }
     if (url.includes('/funai/api/timed/getmodule')) {
-      return { status: 200, headers: {}, body: JSON.stringify({ code: 0, msg: 'success', result: [] }) };
+      const result =
+        opts.theme === undefined
+          ? []
+          : [
+              {
+                moduleId: '2-261104-1',
+                title: '假日出行助手',
+                subtitle: '假日出行助手',
+                flag: 1,
+                // 主题模块没有页面那套余额（实拍全是 null）
+                drawTimes: null,
+                drawsUsed: null,
+                todayGetLotteryCount: null,
+                drawTime: opts.theme.drawn === true ? '2026-12-02T09:15:45.332918' : null,
+                drawResult: opts.theme.drawn === true ? '10云盘专属AI豆' : null,
+                taskIds: [
+                  { id: '003', taskName: '智能抠图', taskSign: 0, isComplete: opts.theme.allDone === false ? 0 : 1, innerLink: '' },
+                ],
+              },
+            ];
+      return { status: 200, headers: {}, body: JSON.stringify({ code: 0, msg: 'success', result }) };
+    }
+    if (url.includes('/funai/api/timed/lottery')) {
+      timedDrawn += 1;
+      return {
+        status: 200,
+        headers: {},
+        body: JSON.stringify({
+          code: 0,
+          msg: 'success',
+          result: { id: 1, isWin: 1, prizeName: opts.theme?.prize ?? '20G云空间年卡', prizeType: 2 },
+        }),
+      };
     }
     // 动作链（灵犀）：一律给"没成"，这样链会很快收尾 —— 这一篇不管它成不成
     return { status: 200, headers: {}, body: JSON.stringify({ code: 500, msg: '动作链不在本篇范围' }) };
@@ -1521,4 +1560,61 @@ test('⚠ 做无可做也是停手条件：次数没攒够，但没活了 ⇒ �
   assert.ok(registers <= 10, `不该反复挑同一件（实际 ${registers} 件）`);
   // 抽几发看**余额**：起始 3 + 做成的件数（夹具每件 +1）
   assert.equal(draws, 3 + registers, `按余额抽（起始 3 + ${registers} 件，实际 ${draws} 发）`);
+});
+
+test('⚠ 主题模块刮刮乐：任务全做完 + 没刮过 ⇒ 刮一次，先发埋点再发 lottery', async () => {
+  // 形状照 2026-12-02 的实拍 HAR：两发埋点
+  // （`National_playAI_click_scratch` / `_notApp`）与 `timed/lottery` 只隔 3 毫秒。
+  const { deps, sent } = harness({ flip: true, drawTimes: 0, todayGet: 5, theme: { allDone: true } });
+  await drainAll(deps);
+  const kw = (n: string): number[] =>
+    sent.map((x, i) => (String(x.body ?? '').includes(n) ? i : -1)).filter((i) => i >= 0);
+  const lottery = sent.findIndex((x) => String(x.url).includes('/funai/api/timed/lottery'));
+  assert.ok(lottery >= 0, '可刮就该刮');
+  // 埋点必须在刮奖之前，且两条关键字都要有
+  const scratchKw = kw('National_playAI_click_scratch');
+  const scratchNotApp = kw('National_playAI_click_scratch_notApp');
+  assert.ok(scratchKw.length >= 1, `要发 _click_scratch 埋点（实际 ${scratchKw.length} 条）`);
+  assert.ok(scratchNotApp.length >= 1, `要发 _notApp 那条（实际 ${scratchNotApp.length} 条）`);
+  assert.ok(Math.max(...scratchKw, ...scratchNotApp) < lottery, '埋点要发在刮奖之前');
+  // body 只带 moduleId（实拍逐字）
+  assert.deepEqual(JSON.parse(String(sent[lottery]!.body)), { moduleId: '2-261104-1' });
+});
+
+test('⚠ 主题模块：任务没全做完 或 已刮过 ⇒ 一发都不发', async () => {
+  for (const [why, theme] of [
+    ['任务没全做完', { allDone: false }],
+    ['已经刮过（drawTime 有值）', { drawn: true }],
+  ] as const) {
+    const { deps, sent } = harness({ flip: true, drawTimes: 0, todayGet: 5, theme });
+    await drainAll(deps);
+    assert.equal(
+      sent.filter((x) => String(x.url).includes('/funai/api/timed/lottery')).length,
+      0,
+      `${why} 时不该刮`,
+    );
+  }
+});
+
+test('⚠ 刮到的奖品要进 info（那是本趟的成绩），过程句只走 debug', async () => {
+  const { deps, store } = harness({
+    flip: true,
+    drawTimes: 0,
+    todayGet: 5,
+    theme: { allDone: true, prize: '20G云空间年卡' },
+  });
+  const { notes } = await drainAll(deps);
+  const { takePlayAiSummary } = await import('../src/mcloud/playAiState.ts');
+  const sum = takePlayAiSummary(store, NOW);
+  assert.ok(
+    sum.lines.some((l) => /刮「假日出行助手」中了：20G云空间年卡/.test(l)),
+    `奖品要进 lines：${sum.lines.join(' | ')}`,
+  );
+  assert.match(sum.conclusion, /刮了 1 个主题模块/, `结论要说刮了几个：${sum.conclusion}`);
+  // 过程句里不许重复同一句奖品
+  assert.equal(
+    notes.filter((n) => /20G云空间年卡/.test(n)).length,
+    0,
+    `奖品不该在过程句里重复：${notes.join(' | ')}`,
+  );
 });

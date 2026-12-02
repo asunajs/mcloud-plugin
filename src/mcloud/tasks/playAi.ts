@@ -44,6 +44,7 @@ import {
   activityState,
   pageModuleRequest,
   parseEnvelope,
+  canScratch,
   pageModule,
   parseModules,
   readingLine,
@@ -54,6 +55,8 @@ import {
   taskJournalingKeywords,
   lotteryJournalingKeywords,
   lotteryRequest,
+  timedLotteryRequest,
+  scratchJournalingKeywords,
   parseDraw,
   registerRequest,
   transcriptionCompletedRequest,
@@ -387,6 +390,25 @@ function shouldDraw(deps: TaskDeps, modules: readonly PlayAiModule[], drawnSoFar
 }
 
 /**
+ * 该不该进「领奖段」（抽页面模块 + 刮主题模块）。
+ *
+ * 两条独立的线，任一成立就去：
+ * · 页面模块还有余额（`shouldDraw`）；
+ * · 有主题模块可刮（`canScratch` 且本趟还没刮过）。
+ *
+ * 分开写是因为它们**互不依赖**：主题模块的刮刮乐不看 `drawTimes`（那是页面模块的余额）。
+ */
+function shouldEnterAward(
+  deps: TaskDeps,
+  modules: readonly PlayAiModule[],
+  drawnSoFar: number,
+  scratched: readonly string[],
+): boolean {
+  if (shouldDraw(deps, modules, drawnSoFar)) return true;
+  return modules.some((m) => canScratch(m) && !scratched.includes(m.moduleId));
+}
+
+/**
  * 还**需不需要**再做任务。
  *
  * 只有一个判据：**今天攒够没有**（`todayGetLotteryCount >= PLAYAI_TARGET_DRAWS`）。
@@ -548,7 +570,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         const why = `今天已经攒够 ${PLAYAI_TARGET_DRAWS} 次了，不再做任务`;
         // 注意：**"不做任务"不等于"不抽"**。攒够次数正是为了抽 —— 这里要是直接 `done`，
         // 次数就永远躺在账上（实跑现场：日志说"已经攒够 5 次了"，然后一趟结束，一发没抽）。
-        if (shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
+        if (shouldEnterAward(deps, got.modules, st.drawnThisRun ?? 0, st.scratchedThisRun ?? [])) {
           st.phase = 'draw';
           save(deps, st);
           return { ok: true, note: `${why}，去抽 —— ${line}` };
@@ -563,7 +585,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         // 注意：**追加**不是覆盖：一趟会连做几件，覆盖的话前面几件的成绩全没了
         // （验证故障现场：做完「AI助手」之后下一件点不动，账上只剩"没有插件会做的"）。
         st.lines = [...(st.lines ?? []), `没有我会做的可做任务（${line}）`];
-        if (shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
+        if (shouldEnterAward(deps, got.modules, st.drawnThisRun ?? 0, st.scratchedThisRun ?? [])) {
           st.phase = 'draw';
           save(deps, st);
           return { ok: true, note: `没有要做的任务（${line}）` };
@@ -777,7 +799,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
           const prog = gotNow !== null ? `今天 ${gotNow}/${PLAYAI_TARGET_DRAWS} 次` : `${doneCount} 件`;
           return { ok: true, note: `「${t.name}」做完了（${prog}）` };
         }
-        if (shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
+        if (shouldEnterAward(deps, got.modules, st.drawnThisRun ?? 0, st.scratchedThisRun ?? [])) {
           st.phase = 'draw';
           save(deps, st);
           return { ok: true, note: `「${t.name}」做完了` };
@@ -804,7 +826,10 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         return { ok: true, pending: true, note: `「${t.name}」做了，等了 68 秒仍未确认完成` };
       }
       // 没有下一件了：要是前面做成过、次数也在，抽奖照样给机会
-      if ((st.doneCount ?? 0) > 0 && shouldDraw(deps, got.modules, st.drawnThisRun ?? 0)) {
+      if (
+        (st.doneCount ?? 0) > 0 &&
+        shouldEnterAward(deps, got.modules, st.drawnThisRun ?? 0, st.scratchedThisRun ?? [])
+      ) {
         st.phase = 'draw';
         save(deps, st);
         return { ok: true, pending: true, note: `「${t.name}」做了，等了 68 秒仍未确认完成` };
@@ -817,10 +842,15 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
     // ⑤ 抽一发（**写**：花次数）。只在"开了代抽 + 今天还有次数"时才走到这里
     case 'draw': {
       const page = pageModule(st.modules);
-      if (page === undefined) {
+      // 主题模块的刮刮乐先做（每模块一次，判据照页面 JS，见 `canScratch`）。
+      // 它与页面模块的抽奖是**两条独立的线**：一个按余额抽，一个一次性刮。
+      const scratchable = (st.modules ?? []).filter(
+        (m) => canScratch(m) && !(st.scratchedThisRun ?? []).includes(m.moduleId),
+      );
+      if (page === undefined && scratchable.length === 0) {
         st.phase = 'done';
         save(deps, st);
-        return { ok: true, idle: true, note: '没有页面模块 —— 不抽' };
+        return { ok: true, idle: true, note: '没有可领的（页面模块没次数，主题模块也都刮过了）' };
       }
       // 抽奖是"会发东西"的动作，必须用**这一页自己的**票与会话。
       // 换票失败就不抽：拿别的页面的票去抽，拿到的可能是空奖而不是报错 ——
@@ -849,6 +879,55 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       s.jwt = sNow.jwt;
       s.pageToken = sNow.pageToken;
       s.userDomainId = sNow.userDomainId;
+      // ⓪ 主题模块的刮刮乐（每模块一次）。**埋点先发**：实拍那两发
+      //    `National_playAI_click_scratch` / `_notApp` 与 `timed/lottery` 只隔 3 毫秒。
+      const sm = scratchable[0];
+      if (sm !== undefined) {
+        for (const kw of scratchJournalingKeywords()) {
+          await callRawText(deps.transport, journalingRequest(s, kw, deps.baseUrl));
+        }
+        const res = await callRawText(deps.transport, timedLotteryRequest(s, sm.moduleId, deps.baseUrl));
+        st.scratchedThisRun = [...(st.scratchedThisRun ?? []), sm.moduleId];
+        const who = sm.subtitle !== '' ? sm.subtitle : sm.moduleId;
+        if (!res.ok) {
+          st.phase = 'done';
+          save(deps, st);
+          return { ok: false, note: `刮「${who}」没发出去：${res.error ?? '未知失败'}` };
+        }
+        const env = parseEnvelope(res.text);
+        if (!env.ok) {
+          st.phase = 'done';
+          save(deps, st);
+          return { ok: false, note: `刮「${who}」被拒：${env.error}` };
+        }
+        const d = parseDraw(env.result);
+        // 重读模块：让 `drawTime` 反映出来（也决定还有没有下一个可刮的）
+        const again = await readModules(deps.transport, s, deps.baseUrl);
+        if (again.ok) st.modules = again.modules;
+        // 刮到的结果进 `lines`：它和"做完了 N 件"一样是**本趟的成绩**，
+        // 必须出现在汇总里，否则用户只看到后面那句（还可能是"没成"）。
+        // 奖品进 `lines`（info —— 那是**本趟的成绩**，用户要看"拿到了什么"）；
+        // `note` 只留过程句（debug）。两处都写同一句就是重复印两遍。
+        const got =
+          d.win === true
+            ? `刮「${who}」中了：${d.prizeName || '（没给名字）'}`
+            : d.win === false
+              ? `刮「${who}」没中`
+              : `刮「${who}」的回执没有 isWin —— 判不出中没中`;
+        if (d.win === true || d.win === false) st.lines = [...(st.lines ?? []), got];
+        save(deps, st);
+        return { ok: true, note: `刮了「${who}」` };
+      }
+
+      // 没得刮了 ⇒ 看页面模块还有没有次数；没有就收工。
+      // 不判这一道的话，刮完会接着拿 0 余额去撞 `page/lottery`，
+      // 服务端回「抽奖次数用完啦」，整趟被染成失败 —— 而这一趟其实是成的。
+      if (!shouldDraw(deps, st.modules, st.drawnThisRun ?? 0)) {
+        st.phase = 'done';
+        save(deps, st);
+        return { ok: true, idle: true, note: '没有可领的了' };
+      }
+
       // ① 埋点先发 —— 「记得埋点也调用一下，无所谓有没有作用，防患于未然」。
       // 注意：失败一律吞掉：埋点不该让抽奖停下来（直播族的注释里也写着"少发可能被静默拒"，
       // 但那是推测；宁可多发一条，不能因为埋点挂了就抽不成）。
@@ -861,6 +940,12 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       // 所以"收下新会话"是把好会话换成一条没经过登录的匿名会话，抽奖会静默不中。
       for (const kw of lotteryJournalingKeywords((st.drawnThisRun ?? 0) + 1)) {
         await callRawText(deps.transport, journalingRequest(s, kw, deps.baseUrl));
+      }
+      if (page === undefined) {
+        // 只剩主题模块、没有页面模块：刮完就收工
+        st.phase = 'done';
+        save(deps, st);
+        return { ok: true, idle: true, note: '主题模块刮完了（页面模块没有次数）' };
       }
       const res = await callRawText(deps.transport, lotteryRequest(s, page.moduleId, deps.baseUrl));
       const day = loadDrawDay(deps.store, dayKey(deps));

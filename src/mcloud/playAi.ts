@@ -456,6 +456,65 @@ export function lotteryRequest(
   };
 }
 
+/**
+ * 刮奖前的埋点（实拍 2026-12-02：`National_playAI_click_scratch` 两发，
+ * 紧跟其后就是 `timed/lottery` —— 中间只隔 3 毫秒）。
+ *
+ * 与抽奖那对（`_click_lottery_task` / `continueLottery`）是**不同的关键字**：
+ * 刮刮乐是"点击刮奖"，抽奖是"点击抽奖任务"。别混用。
+ */
+export function scratchJournalingKeywords(): string[] {
+  return ['National_playAI_click_scratch', 'National_playAI_click_scratch_notApp'];
+}
+
+/**
+ * 主题模块**刮奖**（写）：`POST /ycloud/funai/api/timed/lottery`，body `{"moduleId":"2-…"}`。
+ *
+ * 与 `page/lottery` 是**两条独立的线**：页面模块（`1-…`）按 `drawTimes` 余额抽；
+ * 主题模块（`2-…`）是**一次性刮刮乐**，每模块一次、刮完记 `drawTime`。
+ * 实拍（2026-12-02）这一发中了 10云盘专属AI豆。
+ *
+ * 注意 `moduleId` **必须现取**（`2-261104-1` 这种随周次变），不许写死。
+ */
+export function timedLotteryRequest(
+  s: PlayAiSession,
+  moduleId: string,
+  base?: string | undefined,
+): BuiltRequest {
+  return {
+    url: playAiUrl(PLAYAI_EP.timedLottery, base),
+    method: 'POST',
+    headers: {
+      ...playAiHeaders(s, { showLoading: true }),
+      'content-type': 'application/json;charset=UTF-8',
+      origin: 'https://m.mcloud.139.com',
+    },
+    body: JSON.stringify({ moduleId }),
+  };
+}
+
+/**
+ * 这个主题模块现在能不能刮。
+ *
+ * 判据逐字照页面 JS（`National_playAI.*.js` 的渲染条件）：
+ * ```js
+ * de.drawTime
+ *   ? 显示结果
+ *   : de.isCompleteTask && !de.drawTime ? 显示刮奖按钮 : 不显示
+ * ```
+ * `isCompleteTask` 是页面自己算的：`taskIds` **全部** `isComplete === 1`。
+ *
+ * 三条缺一不可：① 是主题模块（有任务、没有 `drawTimes` 那套余额）；
+ * ② 任务全做完；③ 还没刮过（`drawTime` 空）。
+ */
+export function canScratch(m: PlayAiModule): boolean {
+  if (m.drawTime !== '') return false;
+  if (m.tasks.length === 0) return false;
+  // 页面模块（1-…）走 `page/lottery`，不是刮刮乐
+  if (m.drawTimes !== null) return false;
+  return m.tasks.every((t) => t.isComplete === true);
+}
+
 /** 一次抽奖的结果（只留判据格 + 奖品名）。 */
 export interface PlayAiDraw {
   /** `isWin === 1` 才算中；没有这个键 ⇒ `null`（判不出来就别当成功） */
@@ -508,6 +567,20 @@ export interface PlayAiModule {
   drawTimes: number | null;
   drawsUsed: number | null;
   todayGetLotteryCount: number | null;
+  /**
+   * 主题模块的**刮奖时间**（页面模块是 `null`）。有值 = 这个模块已经刮过了。
+   *
+   * 页面 JS 的判据（`National_playAI.*.js`）：
+   * ```js
+   * de.drawTime
+   *   ? 显示刮奖结果（drawResult / 谢谢参与）
+   *   : de.isCompleteTask && !de.drawTime ? 显示刮奖按钮 : 不显示
+   * ```
+   * ⇒ **每个主题模块只能刮一次**，条件是"它的任务全做完 + 没刮过"。
+   */
+  drawTime: string;
+  /** 刮出来的奖品名（没中时是空串） */
+  drawResult: string;
   tasks: PlayAiTask[];
 }
 
@@ -546,6 +619,8 @@ export function parseModules(result: unknown): PlayAiModule[] {
       drawTimes: num(o['drawTimes']),
       drawsUsed: num(o['drawsUsed']),
       todayGetLotteryCount: num(o['todayGetLotteryCount']),
+      drawTime: typeof o['drawTime'] === 'string' ? o['drawTime'] : '',
+      drawResult: typeof o['drawResult'] === 'string' ? o['drawResult'] : '',
       tasks,
     };
   };

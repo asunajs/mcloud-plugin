@@ -108,6 +108,8 @@ export interface PlayAiState {
    * 注意：「获取到次数就抽」。所以抽完不直接收工，还有次数就回 `draw` 再来一次。
   */
   drawnThisRun?: number | undefined;
+  /** 本趟刮过奖的主题模块 id（每模块只刮一次，刮过就不再挑）。 */
+  scratchedThisRun?: string[] | undefined;
   /** 本次运行已经回读了几次（见 `verify` 那段的"再读一次"）。 */
   verifyTries?: number | undefined;
   /** 动作那一步**成了没有**。没成的话不必等那 3 秒 —— 服务端不会因为等一会儿就翻位。 */
@@ -189,6 +191,9 @@ export function takePlayAiSummary(
     );
     bits.push(`${pending.length} 件这次查不到`);
   }
+  // 主题模块的刮刮乐（每模块一次）—— 奖品在 `lines` 里逐条列，这里只说个数
+  const scratched = st.scratchedThisRun ?? [];
+  if (scratched.length > 0) bits.push(`刮了 ${scratched.length} 个主题模块`);
   // 本趟一件都没做（攒够了 / 没得做）：不写"没做"，那已经在别处说过。
   lines.push(...st.lines);
 
