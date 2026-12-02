@@ -156,6 +156,10 @@ export async function runCloudActs(deps: TaskDeps): Promise<TaskOutcome> {
   }
   return {
     ok: okCount > 0,
+    // 这是**读数**（5 个端点全 GET，没有写口）：读到了不等于"这一趟做成了什么"。
+    // 不标 idle 的话 `stepLevel` 会涂成 success —— 而它每次跑都长这样，
+    // 天天绿的东西等于没有信号。
+    idle: true,
     note:
       okCount === 0
         ? '活动面全部失败'

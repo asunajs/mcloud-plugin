@@ -192,7 +192,7 @@ async function stepAiToolsGen(
   const taskId = parseGenTask(res.text);
   if (taskId === undefined) {
     const why = upsteamMessage(res.text);
-    return fail(`「${a.name}」提交生成被拒：${why === '' ? '回执里没有 taskId' : why}`);
+    return fail(`「${a.name}」提交生成：${why === '' ? '回执里没有 taskId' : why}`);
   }
   advance(a, 'aitools-poll', { aiTaskId: taskId, aiPolls: '0' });
   return more(`「${a.name}」已提交生成（taskId ${taskId}）—— 下一步等结果`);
@@ -212,7 +212,7 @@ async function stepAiToolsPoll(
     // 真跑已知问题：轮询空转放弃、日志写"没成"，但回读 `isComplete` 其实是 1 ——
     // 那句假话会留在运行记录里让用户以为失败了。
     // 真判据是后面的回读（`verify` 阶段），这里如实说"还在算"就交出去。
-    return done(`「${a.name}」已提交，服务端还在算（问了 ${polls} 次）—— 回读看认不认`);
+    return done(`「${a.name}」已提交，服务端还在算（问了 ${polls} 次）`);
   }
   const res = await send(deps, taskResultRequest(taskId));
   if (!res.ok) return fail(`「${a.name}」查结果没成：${res.error ?? '未知失败'}`);
@@ -494,11 +494,14 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
   if (a.step === 'ai-chat') {
     const res = await send(deps, aiChatRequest(data.authz ?? '', data.domain ?? '', '你好'));
     const sse = res.ok ? parseSse(res.text) : { events: 0, text: '' };
-    // 注意：没回话**不判死**：与 App 任务 609 同一条口径（成败看服务端认不认）
+    // 没回话**不判死**：成败的判据是回读服务端（与 App 任务 609 同一条口径）。
+    //
+    // 但**不许写"等服务端认"**：那是把结论推给下一次。这里当场把**事实**说清 ——
+    // 没拿到回复。回读紧接着就做，结论在那一拍给（成功 / 没成 / 这次查不到）。
     return done(
       sse.events > 0 && sse.text !== ''
         ? `和灵犀聊了一句（${sse.text.slice(0, 12)}…）——「${a.name}」`
-        : `灵犀对话没取到输出（events=${sse.events}）——「${a.name}」记下，等服务端认`,
+        : `灵犀对话没取到回复（events=${sse.events}）——「${a.name}」`,
     );
   }
 
@@ -530,7 +533,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     return done(
       sse.events > 0 || sse.text !== ''
         ? `拍了一张问 AI（events=${sse.events}）——「${a.name}」`
-        : 'AI 相机对话没取到输出 —— 记下，等服务端认',
+        : 'AI 相机对话没取到回复',
     );
   }
 
@@ -613,7 +616,7 @@ export async function claimAction(
   if (!res.ok) return { ok: false, note: `领奖「${name}」没成：${res.error ?? '未知失败'}`, prizes: [] };
   const env = parsePk(res.text);
   if (!env.ok) {
-    return { ok: false, note: `领奖「${name}」没成：服务端说 ${env.message || `code=${env.code}`}`, prizes: [] };
+    return { ok: false, note: `领奖「${name}」：${env.message || `code=${env.code}`}`, prizes: [] };
   }
   const out = parseClaim(env.result);
   if (out.prizes.length === 0 && out.failures.length === 0) {
@@ -621,7 +624,7 @@ export async function claimAction(
     if (!out.allSuccess) {
       return { ok: false, note: `领奖「${name}」没成：服务端 code=0 但 allSuccess=false`, prizes: [] };
     }
-    return { ok: true, note: `领奖「${name}」：服务端说成功（没报奖品名）`, prizes: [] };
+    return { ok: true, note: `领奖「${name}」：成功（没报奖品名）`, prizes: [] };
   }
   if (out.failures.length > 0 && out.prizes.length === 0) {
     return { ok: false, note: `领奖「${name}」没到：${out.failures.join('；')}`, prizes: [] };

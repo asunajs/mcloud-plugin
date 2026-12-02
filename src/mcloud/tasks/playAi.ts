@@ -639,7 +639,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (!env.ok) {
         st.phase = 'done';
         save(deps, st);
-        return { ok: false, note: `「${t.name}」上报被拒：${env.error}` };
+        return { ok: false, note: `「${t.name}」登记：${env.error}` };
       }
       // 转写已经「做完」了（那一发就是完成口）⇒ 直接回读判据，不进动作层
       if (isTranscription) {
@@ -903,7 +903,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
           if (/已刮|已经刮|重复|已抽|次数用完/.test(env.error)) {
             return { ok: true, idle: true, note: `「${who}」已经刮过了` };
           }
-          return { ok: false, note: `刮「${who}」被拒：${env.error}` };
+          return { ok: false, note: `刮「${who}」：${env.error}` };
         }
         const d = parseDraw(env.result);
         // 重读模块：让 `drawTime` 反映出来（也决定还有没有下一个可刮的）

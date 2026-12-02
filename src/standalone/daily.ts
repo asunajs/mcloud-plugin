@@ -8,12 +8,19 @@ import { loadAccounts } from '../mcloud/accounts.ts';
 import type { Runtime } from './runtime.ts';
 import type { TaskSwitchId } from '../mcloud/tasks/taskSwitches.ts';
 
+import type { LineLevel } from '../mcloud/tasks/stepLog.ts';
+
 export interface DailyAccountResult {
   acctId: string;
   label: string;
   ok: boolean;
   note: string;
   detail: string[];
+  /**
+   * 与 `detail` 一一对应的级别（`stepLevel` 给的）。
+   * CLI 直接拿它着色，与面板同一个来源 —— 不从句子反推（见 `dailyRun` 的同名字段）。
+   */
+  detailLevels: LineLevel[];
   steps: { name: string; ok: boolean; note: string; idle?: boolean }[];
 }
 
@@ -62,6 +69,7 @@ export async function runDailyAll(
       ok: r.ok,
       note: r.note,
       detail: r.detail,
+      detailLevels: r.detailLevels,
       steps: r.steps,
     });
   }

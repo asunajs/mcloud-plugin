@@ -1009,7 +1009,23 @@ test('⚠ 日志一行一步，形状照参考实现（成功 / 跳过 / 失败 
   // 一行一个用户认得的任务，结论只有三种说法（`tasks/stepLog.ts::userLine`）
   assert.ok(/const line = userLine\(one\);/.test(daily), '日志行走 userLine');
   const stepLog2 = srcOf('src/mcloud/tasks/stepLog.ts');
-  assert.ok(/if \(!step\.ok\) return `\$\{step\.name\}：没成\$\{why === '' \? '' : ` —— \$\{why\}`\}`;/.test(stepLog2), '没成要带原因');
+  // 失败**不写**「没成 —— <原因>」那种"评价 + 转折 + 理由"的三段式：
+  // 直接给结果（`领取AI豆：服务端说 …`），成没成由级别表达。
+  assert.ok(
+    /if \(!step\.ok\) return `\$\{step\.name\}：\$\{why === '' \? '没成（这次没拿到原因）' : why\}`;/.test(stepLog2),
+    '失败要直接说结果，不写"没成 ——"',
+  );
+  // 只看**代码**（注释里要解释"为什么不这么写"，会带这个形状）
+  const stepLogCode = stepLog2
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('//'))
+    .join('\n');
+  assert.equal(
+    /没成 —— /.test(stepLogCode),
+    false,
+    '`userLine` 的代码里不许再出现「没成 ——」',
+  );
   assert.ok(/return `\$\{step\.name\}：\$\{why === '' \? '好了' : why\}`;/.test(stepLog2), '成了也把"发生了什么"说出来，不写"成了"');
 
   // 两个小工具在共享模块里（三块任务页都用同一套，别各写一份）
@@ -1020,7 +1036,8 @@ test('⚠ 日志一行一步，形状照参考实现（成功 / 跳过 / 失败 
   assert.ok(/走到第 \\d\+ 步就停了/.test(stepLog), '旧记录写法二');
   assert.ok(/note\.includes\('还有没做完的'\)/.test(stepLog), '现在的写法');
   assert.ok(/export function trimNote\(name: string, note: string\): string/.test(stepLog), '要剥掉重复的"步骤名："');
-  assert.ok(/服务端说：\$\{msg\}/.test(stepLog), '`code=500 msg=…` 要说人话');
+  // 有 msg 就只留 msg，不加「服务端说：」这个主语 —— 整条链只有移动云盘会说话
+  assert.ok(/t = msg === '' \? `没给原因（编号 \$\{raw\[1\]\}）` : msg;/.test(stepLog), '`code=500 msg=…` 只说 msg');
   assert.ok(/from '\.\.\/(?:\.\.\/)?mcloud\/tasks\/stepLog\.ts'/.test(daily), '日常要用共享的那两个');
   assert.ok(/from '\.\.\/(?:\.\.\/)?mcloud\/tasks\/stepLog\.ts'/.test(liveSource()), '直播也要用同一套');
   assert.ok(/const line = userLine\(one\);/.test(daily), '格式由 `userLine` 决定：`签到：网盘签到成功` / `复活卡：没成 —— 原因`');

@@ -91,7 +91,7 @@ export async function runOwnedCleanup(
   if (!res.ok) {
     return {
       ok: false,
-      note: `清理 ${ids.length} 个文件没成 —— ${res.error ?? '请求失败'}（过一会儿点「现在跑一次」再试）`,
+      note: `清理 ${ids.length} 个文件：${res.error ?? '请求没发出去'}（过一会儿点「现在跑一次」再试）`,
     };
   }
   const parsed = parseTrashResult(res.text);

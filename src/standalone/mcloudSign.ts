@@ -95,8 +95,14 @@ export async function run(configPath?: string, argv: readonly string[] = []): Pr
       // 账号段头照 mcloud-sign：`------ 账号 1 (账号1) ------`
       log.info(`------ 账号 ${i + 1} (${r.label}) ------`);
       // 任务行去掉 `[账号]` 前缀 —— 段头已经说明了是谁；
-      // 类型沿用面板那套判据（success/fail/warn/info/debug），只是这里由 CLI 着色。
-      for (const line of r.detail) log[lineLevel(line)](line);
+      // 级别**直接用面板那一份**（`detailLevels`，由 `stepLevel` 按步骤成败给）。
+      // 不从句子反推：句子已经不写"没成"了，而 `lineLevel` 还会把
+      // 「没有新**领到**许愿码」判成 success（`领到` 命中奖励口径）。
+      // R3：面板与 CLI 必须同一个结论，着色也是。
+      r.detail.forEach((line, i) => {
+        const lv = r.detailLevels[i] ?? lineLevel(line);
+        log[lv](line);
+      });
       // mcloud-sign 没有「15 步全部完成…」这行；账号完成句就是本次运行的收尾。
       log.info(`账号 ${i + 1} 执行完成`);
       if (!r.ok) bad += 1;

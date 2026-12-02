@@ -392,7 +392,7 @@ export async function runTask(
       const plain = note.replace(/^code=(-?\d+)(?: msg=(.*))?$/, (_m, _c, msg: string | undefined) =>
         msg === undefined || msg.trim() === '' ? '' : msg.trim(),
       );
-      return { ok: true, note: plain === '' ? '已经做过了' : `已经做过了（服务端说：${plain}）` };
+      return { ok: true, note: plain === '' ? '已经做过了' : `已经做过了（${plain}）` };
     }
     recordError(deps.store, spec.task, note, deps.nowIso);
     return { ok: false, note };

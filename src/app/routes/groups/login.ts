@@ -226,7 +226,7 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
           const pr = await loginCall(deps, sliderPuzzleRequest(c, newTid(), sliderPuzzleBody(s.phone), base));
           if (pr.env === null) return { error: `取滑块没成功：${pr.error}` };
           if (!isSuccessCode(pr.env.code)) {
-            return { error: `取滑块被拒：${pr.env.message || `code=${pr.env.code}`}` };
+            return { error: `取滑块：${pr.env.message || `code=${pr.env.code}`}` };
           }
           try {
             const puzzle = parseSliderPuzzle(pr.env);
@@ -277,7 +277,7 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
         );
         if (r.env === null) return json(502, { error: `取滑块失败：${r.error}` });
         if (!isSuccessCode(r.env.code)) {
-          return json(200, { ok: false, note: `取滑块被拒：${r.env.message || `code=${r.env.code}`}` });
+          return json(200, { ok: false, note: `取滑块：${r.env.message || `code=${r.env.code}`}` });
         }
         let puzzle;
         try {
@@ -392,7 +392,7 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
           );
           if (pr.env === null) return { error: `取滑块没成功：${pr.error}` };
           if (!isSuccessCode(pr.env.code)) {
-            return { error: `取滑块被拒：${pr.env.message || `code=${pr.env.code}`}` };
+            return { error: `取滑块：${pr.env.message || `code=${pr.env.code}`}` };
           }
           try {
             const puzzle = parseSliderPuzzle(pr.env);
@@ -537,7 +537,7 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
         // 注意：错误信息里**不许回显口令**（日志与响应都不行）
         const note =
           r.env.code === CODES.LOGIN_FAILED
-            ? '服务端说登录失败 —— 手机号或口令不对（也可能是设备头被拒）'
+            ? '登录失败：手机号或口令不对（也可能是设备头被拒）'
             : `登录没成：${out.kind === 'other' ? out.message || `code=${out.code}` : out.kind}`;
         return json(200, { ok: false, stop: true, note });
       },

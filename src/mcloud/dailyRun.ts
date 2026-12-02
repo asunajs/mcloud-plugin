@@ -3,7 +3,8 @@
 // 这里只放**不依赖 host-api** 的任务编排；账号循环、cron、日志落盘留在入口。
 
 import { drain } from '../drain.ts';
-import { isPlumbing, stepTally, userLine } from './tasks/stepLog.ts';
+import { isPlumbing, lineLevel, stepLevel, stepTally, userLine } from './tasks/stepLog.ts';
+import type { LineLevel } from './tasks/stepLog.ts';
 import type { TaskDeps, TaskOutcome } from './tasks/base.ts';
 import type { DailyStep } from './dailyState.ts';
 import type { SessionRecipe } from './h5session.ts';
@@ -162,7 +163,11 @@ export function playAiStepLine(note: string): string {
 export async function runDaily(
   deps: TaskDeps,
   opts: {
-    onLine?: (line: string) => void;
+    /**
+     * 一行给用户看的话 + 它该用的级别。
+     * 级别由**步骤本身**（`stepLevel`）给，不靠解析文本 —— 句子里已经不写"没成"了。
+     */
+    onLine?: (line: string, level: LineLevel) => void;
     onPhase?: (phase: string) => void;
     /** 长状态机的逐步原始文本（上传 / 打卡 / 重试）—— 不等整步结束。 */
     onNote?: (note: string) => void;
@@ -175,12 +180,22 @@ export async function runDaily(
   ok: boolean;
   note: string;
   detail: string[];
+  /**
+   * 与 `detail` **一一对应**的级别。
+   *
+   * 为什么单列：级别由步骤本身定（`stepLevel`），不该从句子反推 ——
+   * 句子已经不写"没成"了，而 `lineLevel` 那套正则还会把
+   * 「没有新**领到**许愿码」判成 `success`（`领到` 命中奖励口径）。
+   * CLI 直接拿这个数组着色，与面板同一个来源。
+   */
+  detailLevels: LineLevel[];
   steps: DailyStep[];
 }> {
   // 真实起点：最后那行「用时 X 秒」用它算（**不是**日志时间戳用的那个冻结值）
   const started = Date.now();
   const steps: StepResult[] = [];
   const detail: string[] = [];
+  const detailLevels: LineLevel[] = [];
 
   const push = (r: StepResult): StepResult => {
     // 注意：每一行都打 `plumb` 标记（管道步骤成功时界面不显示）——
@@ -194,7 +209,10 @@ export async function runDaily(
     // 否则用户在 CLI 上只能看到一句小结 —— 那就是改动可见输出。
     for (const line of one.lines ?? []) {
       detail.push(line);
-      opts.onLine?.(line);
+      // 逐行读数不是"这一步的结论"，级别照旧由文本判（`lineLevel`）
+      const lv = lineLevel(line);
+      detailLevels.push(lv);
+      opts.onLine?.(line, lv);
     }
     // 一行一个用户认得的任务（`userLine` 里定了口径：成了 / 没成+原因 / 跳过）。
     // 注意：管道步骤（换票）成功时不出现；「走到第 N 步」这种内部机制也不出现。
@@ -207,9 +225,11 @@ export async function runDaily(
     const line = userLine(one);
     if (line !== null) {
       detail.push(line);
+      const lv = stepLevel(one);
+      detailLevels.push(lv);
       // 边跑边打：面板的日志流是实时的，但以前要等 `runDaily` 整趟返回
       // 才在入口统一打印，任务一慢就只剩开头三行。
-      opts.onLine?.(line);
+      opts.onLine?.(line, lv);
     }
     return one;
   };
@@ -674,6 +694,7 @@ export async function runDaily(
           ? `${steps.length} 步都有结果（${done} 步有动作，${pendingCount} 项等服务端确认，用时 ${(elapsed / 1000).toFixed(1)}s）`
           : `${steps.length} 步全部完成（${done} 步有动作，用时 ${(elapsed / 1000).toFixed(1)}s）`,
       detail,
+      detailLevels,
       steps: steps.map(shape),
     };
   }
@@ -697,6 +718,7 @@ export async function runDaily(
       return `${base} —— 登录状态失效了，去「账号」页重新导入会话`;
     })(),
     detail,
+    detailLevels,
     steps: steps.map(shape),
   };
 }

@@ -143,7 +143,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (!res.ok) return { ok: false, note: `任务列表没读到：${res.error ?? '未知失败'}` };
       const env = parsePk(res.text);
       if (!env.ok) {
-        return { ok: false, note: `任务列表没成：服务端说 ${env.message || `code=${env.code}`}` };
+        return { ok: false, note: `任务列表：${env.message || `code=${env.code}`}` };
       }
       const tasks = tasksFrom(env.result);
       const plan = planTasks(tasks);
@@ -192,7 +192,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       clearAttempt(st);
       if (out.failed === true) {
         st.failed.push({ id, name, why: out.note });
-        pkLine(st, `「${name}」没成 —— ${out.note}`);
+        pkLine(st, `「${name}」：${out.note}`);
       } else {
         st.executed += 1;
         if (!st.touched.includes(id)) st.touched.push(id);
@@ -211,7 +211,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       const res = await callRawText(deps.transport, listRequest(s, deps.baseUrl));
       if (!res.ok) return { ok: false, note: `复查没读到任务表：${res.error ?? '未知失败'}` };
       const env = parsePk(res.text);
-      if (!env.ok) return { ok: false, note: `复查没成：服务端说 ${env.message || `code=${env.code}`}` };
+      if (!env.ok) return { ok: false, note: `复查：${env.message || `code=${env.code}`}` };
       const tasks = tasksFrom(env.result);
       const byId = new Map(tasks.map((t) => [t.id, t]));
       let success = 0;
@@ -325,7 +325,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
           ok: true,
           note:
             ledger.remaining === undefined
-              ? '读剩余抽奖次数没成 —— 按上限试抽'
+              ? '没读到剩余抽奖次数，按上限试抽'
               : `还剩 ${ledger.remaining} 次抽奖机会 —— 下一步抽`,
         };
       }
@@ -340,7 +340,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       }
       const env = parsePk(res.text);
       if (!env.ok) {
-        const why = `抽奖没成：服务端说 ${env.message || `code=${env.code}`}`;
+        const why = `抽奖：${env.message || `code=${env.code}`}`;
         st.failed.push({ id: 0, name: '抽奖', why });
         pkLine(st, why);
         st.phase = 'progress';

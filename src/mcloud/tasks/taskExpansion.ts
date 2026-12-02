@@ -526,7 +526,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 注意：清失败**不推进游标**：文件还在网盘里，后续运行要接着清（链尾那一枪也还留着它）。
     if (!res.ok) return { ok: false, note: `${label}失败：${res.error ?? '未知失败'}（文件先留着，过一会儿点「现在跑一次」再清）` };
     const parsed = parseTrashResult(res.text);
-    if (!parsed.ok) return { ok: false, note: `${label}被拒：${parsed.why}（文件先留着，过一会儿点「现在跑一次」再清）` };
+    if (!parsed.ok) return { ok: false, note: `${label}：${parsed.why}（文件先留着，过一会儿点「现在跑一次」再清）` };
     // 确认删掉了才从兜底名单里注销；否则留给链尾那一枪重试。
     unregisterOwnedFile(deps, fileId);
     // 记下"这枚已经清过"：只读复查那趟再走到 cleanup 时不能拿同一个 id 再删一次

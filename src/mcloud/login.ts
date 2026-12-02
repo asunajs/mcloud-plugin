@@ -967,7 +967,7 @@ export function applyPoll(
       };
     default:
       return {
-        session: { ...s, lastNote: `服务端说：${out.message || `code=${out.code}`}` },
+        session: { ...s, lastNote: `${out.message || `code=${out.code}`}` },
         stop: true,
         ok: false,
         note: `登录没成：${out.message || `code=${out.code}`}`,

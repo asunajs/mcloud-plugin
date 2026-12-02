@@ -101,7 +101,7 @@ export async function runDailyTask(ctx: DailyCtx, p: TaskPayload): Promise<void>
         // 上传 / 访问日志 / 打卡这些是**排查细节**，走 debug；
         // info 只留用户能看懂的任务结论。
         onNote: (note) => logBoth(store, 'debug', `${tag} ${note}`, nowIso),
-        onLine: (line) => {
+        onLine: (line, level) => {
           // `onceHint`：跨账号的同一句解释只说一遍（见 stepLog.ts 那段）
           const shown = lineText(onceHint(line, onceHints));
           if (shown === prev) return;
@@ -111,7 +111,10 @@ export async function runDailyTask(ctx: DailyCtx, p: TaskPayload): Promise<void>
             skippedSteps.push(shown.split('：')[0] ?? shown);
             return;
           }
-          logBoth(store, lineLevel(shown), `${tag} ${shown}`, nowIso);
+          // 级别由调用方给（`stepLevel`：由步骤成败决定）。
+          // 不再从文本里解析 —— 句子里已经不写"没成"了（见 `userLine`），
+          // 靠 `/没成/` 判级别会判不出来，而且换个说法就漏判。
+          logBoth(store, level ?? lineLevel(shown), `${tag} ${shown}`, nowIso);
         },
         // 调试运行：只跑选中的族、忽略开关/停用（见 `taskSwitches.parseTaskRunParams`）
         ...(parsed.include === null ? {} : { only: parsed.include }),

@@ -79,14 +79,14 @@ export async function runRevival(deps: TaskDeps): Promise<TaskOutcome> {
   // 「上一年没有云朵记录」是**没得领**，不是故障：改成 skipped，别画成红。
   // 但**本月记下**：这个月不必每趟都问一次；下个月自动失效、会再试。
   if (!out.ok && revivalMessageNothingToRevive(out.note)) {
-    const why = out.note.replace(/^.*?服务端说：/, '');
+    const why = out.note.replace(/^.*?服务端说：/, '').replace(/^.*?没成 —— /, '');
     // 这不是故障：把 runTask 落下的失败标记擦掉，否则状态页/推送还会当红的。
     deps.store.setState('mcloud.last_error.revival', '', deps.nowIso);
     deps.store.setState(STATE_REVIVAL_DONE, month, deps.nowIso);
     return {
       ok: true,
       skipped: true,
-      note: `没有可复活的记录${why === out.note ? '' : `（服务端说：${why}）`}`,
+      note: `没有可复活的记录${why === out.note ? '' : `（${why}）`}`,
     };
   }
   // 真领到了、或服务端说本月已领取 ⇒ 这个月不用再发。

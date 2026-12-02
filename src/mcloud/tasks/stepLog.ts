@@ -27,14 +27,17 @@ export function trimNote(name: string, note: string): string {
   if (lead !== null && name.includes(lead[1] ?? '')) t = t.slice(lead[0].length);
   t = t.replace(/^(第 )?\d+ 步(失败|走完) —— /, '');
   // 传输层那句 `code=500 msg=2025年无云朵记录` 是给排查用的，日志里说人话：
-  // 有 msg 就只留 msg，没有就老实说"只给了个编号"。
+  // 有 msg 就**只留 msg**，没有就老实说"只给了个编号"。
+  //
+  // 不写「服务端说：」这个前缀 —— 整条链除了用户自己，只有移动云盘会说话，
+  // 加个主语等于每行都重复一遍谁在说。用户要的是那句话本身。
   const raw = /^code=(-?\d+)(?: msg=(.*))?$/.exec(t.trim());
   if (raw !== null) {
     const msg = (raw[2] ?? '').trim();
-    t = msg === '' ? `服务端没给原因（编号 ${raw[1]}）` : `服务端说：${msg}`;
+    t = msg === '' ? `没给原因（编号 ${raw[1]}）` : msg;
   }
-  // `（服务端回 {"code":0,"msg":"success",…}）` → `（服务端确认了）`
-  t = t.replace(/（服务端回 \{[^）]*\}）/g, '（服务端确认了）');
+  // `（服务端回 {"code":0,"msg":"success",…}）` → `（确认了）`
+  t = t.replace(/（服务端回 \{[^）]*\}）/g, '（确认了）');
   return t.trim();
 }
 
@@ -59,7 +62,8 @@ export function stepCap(note: string): boolean {
  * 验证：「12 步是啥意思，用户只需要知道成功与否，失败是啥原因」。
  * 所以：
  * · 一行一个**他认得的任务**（签到 / 领取AI豆 / …），名字在前、结论在后；
- * · 结论只有三种说法：`成了` / `没成 —— <原因>` / `跳过`（今天没这回事）；
+ * · 结论直接说**结果**：`签到：网盘签到成功` / `复活卡：2025年无云朵记录`
+ *   —— 不写「没成 —— <原因>」那种三段式（成没成由级别表达）；
  * · 「本次运行走到第 N 步就停了」这种内部机制**不写**——它是"还没做完"，
  * 说成「成了（还有没做完的）」就够了；
  * · **管道步骤**（换票 / 凭据续期）成功时**一行都不写**：用户不需要知道
@@ -71,6 +75,25 @@ export function stepCap(note: string): boolean {
  * 注意：只有**这里**知道哪些算管道；界面读的是运行记录里的 `plumb` 标记。
  */
 const PLUMBING = ['换票', '凭据续期'];
+
+/**
+ * 这一步该用什么级别 —— 由**步骤本身**决定，不靠解析文本。
+ *
+ * 为什么：句子里已经不写"没成"了（见 `userLine`），再拿 `/没成/` 去判级别就判不出来。
+ * 而且文本解析本来就脆：换个说法就漏判，`lineLevel()` 里那堆正则就是证据。
+ * 用户行只有三种状态，一一对上即可。
+ */
+export function stepLevel(step: {
+  ok: boolean;
+  idle?: boolean | undefined;
+  pending?: boolean | undefined;
+  skipped?: boolean | undefined;
+}): LineLevel {
+  if (step.pending === true) return 'info'; // 动作做了、等服务端确认：不是失败
+  if (!step.ok) return 'fail';
+  if (step.idle === true || step.skipped === true) return 'debug'; // 没做事，不占 info
+  return 'success';
+}
 
 /** 这一步是不是内部管道（`userLine` 与运行记录都用它）。 */
 export function isPlumbing(name: string): boolean {
@@ -110,12 +133,16 @@ export function userLine(step: {
   // 「签到翻倍 / 复活卡」是**每月一次**的事：已经做过之后，后面每趟都只是一句
   // 状态，不该在日志里反复出现（mcloud / mcloud-sign 也不会每趟都跑）。
   if (/^(签到翻倍|复活卡)$/.test(step.name) && /(这个月|本月)/.test(why)) return null;
-  // 注意：不写"成了/成功/跳过"这种抽象词（验证：「成了是啥啊」）——
-  // 直接把这一步**发生了什么**说出来：`签到：今天已经签过了`、
-  // `领取AI豆：今天没有可领的`、`复活卡：没成 —— 服务端说：2025年无云朵记录`。
-  // 等服务端确认不是失败：不要写成「没成」，也不要打红。
+  // 不写"成了/成功/跳过"这种抽象词（验证：「成了是啥啊」）——
+  // 直接把这一步**发生了什么**说出来。
+  //
+  // 失败也**不写"没成 —— <原因>"**：那是"评价 + 转折 + 理由"三段式，
+  // 读起来像机器在念报告。直接给**结果**：
+  //   写 `领取AI豆：2025年无云朵记录`
+  //   不写 `领取AI豆：没成 —— 服务端说 2025年无云朵记录`（评价 + 转折 + 主语，全是多余的）
+  // 成没成由**级别**（红/灰）表达，不靠在句子里复述一遍。
   if (step.pending === true) return `${step.name}：${why === '' ? '等服务端确认' : why}`;
-  if (!step.ok) return `${step.name}：没成${why === '' ? '' : ` —— ${why}`}`;
+  if (!step.ok) return `${step.name}：${why === '' ? '没成（这次没拿到原因）' : why}`;
   return `${step.name}：${why === '' ? '好了' : why}`;
 }
 
@@ -206,7 +233,9 @@ export function lineLevel(line: string): LineLevel {
 /** 级联失败的那一行改成"跳过"：不要每行都把根因抄一遍。 */
 export function lineText(line: string): string {
   if (line.includes('还没有网页会话') || line.includes('上面「换票」')) {
-    const m = /^(.+?)：没成 —— /.exec(line);
+    // 取「步骤名：」之前那段。**不再依赖「没成 ——」这个形状** ——
+    // 句子里已经不写它了（见 `userLine`），照旧按它匹配会一个都改不掉。
+    const m = /^([^：]+)：/.exec(line);
     if (m !== null) return `${m[1]}：跳过（没有网页会话）`;
   }
   return line;

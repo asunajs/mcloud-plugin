@@ -270,7 +270,7 @@ test('`register` 被拒 ⇒ 判失败，且**不再**往下做动作', async () 
     if (r.idle === true) break;
   }
   assert.equal(last!.ok, false);
-  assert.match(last!.note, /上报被拒/);
+  assert.match(last!.note, /登记：服务端说|登记：/);
   // 动作链一发都不该发（那些是 ai.yun.139.com 的请求）
   assert.equal(sent.filter((x) => String(x.url).includes('ai.yun.139.com')).length, 0);
 });
@@ -1016,7 +1016,7 @@ test('⚠ 失败时那一步的 note 必须是**失败原因**，不能是读数
   const r = await runDaily(deps, { only: ['playAI'], force: true });
   const step = r.steps.find((s) => s.name === '趣玩AI')!;
   assert.equal(step.ok, false, '写口被拒 ⇒ 这一步是失败');
-  assert.match(step.note, /上报被拒|没成/, `note 要是失败原因：${step.note}`);
+  assert.match(step.note, /登记：|没成/, `note 要是失败原因：${step.note}`);
   assert.equal(/个模块 · .*件任务/.test(step.note), false, `note 不该是读数：${step.note}`);
 });
 
