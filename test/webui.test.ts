@@ -1294,11 +1294,8 @@ test('⚠ 直播页第一行说"在听什么"，不是"池子里有几条口令"
   assert.ok(/下一场 \$\{next\}/.test(js) && /还没探到下一场/.test(js), '没在听就说下一场');
   // 主播在播 ≠ 插件在听。第一行只说**插件在不在干活**；
   // 把"在播"写成主状态会和副标题打架（标题「正在直播」+ 副标「现在没在听」）。
-  assert.ok(
-    /上次探到「\$\{target\}」在播/.test(js),
-    '在播时第一行说"上次探到…在播"，不说成"正在直播"',
-  );
-  assert.equal(/」正在直播`/.test(js), false, '不许再把"在播"写成现在时');
+  // 读数由"进页时探一次"保证是现在（见下面那条），所以这里可以直接说现在
+  assert.ok(/」正在直播`/.test(js), '在播就说"正在直播"');
   assert.ok(!/setText\('live-hero', valid > 0/.test(js), '第一行不许是口令条数');
   // 口令条数降级到第二行，并且说清"要人贴"
   // 口令条数**不在**第二行（那是口令池那一块的属性）
@@ -1306,8 +1303,8 @@ test('⚠ 直播页第一行说"在听什么"，不是"池子里有几条口令"
   assert.ok(/const poolHead = valid > 0 \? `手里有 \$\{valid\} 条能用的口令` : '还没有能用的口令';/.test(js), '条数挪到口令池那行');
   // 第二行说"在不在听 + 为什么"
   assert.ok(/现在没在听 —— \$\{why\}/.test(js), '要带原因');
-  assert.ok(/探到谁都没开播/.test(js), '一间都没播');
-  assert.ok(/探到有 \$\{g\.liveCount\} 间在播，但没有「\$\{target\}」的房间/.test(js), '别人在播要说清不是哪个主播');
+  assert.ok(/谁都没开播/.test(js), '一间都没播');
+  assert.ok(/有 \$\{g\.liveCount\} 间在播，但没有「\$\{target\}」的房间/.test(js), '别人在播要说清不是哪个主播');
   // target 现在提在函数顶部算（标题与副标题共用一份），兜底还在
   assert.ok(/String\(gateNow\.target \|\| '目标主播'\)/.test(js), '旧读数没有名字时要有个不别扭的兜底');
 });
@@ -1988,21 +1985,27 @@ test('⚠ 待领取列表支持折叠「叠加包」：只改显示，不改能�
   );
 });
 
-test('⚠ 门读数只说"哪次探到什么"，不拿时间差推算"现在"', async () => {
+test('⚠ 进直播页就探一次现在，不显示"上次"', async () => {
   // 故障现场：15:30 探到"在播"，21:06 界面照旧说「正在直播」+「现在没在听」。
   // 两行自相矛盾，而根本问题是**拿历史读数当现状**。
   //
-  // 修法不是"算它有多旧" —— 算出来的还是旧结论，只是换了说法。
-  // 界面只说两件事：① 那次探到的原话；② 它是几点探的。
-  // 想知道现在，去探一次（按钮 → `/live/gate/step`）。
-  assert.equal(/gateAgeMs/.test(js), false, '不许拿时间差推算"现在还成不成立"');
-  assert.equal(/gateFreshMs/.test(js), false, '也不许自己发明一个过期阈值');
-  assert.ok(/\$\{when\(gateAt\)\} 探到/.test(js), '要说清"几点探到什么"');
-  assert.ok(/上次探到「\$\{target\}」在播/.test(js), '在播也是"上次探到"，不是"正在"');
-});
-
-test('⚠ 直播页要有「看现在有没有开播」的按钮，且真的发探针', async () => {
-  assert.ok(/id="live-gate-probe"/.test(srcOf('webui/index.html')), '要有这个按钮');
-  assert.ok(/\$\('live-gate-probe'\)\.addEventListener/.test(js), '按钮要挂上处理器');
-  assert.ok(/\/live\/gate\/step/.test(js), '点了要真的发探针，不是刷新页面');
+  // 两种错法都试过，都不对：
+  // · 拿时间差推算（30 分钟阈值）—— 算出来的还是旧结论，只是换了说法；
+  // · 显示"上次探到…"—— 用户打开页面要的是现在，不是历史。
+  //
+  // 正解：进这一页就**问一次上游**（`showBlock` → `autoProbeGateOnce`），问完才画。
+  assert.ok(/if \(name === 'live'\) autoProbeGateOnce\(\);/.test(js), '进直播页要自动探一次');
+  assert.ok(/async function autoProbeGateOnce\(\)/.test(js), '要有这个函数');
+  assert.ok(/\/live\/gate\/step/.test(js), '探针要真的打上游');
+  // 不许出现"上次/上次探到"这种把过去当现状的说法（只看代码，注释里要解释为什么不这么写）
+  const jsCode = js
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('//'))
+    .join('\n');
+  assert.equal(/上次探到/.test(jsCode), false, '不显示"上次探到"');
+  assert.equal(/gateAgeMs|gateFreshMs/.test(js), false, '不许拿时间差推算');
+  // 探完直接说现在
+  assert.ok(/」正在直播`/.test(js), '探到在播就说"正在直播"');
+  assert.ok(/谁都没开播/.test(js), '一间都没播就说清');
 });

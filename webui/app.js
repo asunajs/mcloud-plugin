@@ -1797,11 +1797,10 @@ function renderLive(l) {
   );
   const next = shortWhen(pool.nextStart || (l.auto && l.auto.nextStart) || '');
   const gateNow = l.gate || {};
-  // 门读数只代表**它被探到的那一刻**，不代表现在。
+  // 门读数的时效由**进页时探一次**保证（`showBlock` → `autoProbeGateOnce`），
+  // 不是靠这里算时间差 —— 算出来的还是旧结论，只是换了说法。
   //
-  // 所以这里**不拿时间差去猜"现在还成不成立"** —— 猜出来的还是旧结论，
-  // 只是换了个说法。要不要知道现在，去探一次（`/live/gate/step`），别推算。
-  // 界面能说的只有两件事：① 这次探到的原话；② 它是几点探的。
+  // 所以画的时候它就是"现在"：探完才画，探不到会 toast 说没探到。
   const gateAt = gateNow.at === undefined || gateNow.at === null ? '' : String(gateNow.at);
   const target = String(gateNow.target || '目标主播');
   // 大标题只回答**插件在不在干活**。
@@ -1814,7 +1813,7 @@ function renderLive(l) {
     listening
       ? `正在听${next ? ` ${next} 那场` : ''}`
       : gateAt !== '' && gateNow.active === true
-        ? `上次探到「${target}」在播`
+        ? `「${target}」正在直播`
         : next
           ? `下一场 ${next}`
           : '还没探到下一场',
@@ -1834,15 +1833,15 @@ function renderLive(l) {
     bits.push(next ? `正在听 ${next} 那场` : '正在听');
   } else {
     const g = gateNow;
-    // 只报"那次探到的是什么"，并**带上探的时刻** —— 读者自己知道那是过去的事。
+    // 这个读数**是刚探的**（进页时探过一次，见 `autoProbeGateOnce`），所以直接说现在。
     const why =
       gateAt === ''
         ? ''
         : g.active === true
-          ? `${when(gateAt)} 探到「${target}」在播`
+          ? `「${target}」在播，等这一轮去听`
           : (g.liveCount || 0) === 0
-            ? `${when(gateAt)} 探到谁都没开播`
-            : `${when(gateAt)} 探到有 ${g.liveCount} 间在播，但没有「${target}」的房间`;
+            ? '谁都没开播'
+            : `有 ${g.liveCount} 间在播，但没有「${target}」的房间`;
     bits.push(why === '' ? '现在没在听' : `现在没在听 —— ${why}`);
   }
   setText('live-sub', bits.join(' · ') || '还没有日程 —— 它探到下一场就会自己开始听。');
@@ -2770,6 +2769,39 @@ function paintPrizeSwitching() {
  * 注意：读失败不拦着用户 —— 那句话已经画在卡片里，他点「刷新」能重试。
  */
 let prizesAutoFetched = false;
+/**
+ * 进「直播」页时**探一次现在开没开播**。
+ *
+ * 为什么不是"显示上次探到的"：那个时刻可能是几小时前，场次早散了。
+ * 用户打开这一页想知道的是**现在**，不是历史。
+ *
+ * 只探一次（同一会话内不重复）：门那一步是两拍的状态机（handshake → rooms），
+ * 循环到 `done` 就停。之后再想刷新，切走再切回来即可。
+ */
+let gateProbed = false;
+async function autoProbeGateOnce() {
+  if (gateProbed) return;
+  gateProbed = true;
+  try {
+    let last = null;
+    for (let i = 0; i < 8; i += 1) {
+      last = await api('/live/gate/step', { method: 'POST', write: true });
+      if (last && last.done === true) break;
+    }
+    if (last && last.reading) {
+      // 直接把刚探到的写进 `last`，重画 —— 不等下一次 `/readings`
+      if (last.reading && last.pool) {
+        last.live = { ...(last.live || {}), gate: last.reading, pool: last.pool };
+      }
+      render(last);
+    }
+  } catch (e) {
+    // 探不到就说探不到，别让界面停在旧结论上装作没事
+    toast(`没探到直播状态：${e.message}`, true);
+    gateProbed = false; // 允许下次进页重试
+  }
+}
+
 function autoFetchPrizesOnce() {
   const unusable =
     prizesNow !== null && ((prizesNow.accounts || []).length === 0 || !!prizesNow.failed);
@@ -3590,6 +3622,11 @@ function showBlock(name) {
   if (name === 'exchange') autoFetchPicksOnce();
   // 「领奖」页也是：第一次进就读一次未领取（之后点「刷新」/切账号才重取）。
   if (name === 'prizes') autoFetchPrizesOnce();
+  // 「直播」页：**进去就探一次现在开没开播**。
+  //
+  // 门读数是"某次探测当时"的结论，不是现在。界面不该拿它推算现状，
+  // 也不该让用户点一下才知道 —— 打开这一页时问一次上游，问完就画。
+  if (name === 'live') autoProbeGateOnce();
   // 「调试」页：进去**不跑任何东西**，只把开关与账号画出来、读一次"每族上次"。
   if (name === 'debug') renderDebug();
 }
@@ -4797,23 +4834,6 @@ $('ex-read').addEventListener('click', (e) =>
 );
 
 // 直播
-// 「看现在有没有开播」：**当场探一次**，不拿历史读数推算。
-//
-// 门那一步是状态机（handshake → rooms），一拍只推一段 ⇒ 循环到 `done`。
-// 为什么要这个按钮：`gate.at` 只是"某次探测当时"的时刻。之前界面直接拿它当现状，
-// 于是 15:30 探到"在播"，21:06 还说「正在直播」—— 那个场次早散了。
-$('live-gate-probe').addEventListener('click', (e) =>
-  act(e.currentTarget, async () => {
-    let last = null;
-    for (let i = 0; i < 8; i += 1) {
-      last = await api('/live/gate/step', { method: 'POST', write: true });
-      if (last && last.done === true) break;
-    }
-    toast(last && last.note ? String(last.note) : '探完了');
-    await load();
-  }),
-);
-
 $('live-claim').addEventListener('click', (e) =>
   act(
     e.currentTarget,
