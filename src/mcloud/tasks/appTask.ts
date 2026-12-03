@@ -941,12 +941,12 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       // 分享那一格永远"手里没有文件"。
       if (base.special === 'share' && ours !== undefined) {
         save(deps, { ...base, phase: 'share', fileId: ours, fileOwned: true, day: today(deps) });
-        return { ok: true, note: '文件已传完 —— 下一步分享它' };
+        return { ok: true, note: '文件已传完' };
       }
       if (afterClick) {
         if (ours !== undefined) {
           save(deps, { ...base, phase: 'trash', fileId: ours, fileOwned: true, day: today(deps) });
-          return { ok: true, note: '文件已传完 —— 下一步收尾' };
+          return { ok: true, note: '文件已传完' };
         }
         const out = advance(deps, base);
         return { ok: true, note: `文件已传完（不是本插件生成的）—— ${out.note}` };
@@ -954,7 +954,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       save(deps, { ...base, phase: 'visit', fileId: ours, fileOwned: true, day: today(deps) });
       return {
         ok: true,
-        note: ours ? '文件已传完（收尾要用它的 id）—— 下一步记访问日志' : '文件已传完，但不是本插件生成的 ⇒ 不收尾',
+        note: ours ? '文件已传完（收尾要用它的 id）' : '文件已传完，但不是本插件生成的 ⇒ 不收尾',
       };
     };
     if (uploadDone(deps)) {
@@ -985,7 +985,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const res = await callRawText(deps.transport, journalingRequest(deps, st.itemId));
     if (!res.ok) return itemFailed(deps, st, `记访问日志：${res.error ?? '未知失败'}`);
     save(deps, { ...st, phase: 'click', day: today(deps) });
-    return { ok: true, note: `已记访问日志 #${st.itemId}（HTTP ${res.status}）—— 下一步打卡` };
+    return { ok: true, note: `已记访问日志 #${st.itemId}（HTTP ${res.status}）` };
   }
 
   // ② 打卡
@@ -1055,16 +1055,16 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const sp = specialPhase(stj);
     if (sp !== undefined) {
       save(deps, { ...stj, phase: sp, day: today(deps) });
-      return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn} —— 下一步「${sp}」` };
+      return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn}` };
     }
     if (stj.uploadAfter === true) {
       beginUpload(deps, stj.itemId, '');
       save(deps, { ...stj, phase: 'upload', uploadAfter: false, day: today(deps) });
-      return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn} —— 下一步传文件` };
+      return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn}` };
     }
     if (stj.fileId) {
       save(deps, { ...stj, phase: 'trash', fileOwned: stj.fileOwned ?? true, day: today(deps) });
-      return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn} —— 下一步收尾` };
+      return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn}` };
     }
     const out = advance(deps, stj);
     // 注意：`advance` 现在只回 `ok:true`（"没生效"由收尾那次矩阵复查判，见 `settle`）
@@ -1205,7 +1205,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       data: { ...(st.data ?? {}), linkIds: JSON.stringify(ids) },
       day: today(deps),
     });
-    return { ok: true, note: `分享 #${st.itemId}：外链已建（${ids.length} 条），下一步删掉` };
+    return { ok: true, note: `分享 #${st.itemId}：外链已建（${ids.length} 条）` };
   }
 
   if (st.phase === 'shareDel') {
@@ -1233,10 +1233,10 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       return {
         ok: res?.ok ?? true,
         note: !req
-          ? `分享 #${st.itemId}：没有 linkID 可删 —— 下一步收尾`
+          ? `分享 #${st.itemId}：没有 linkID 可删`
           : res!.ok
-            ? `分享 #${st.itemId}：外链已删 —— 下一步收尾`
-            : `分享 #${st.itemId}：${delWhy} —— 下一步收尾（原因已记下）`,
+            ? `分享 #${st.itemId}：外链已删`
+            : `分享 #${st.itemId}：${delWhy}`,
       };
     }
     const out = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
@@ -1266,7 +1266,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       data: { ...(st.data ?? {}), sso: parsed.value },
       day: today(deps),
     });
-    return { ok: true, note: '邮箱 SSO token 已换到 —— 下一步登录邮箱' };
+    return { ok: true, note: '邮箱 SSO token 已换到' };
   }
 
   if (st.phase === 'mailLogin2') {
@@ -1295,7 +1295,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     });
     return {
       ok: true,
-      note: `邮箱登录成功（sid/rmkey 已拿到）—— 下一步${nextPhase === 'aiQuery' ? '派生 AI 鉴权' : nextPhase === 'mailActiveAction' ? '打邮箱活跃' : nextPhase === 'sendMailAction' ? '发邮件' : nextPhase === 'pdfUpload' ? '传 PDF' : nextPhase === 'billViewAction' ? '看账单' : '取云盘目录'}`,
+      note: `邮箱登录成功（sid/rmkey 已拿到）'aiQuery' ? '派生 AI 鉴权' : nextPhase === 'mailActiveAction' ? '打邮箱活跃' : nextPhase === 'sendMailAction' ? '发邮件' : nextPhase === 'pdfUpload' ? '传 PDF' : nextPhase === 'billViewAction' ? '看账单' : '取云盘目录'}`,
     };
   }
 
@@ -1319,7 +1319,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       data: { ...(st.data ?? {}), noteId, title: noteId.slice(0, 3), headers: JSON.stringify(headers) },
       day: today(deps),
     });
-    return { ok: true, note: '云笔记鉴权成功 —— 下一步建笔记' };
+    return { ok: true, note: '云笔记鉴权成功' };
   }
 
   if (st.phase === 'noteCreate') {
@@ -1337,7 +1337,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     save(deps, { ...st, phase: 'noteDelete', day: today(deps) });
     return {
       ok: true,
-      note: res.ok ? '云笔记已创建 —— 下一步移进回收站' : `建笔记：${res.error ?? '没建成'}（旧实现也忽略）—— 下一步移进回收站`,
+      note: res.ok ? '云笔记已创建' : `建笔记：${res.error ?? '没建成'}（旧实现也忽略）`,
     };
   }
 
@@ -1444,7 +1444,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       data: { ...(st.data ?? {}), fileId: rec.fileId, camTaskId: rec.taskId ?? '' },
       day: today(deps),
     });
-    return { ok: true, note: `AI 相机识图成功（fileId ${rec.fileId.length} 字符）—— 下一步对话` };
+    return { ok: true, note: `AI 相机识图成功（fileId ${rec.fileId.length} 字符）` };
   }
 
   if (st.phase === 'camChat') {
@@ -1498,7 +1498,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     });
     return {
       ok: true,
-      note: `AI 鉴权已派生（userDomainId ${auth.userDomainId.length} 字符）—— 下一步${next === 'camRecognize' ? '识图' : '查状态'}`,
+      note: `AI 鉴权已派生（userDomainId ${auth.userDomainId.length} 字符）'camRecognize' ? '识图' : '查状态'}`,
     };
   }
 
@@ -1511,8 +1511,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     return {
       ok: true,
       note: cs
-        ? `AI 状态读数（taskId=${st.itemId}）：taskStatus=${String(cs.taskStatus)} cloudStatus=${String(cs.cloudStatus)} —— 下一步对话`
-        : `AI 状态没读到（不影响对话）—— 下一步对话`,
+        ? `AI 状态读数（taskId=${st.itemId}）：taskStatus=${String(cs.taskStatus)} cloudStatus=${String(cs.cloudStatus)}`
+        : `AI 状态没读到（不影响对话）`,
     };
   }
 
@@ -1557,7 +1557,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
         fileOwned: up.ownedByUs === true,
         day: today(deps),
       });
-      return { ok: true as const, note: 'PDF 已传完 —— 下一步转换' };
+      return { ok: true as const, note: 'PDF 已传完' };
     };
     if (uploadDone(deps)) return pdfUploaded();
     const out = await runUploadStep(deps, utf8(makePdf(ts)));
@@ -1588,7 +1588,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       return {
         ok: true,
         note: code.ok
-          ? 'PDF 转换完成 —— 下一步收尾'
+          ? 'PDF 转换完成'
           : `PDF 转换code=${code.code} ${code.summary}）—— 仍然先收尾（文件不能留在网盘里）`,
       };
     }
@@ -1650,8 +1650,8 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     return {
       ok: true,
       note: res.ok
-        ? `云盘目录已取${dir === undefined ? '（没有 directoryId，落点留空）' : ''} —— 下一步找一封邮件`
-        : `云盘目录没取到（落点留空）：${res.error ?? '未知失败'} —— 下一步找一封邮件`,
+        ? `云盘目录已取${dir === undefined ? '（没有 directoryId，落点留空）' : ''}`
+        : `云盘目录没取到（落点留空）：${res.error ?? '未知失败'}`,
     };
   }
 
@@ -1663,7 +1663,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       return itemFailed(deps, st, `邮件列表里取不到 mid：${res.error ?? '响应里没有 mid'}`);
     }
     save(deps, { ...st, phase: 'mailBackup', data: { ...(st.data ?? {}), mid }, day: today(deps) });
-    return { ok: true, note: `找到邮件 mid（${mid.length} 字符）—— 下一步转存` };
+    return { ok: true, note: `找到邮件 mid（${mid.length} 字符）` };
   }
 
   if (st.phase === 'mailBackup') {

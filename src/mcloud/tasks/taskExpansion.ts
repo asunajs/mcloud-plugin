@@ -342,7 +342,7 @@ function afterUpload(deps: TaskDeps, st: ExpandState, label: string): TaskOutcom
       : owned === false
         ? '撞上已有同名文件（不是本插件生成的，不覆盖、不删）'
         : '文件已传完，但 exist 判不了（按不是本插件生成的算，不删）';
-  return { ok: true, note: `${label}：${why} —— 下一步${owned === true ? '建快照' : '等一会儿再复查'}` };
+  return { ok: true, note: `${label}：${why}'建快照' : '等一会儿再复查'}` };
 }
 
 /**
@@ -451,7 +451,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
       snapSize: EMPTY_ZIP.length,
       snapTimestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
     });
-    return { ok: true, note: `${label}：已声明快照（${c.rapidUpload ? '秒传，直接确认' : '下一步传快照体'}）` };
+    return { ok: true, note: `${label}：已声明快照（${c.rapidUpload ? '秒传，直接确认' : '要传快照体'}）` };
   }
 
   if (st.step === 'snapshot-put') {
@@ -466,7 +466,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
       return { ok: true, note: `${label}：${res.error ?? '请求没发出去'} —— 照实记下，继续复查` };
     }
     save(deps, { ...st, step: 'snapshot-complete' });
-    return { ok: true, note: `${label}：快照体已传完 —— 下一步确认` };
+    return { ok: true, note: `${label}：快照体已传完` };
   }
 
   if (st.step === 'snapshot-complete') {
@@ -498,7 +498,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
     const wait = (st.waitAt ?? 0) - depsNowMs(deps);
     if (wait > 0) waitMs(deps, wait);
     save(deps, { ...st, step: 'recheck', waitAt: undefined });
-    return { ok: true, note: `${label}：等满了（${Math.max(0, wait)}ms）—— 下一步复查` };
+    return { ok: true, note: `${label}：等满了（${Math.max(0, wait)}ms）` };
   }
 
   if (st.step === 'cleanup') {
@@ -567,7 +567,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
       // mcloud 的 task_expansion 就是随机名 + 随机字节。
       save(deps, { ...next, step: 'upload', attempted: true });
       startExpansionUpload(deps);
-      return { ok: true, note: `${label}：本月**未开启备份** ⇒ 传一个文件把它做出来 —— 下一步开始传` };
+      return { ok: true, note: `${label}：本月**未开启备份** ⇒ 传一个文件把它做出来` };
     }
     save(deps, next);
     const tail =
@@ -575,7 +575,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
     const only = st.attempted === true ? '（这次只复查，不再传文件）' : '';
     return {
       ok: true,
-      note: `${label}：备份=${read.curMonthBackup === undefined ? '没读到' : String(read.curMonthBackup)}，可领次数=${read.curMonthTaskRecordCount ?? '没读到'}${tail}${only} —— 下一步清理`,
+      note: `${label}：备份=${read.curMonthBackup === undefined ? '没读到' : String(read.curMonthBackup)}，可领次数=${read.curMonthTaskRecordCount ?? '没读到'}${tail}${only}`,
     };
   }
 

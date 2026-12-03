@@ -123,3 +123,15 @@ test('lineLevel：「本次没发请求」按原因上色（已领过灰、没�
   assert.equal(lineLevel('领小红花：本次没发请求 —— 没有口令可领（池里 0 条）'), 'warn', '没有口令要黄');
   assert.equal(lineLevel('领小红花：本次没发请求 —— 口令无效'), 'warn', '口令无效要黄');
 });
+
+test('⚠ 动作做了但上游没确认 ⇒ warn（不是 info）', async () => {
+  // 参考实现 `mcloud-sign` 的 `runVerdict` 给 `partial` 时用 `logger.warn`。
+  // 判据：「发了请求」和「这件事真的成了」是两回事。
+  // 只标 info 的话用户看到一片正常白字，而任务其实没做成 —— 比报错更糟。
+  const { stepLevel } = await import('../src/mcloud/tasks/stepLog.ts');
+  assert.equal(stepLevel({ ok: true, pending: true }), 'warn');
+  // 不是 fail：插件该做的都做了，重试也未必成
+  assert.notEqual(stepLevel({ ok: true, pending: true }), 'fail');
+  // 真失败仍然是 fail
+  assert.equal(stepLevel({ ok: false }), 'fail');
+});

@@ -370,20 +370,58 @@ test('⚠ create 的 exist：true=用户的 / false=本插件生成的 / null �
   assert.equal(none.created?.ownedByUs, undefined, '没有 uploadId 就判不了，按不删');
 });
 
-test('⚠ 自己签名的 Authorization 主机不进串号比对（PE 上报 / AI 平台）', async () => {
-  // 故障现场：每一趟都有两条 debug
+test('⚠ 自己签名的主机连注入都没有（PE 上报）', async () => {
+  // 故障现场：每趟每号一条 debug
   //   `邮件已发送到 …（PE 上报 ：请求没发出去：串号：这个请求带了别的账号的 Authorization）`
-  //   `AI 对话没取到输出（events=0）：请求没发出去：串号：…`
-  // 它们的主机落在 AUTH_DOMAINS 的后缀里，但 `Authorization` **不是账号凭据**：
-  //   · pesupport.mail.10086.cn → `Basic <md5(时间戳+PE_SECRET)>`，PE 自己的签名
-  //   · ai.yun.139.com         → AI 鉴权 token（`/ai/auth` 换出来的平台票）
-  // 拿它们跟云盘账号的 Basic 比必然不等 ⇒ 每发都判串号。
+  // `pesupport.mail.10086.cn` 落在 `mail.10086.cn` 后缀里，但它的
+  // `Authorization: Basic <md5(时间戳+PE_SECRET)>` 是 PE 自己的签名，与账号无关。
+  //
+  // 注意：**只有这一台**。`ai.yun.139.com` 虽然也有自己的票，但它必须照常注入
+  // （aiTools 靠它补账号 `auth`）—— 见下一条。
   const { sendsAuthorizationTo } = await import('../src/mcloud/cloudUpload.ts');
   assert.equal(sendsAuthorizationTo('https://pesupport.mail.10086.cn/logreport/s'), false);
-  assert.equal(sendsAuthorizationTo('https://ai.yun.139.com/api/outer/assistant/chat/v2/add'), false);
   // 真账号主机照旧要带凭据（别把闸门一起松掉）
   assert.equal(sendsAuthorizationTo('https://m.mcloud.139.com/ycloud/x'), true);
   assert.equal(sendsAuthorizationTo('https://yun.139.com/x'), true);
   assert.equal(sendsAuthorizationTo('https://mail.10086.cn/x'), true);
   assert.equal(sendsAuthorizationTo('https://feixin.10086.cn/x'), true);
+});
+
+test('⚠ 注入 与 比对 是两件事：ai.yun.139.com 要注入，但不比对', async () => {
+  // 同一个主机上住着两种请求，答案不同：
+  // · aiTools（`/api/image/*`）：**不带** Authorization，靠传输层注入账号 `auth`；
+  // · AI 对话（`/api/outer/assistant/chat/v2/add`）：带 `Basic mobile:号:<AI token>`，
+  //   那个 token 是 `queryUserToken` 当场换的，与账号 `auth` **不同名但同一个号**。
+  //
+  // 一刀切的两种错法：
+  // · 整个主机不注入 ⇒ aiTools 回 `01000002 鉴权失败`；
+  // · 整个主机不比对 ⇒ 掩盖不了任何问题，但也没必要（它是同一个号）。
+  const { sendsAuthorizationTo, skipsAuthCompare, authorizeRequest } = await import(
+    '../src/mcloud/cloudUpload.ts'
+  );
+  const AUTH = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRr';
+  const AI_TOOLS = 'https://ai.yun.139.com/api/image/avatar/cartoon';
+  const AI_CHAT = 'https://ai.yun.139.com/api/outer/assistant/chat/v2/add';
+
+  // ① aiTools 不带 Authorization ⇒ 注入
+  assert.equal(sendsAuthorizationTo(AI_TOOLS), true, '要注入');
+  assert.equal(skipsAuthCompare(AI_TOOLS), true, '但也不比对（同一主机）');
+  const r1 = authorizeRequest({ url: AI_TOOLS, method: 'POST', headers: {} as Record<string, string> }, AUTH);
+  assert.equal(r1.headers['Authorization'], AUTH, 'aiTools 必须拿到账号 auth');
+
+  // ② AI 对话带自己的票 ⇒ 不抛串号，也不被覆盖
+  const own = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOkFJ';
+  const r2 = authorizeRequest({ url: AI_CHAT, method: 'POST', headers: { Authorization: own } }, AUTH);
+  assert.equal(r2.headers['Authorization'], own, '它自己的票要留着');
+
+  // ③ PE 上报：连注入都没有
+  assert.equal(sendsAuthorizationTo('https://pesupport.mail.10086.cn/logreport/s'), false);
+
+  // ④ 闸门没松：真账号主机上带别人的票仍然要抛
+  assert.equal(skipsAuthCompare('https://m.mcloud.139.com/ycloud/x'), false);
+  assert.throws(
+    () => authorizeRequest({ url: 'https://m.mcloud.139.com/ycloud/x', method: 'GET', headers: { Authorization: 'Basic OTHER' } }, AUTH),
+    /串号/,
+    '真账号主机上带别人的票必须抛',
+  );
 });

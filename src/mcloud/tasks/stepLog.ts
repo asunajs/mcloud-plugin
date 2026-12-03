@@ -89,7 +89,14 @@ export function stepLevel(step: {
   pending?: boolean | undefined;
   skipped?: boolean | undefined;
 }): LineLevel {
-  if (step.pending === true) return 'info'; // 动作做了、等服务端确认：不是失败
+  // 动作做了、但**上游没确认完成** ⇒ `warn`，不是 `info`。
+  //
+  // 判据照参考实现（`mcloud-sign` 的 `runVerdict` 给 `partial` 时用 `logger.warn`）：
+  // 「发了请求」和「这件事真的成了」是两回事。只标 info 的话，用户看到一片正常的白字，
+  // 而任务其实没做成 —— 那比报错更糟，因为他不会去补。
+  //
+  // 不是 `fail`：插件该做的都做了，重试也未必成（上游异步/跨月）。黄色是"你要看一眼"。
+  if (step.pending === true) return 'warn';
   if (!step.ok) return 'fail';
   if (step.idle === true || step.skipped === true) return 'debug'; // 没做事，不占 info
   return 'success';

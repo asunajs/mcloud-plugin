@@ -195,7 +195,7 @@ async function handshake(deps: TaskDeps, st: GateState, base: string | undefined
     ok: true,
     // 日志里一行一步，这里只说结果（怎么换的、留不留盘是代码的事，见文件头）
     // 这只是**第一步**（换票）；下一步才去看有没有开播 —— 说清楚，别让人以为已经看过了
-    note: '票换好了，下一步去看有没有开播',
+    note: '票换好了',
   };
 }
 

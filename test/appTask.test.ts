@@ -677,7 +677,9 @@ test('PDF 转换完**不能直接换下一条**：先收尾，再 advance', asyn
     NOW,
   );
   const r1 = await runAppTaskStep(deps);
-  assert.match(r1.note, /下一步收尾/);
+  // 钉**行为**：转换完必须进收尾（下一行断言 phase）。文案里不再写"下一步"——
+  // 那是过程指针，用户要的是"这件事成了没有"。
+  assert.match(r1.note, /转换完成/);
   assert.equal(
     (JSON.parse(deps.store.getState(STATE_TASK)!) as { phase: string }).phase,
     'trash',
@@ -711,7 +713,7 @@ test('分享：删完外链再收尾；判不了归属的文件绝不删', async
     NOW,
   );
   const r1 = await runAppTaskStep(deps);
-  assert.match(r1.note, /下一步收尾/);
+  assert.match(r1.note, /外链已删/);
   assert.equal((JSON.parse(deps.store.getState(STATE_TASK)!) as { phase: string }).phase, 'trash');
   const r2 = await runAppTaskStep(deps);
   assert.match(r2.note, /回收站/);
@@ -943,7 +945,9 @@ test('⚠ 要邮箱会话的 runner 一律**先登录**（否则带空 sid 出�
     const out = await runAppTaskStep(deps); // 打卡那一发
     const st = JSON.parse(store.getState(STATE_TASK)!) as { phase?: string };
     assert.equal(st.phase, 'mailLogin', `#${id} 打完卡必须先去登邮箱（实际 ${String(st.phase)}）`);
-    assert.match(out.note, /mailLogin|邮箱|登录/);
+    // 钉**行为**（上面那行 phase）。文案只说"打卡成功"，不再挂"下一步去登邮箱"——
+    // 过程指针不进用户日志，那一步在下一拍会自己发生。
+    assert.match(out.note, /打卡 #\d+/);
   }
 });
 

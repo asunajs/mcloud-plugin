@@ -168,31 +168,55 @@ export function hostOf(rawUrl: string): string {
 }
 
 /**
- * 这些主机虽然落在 `AUTH_DOMAINS` 的后缀里，但**它们的 `Authorization` 不是账号凭据**。
+ * 这些主机的 `Authorization` **不是云盘账号凭据**，而是它自己的签名。
  *
- * · `pesupport.mail.10086.cn`（PE 推送服务的日志上报）用 `Authorization: Basic <md5>`，
- *   那个 md5 是 `时间戳 + PE_SECRET` 的签名，与账号无关。
- * · `ai.yun.139.com`（AI 平台）用 `Authorization: <AI 鉴权 token>`，
- *   那是 `/ai/auth` 换出来的平台票，不是云盘账号的 `Basic`。
+ * `pesupport.mail.10086.cn`（PE 推送的日志上报）用
+ * `Authorization: Basic <md5(时间戳 + PE_SECRET)>` —— 与账号无关。
+ * 拿它跟账号凭据比必然不等 ⇒ 每一发都被判成串号（实测：每趟每号两条 debug）。
  *
- * 不排除它们的话，每一发都被判成「串号」—— 而它们本来就该带自己那份。
- * 判据：**这个主机的 `Authorization` 是不是"云盘账号的 Basic 凭据"**。
- * 不是 ⇒ 不进比对（比了必然不等，只会误判）。
+ * ⚠ **`ai.yun.139.com` 不在此列**，尽管它的 AI 对话也带自己的票。
+ * 那个主机上同时住着两种请求：
+ * · aiTools 那 9 件 H5 工具（`/api/image/*`、`/api/outer/async/*`）：**不带** `Authorization`，
+ *   指望传输层注入账号 `auth`（`docs/auth-families.md` §5.4 逐格试过：jwttoken / ssoToken /
+ *   Bearer / 不带 全是 `01000002 鉴权失败`，只有 `auth` 通过）；
+ * · AI 对话（`/api/outer/assistant/chat/v2/add`）：带 `Basic base64("mobile:号:<AI token>")`，
+ *   那个 token 是 `queryUserToken` 当场换的。
+ * 所以"该不该注入"与"要不要比对"在这个主机上是**两个答案** —— 见 `SKIP_AUTH_COMPARE_HOSTS`。
  */
-const AUTH_SELF_SIGNED_HOSTS: readonly string[] = ['pesupport.mail.10086.cn', 'ai.yun.139.com'];
+const AUTH_SELF_SIGNED_HOSTS: readonly string[] = ['pesupport.mail.10086.cn'];
+
+/**
+ * 这些主机**照常注入**账号凭据（`sendsAuthorizationTo` 为真），
+ * 但请求上**已经有** `Authorization` 时**不做串号比对**。
+ *
+ * 判据：那台主机上存在"同一账号的另一套票"，而且它长得和账号 `auth` 不一样。
+ * 拿它去比不是"发现了串号"，只是**两套票本来就不同名**。
+ *
+ * `ai.yun.139.com` 是唯一一个：aiTools 要账号 `auth`（靠注入），
+ * AI 对话要 `mobile:号:<AI token>`（自己带）。两者都是**同一个账号**的票。
+ *
+ * 注意：这不放松 R8 —— 串号的判据是"**账号不同**"，不是"票不同名"。
+ * 真要串号，那台主机上也拿不到别的号的票（票是按账号分区存的）。
+ */
+const SKIP_AUTH_COMPARE_HOSTS: readonly string[] = ['ai.yun.139.com'];
 
 /**
  * 这一枪该不该带凭据。**逐字照抄** mcloud 的 `sends_authorization_to`：
  * 解析不出主机就不带；主机与四条后缀做 `endsWith`。
  *
- * 例外见 `AUTH_SELF_SIGNED_HOSTS`：那些主机的 `Authorization` 是它自己的签名，
- * 不属于任何账号 —— 拿它跟账号凭据比必然不等，会被误判成串号。
+ * 例外见 `AUTH_SELF_SIGNED_HOSTS`（自己签名的主机，连注入都不该有）。
  */
 export function sendsAuthorizationTo(rawUrl: string): boolean {
   const host = hostOf(rawUrl);
   if (host === '') return false;
   if (AUTH_SELF_SIGNED_HOSTS.some((exact) => host === exact)) return false;
   return AUTH_DOMAINS.some((suffix) => host.endsWith(suffix));
+}
+
+/** 这台主机上"已有 `Authorization`"是否跳过串号比对（仍照常注入）。 */
+export function skipsAuthCompare(rawUrl: string): boolean {
+  const host = hostOf(rawUrl);
+  return host !== '' && SKIP_AUTH_COMPARE_HOSTS.some((exact) => host === exact);
 }
 
 /**
@@ -254,6 +278,9 @@ export function authorizeRequest<T extends { url: string; headers: Record<string
   if (!sendsAuthorizationTo(req.url)) return req;
   const key = Object.keys(req.headers).find((k) => k.toLowerCase() === 'authorization');
   if (key !== undefined) {
+    // 这台主机上有"同一账号的另一套票"⇒ 不比（见 `SKIP_AUTH_COMPARE_HOSTS`）。
+    // 注意：**照旧不注入**（请求已经带了），只是不判它是串号。
+    if (skipsAuthCompare(req.url)) return req;
     if (auth !== '' && req.headers[key] !== auth) {
       throw new Error(
         '串号：这个请求带了别的账号的 Authorization。' +

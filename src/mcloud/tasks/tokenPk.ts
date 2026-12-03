@@ -168,7 +168,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
         if (next === undefined) {
           st.phase = st.touched.length > 0 && st.verified !== true ? 'verify' : 'claim';
           save(deps, st);
-          return { ok: true, note: '动作都做完了 —— 下一步复查服务端认不认' };
+          return { ok: true, note: '动作都做完了' };
         }
         st.attempt = {
           taskId: next.taskId,
@@ -249,7 +249,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (id === undefined) {
         st.phase = 'chance';
         save(deps, st);
-        return { ok: true, note: '该领的领完了 —— 下一步收尾读数' };
+        return { ok: true, note: '该领的领完了' };
       }
       const name = st.names[String(id)] ?? `#${id}`;
       const r = await claimAction(deps, s, id, name);
@@ -295,8 +295,8 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
           ok: true,
           note:
             cfg.enabled && cfg.max > 0
-              ? `代抽到上限（${ledger.drawn}/${cfg.max}）—— 下一步读进度`
-              : '代抽没开 —— 下一步读进度',
+              ? `代抽到上限（${ledger.drawn}/${cfg.max}）`
+              : '代抽没开',
         };
       }
       if (s === undefined) return { ok: false, note: 'H5 票没了 —— 没法抽奖' };
@@ -326,7 +326,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
           note:
             ledger.remaining === undefined
               ? '没读到剩余抽奖次数，按上限试抽'
-              : `还剩 ${ledger.remaining} 次抽奖机会 —— 下一步抽`,
+              : `还剩 ${ledger.remaining} 次抽奖机会`,
         };
       }
       const res = await callRawText(deps.transport, lotteryRequest(s, deps.baseUrl));

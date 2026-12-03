@@ -403,7 +403,7 @@ export async function runExchangeStep(
     st.referer = pageUrl(rp, p.value);
     st.step = 'timestamp';
     deps.store.setState(exchangeKey(deps.store, recipe), JSON.stringify(st), deps.nowIso);
-    return { ok: true, note: '① 换到 SSO token（**不缓存**，下一步立刻用）', done: false };
+    return { ok: true, note: '① 换到 SSO token（不缓存，当场用）', done: false };
   }
 
   // ② 取服务端时间戳

@@ -219,7 +219,7 @@ export async function runUploadStep(
     next.rapidUpload = false;
     save(deps, next, key);
     // 注意：不打印 uploadUrl（按凭据对待），只说长度
-    return { ok: true, note: `${label}：拿到 fileId 与预签名地址（${c.uploadUrl.length} 字符）—— 下一步传字节` };
+    return { ok: true, note: `${label}：拿到 fileId 与预签名地址（${c.uploadUrl.length} 字符）` };
   }
 
   if (st.step === 'put') {
@@ -250,7 +250,7 @@ export async function runUploadStep(
     const res = await callRawText(deps.transport, req);
     if (!res.ok) return { ok: false, note: `${label}：${res.error ?? '未知失败'}` };
     save(deps, { ...st, step: 'complete' }, key);
-    return { ok: true, note: `${label}：${body.length} 字节已发（HTTP ${res.status}）—— 下一步确认` };
+    return { ok: true, note: `${label}：${body.length} 字节已发（HTTP ${res.status}）` };
   }
 
   // complete

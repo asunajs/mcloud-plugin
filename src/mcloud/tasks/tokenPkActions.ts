@@ -195,7 +195,7 @@ async function stepAiToolsGen(
     return fail(`「${a.name}」提交生成：${why === '' ? '回执里没有 taskId' : why}`);
   }
   advance(a, 'aitools-poll', { aiTaskId: taskId, aiPolls: '0' });
-  return more(`「${a.name}」已提交生成（taskId ${taskId}）—— 下一步等结果`);
+  return more(`「${a.name}」已提交生成（taskId ${taskId}）`);
 }
 
 /** aiTools：轮询结果。`status === 3` 才算完，`1`/`2` 继续等，其余按失败。 */
@@ -274,7 +274,7 @@ async function stepAiToolsTemplate(
     templateUrl: url,
     ...(first.stickerUrl === undefined ? {} : { stickerUrl: first.stickerUrl }),
   });
-  return more(`「${a.name}」挑好模板 ${first.templateId}（共 ${list.length} 个）—— 下一步生成`);
+  return more(`「${a.name}」挑好模板 ${first.templateId}（共 ${list.length} 个）`);
 }
 
 /** 推进一步（**一次调用最多一发上游请求**）。 */
@@ -294,14 +294,14 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
       const next = firstActionStep(a.key);
       if (next === 'done') return done(`「${a.name}」已经登记过`);
       advance(a, next);
-      return more(`「${a.name}」已经登记过 —— 下一步「${next}」`);
+      return more(`「${a.name}」已经登记过`);
     }
     const res = await send(deps, clickRequest(s, a.taskId, a.key, deps.baseUrl));
     if (!res.ok) return fail(`登记「${a.name}」没成：${res.error ?? '未知失败'}`);
     const next = firstActionStep(a.key);
     if (next === 'done') return done(`已点「${a.name}」—— 这一条只认点击`);
     advance(a, next);
-    return more(`已登记「${a.name}」—— 下一步「${next}」`);
+    return more(`已登记「${a.name}」`);
   }
 
   // aiTools 那族（9 件 H5 工具；目前只接 AI 头像）────────────────
@@ -337,7 +337,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
       snapSize: String(EMPTY_ZIP.length),
       snapTs: String(ts),
     });
-    return more('备份快照已声明 —— 下一步传快照体');
+    return more('备份快照已声明');
   }
 
   if (a.step === 'snapshot-put') {
@@ -347,7 +347,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     const res = await send(deps, req);
     if (!res.ok) return fail(`备份快照体没传成：${res.error ?? '未知失败'}`);
     advance(a, 'snapshot-complete');
-    return more('备份快照体已传 —— 下一步确认');
+    return more('备份快照体已传');
   }
 
   if (a.step === 'snapshot-complete') {
@@ -405,8 +405,8 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     });
     return more(
       logFallbackAuth
-        ? '云笔记鉴权：服务端没给 app_auth，改用手上的 auth 兜底 —— 下一步建笔记（成不成看回包）'
-        : '云笔记鉴权好了 —— 下一步建笔记',
+        ? '云笔记鉴权：服务端没给 app_auth，改用手上的 auth 兜底'
+        : '云笔记鉴权好了',
     );
   }
 
@@ -440,7 +440,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     // 参照实现 sleep 2 秒再删；测试里 `settleMs:0` 直接跳过
     waitMs(deps, deps.settleMs ?? 2000);
     advance(a, 'note-delete');
-    return more('等好了 —— 下一步把笔记移进回收站');
+    return more('等好了');
   }
 
   if (a.step === 'note-delete') {
@@ -461,7 +461,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     const p = parseSsoToken(res.text);
     if (!p.ok || p.value === undefined) return fail(`灵犀：${p.error ?? '邮箱 SSO 响应里没有 token'}`);
     advance(a, 'ai-mail-login', { sso: p.value });
-    return more('灵犀：邮箱 SSO 到手 —— 下一步登录邮箱');
+    return more('灵犀：邮箱 SSO 到手');
   }
 
   if (a.step === 'ai-mail-login') {
@@ -470,7 +470,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     const sess = parseMailSession(res.text);
     if (sess === undefined) return fail('灵犀：邮箱登录响应里没有 sid/rmkey');
     advance(a, 'ai-query', { sid: sess.sid, rmkey: sess.rmkey, cguid: newCguid() });
-    return more('灵犀：邮箱登录好了 —— 下一步拿 AI 鉴权');
+    return more('灵犀：邮箱登录好了');
   }
 
   if (a.step === 'ai-query') {
@@ -488,7 +488,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
       authz: auth.authorization,
       domain: auth.userDomainId,
     });
-    return more(`灵犀：AI 鉴权到手 —— 下一步${next === 'ai-recognize' ? '拍照识图' : '对话'}`);
+    return more(`灵犀：AI 鉴权到手'ai-recognize' ? '拍照识图' : '对话'}`);
   }
 
   if (a.step === 'ai-chat') {
@@ -519,7 +519,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     // 只是那条修的是上传链，这一口漏了）。
     registerOwnedFile(deps, rec.fileId);
     advance(a, 'ai-camera-chat', { fileId: rec.fileId, camTaskId: rec.taskId ?? '' });
-    return more('AI 相机识图好了 —— 下一步对话');
+    return more('AI 相机识图好了');
   }
 
   if (a.step === 'ai-camera-chat') {
@@ -596,11 +596,11 @@ async function stepUpload(deps: TaskDeps, a: PkAttempt, data: Record<string, str
   if (loadUpload(deps, key)?.ownedByUs !== false) registerOwnedFile(deps, fileId);
   if (a.key === 'shareFile') {
     advance(a, 'outlink', fileId === '' ? {} : { fileId });
-    return more('文件传完了 —— 下一步建外链');
+    return more('文件传完了');
   }
   if (a.key === 'backup') {
     advance(a, 'snapshot-create');
-    return more('备份文件已传 —— 下一步触发快照');
+    return more('备份文件已传');
   }
   return done(`${a.key === 'loginPc' ? '用 PC 档传了一个文件' : '上传了一张照片'} ——「${a.name}」`);
 }
