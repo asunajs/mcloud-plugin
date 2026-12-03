@@ -1295,7 +1295,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     });
     return {
       ok: true,
-      note: `邮箱登录成功（sid/rmkey 已拿到）'aiQuery' ? '派生 AI 鉴权' : nextPhase === 'mailActiveAction' ? '打邮箱活跃' : nextPhase === 'sendMailAction' ? '发邮件' : nextPhase === 'pdfUpload' ? '传 PDF' : nextPhase === 'billViewAction' ? '看账单' : '取云盘目录'}`,
+      note: `邮箱登录成功（sid/rmkey 已拿到）`,
     };
   }
 

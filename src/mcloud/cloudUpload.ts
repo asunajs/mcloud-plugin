@@ -310,42 +310,12 @@ export function authorizeRequest<T extends { url: string; headers: Record<string
   // 只换 `authorization`，**不动 `jwttoken` / `cookie`**：
   // · `jwttoken` 是"票族"的载体（`play-ai` / `sign-in` 各一张），由构造器从
   //   scoped store 里取自己那张塞进来 —— 在这里清掉会把趣玩AI 打坏；
-  // · `cookie` 由 `stripCookies` 统一清（那是纯串，判不了归属）。
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(req.headers)) {
     if (k.toLowerCase() === 'authorization') continue;
     headers[k] = v;
   }
   if (auth !== '') headers['Authorization'] = auth;
-  return { ...req, headers };
-}
-
-/**
- * 把请求上**属于账号的头**统一清掉，只留本层的。
- *
- * 与 `authorizeRequest` 的区别：那个还管"该不该注入"（按主机判），
- * 这个**无条件清**——给已经知道"这条链只该用本账号票"的调用方用。
- *
- * 为什么需要它：`jwttoken` / `cookie` 里看不出手机号（JWT 的 `account` 是密文），
- * 所以**没法判断"这个 jwttoken 是不是本账号的"**。既然判不了，就不能留 ——
- * 留一份来路不明的票，等于把"认哪个号"交给上游。
- *
- * ⚠ `jwttoken` **不在这里清**：它是"票族"的载体（`play-ai` / `sign-in` 各一张），
- * 归属由"构造器从 scoped store 里取自己那张"保证，而不是靠这一层猜。
- * 在这一层清掉会把趣玩AI 打坏（它只认 play-ai 页的票）。
- */
-/**
- * 清掉 `cookie`。会话串，本层判不了归属（纯串，没有可解析的账号信息）⇒ 一律不留。
- *
- * `authorization` 不在这里清：它由 `authorizeRequest` 处理（那个要读原值判断归属）。
- * `jwttoken` 也不清：它是"票族"的载体，归属由"构造器从 scoped store 取"保证。
- */
-export function stripCookies<T extends { headers: Record<string, string> }>(req: T): T {
-  const headers: Record<string, string> = {};
-  for (const [k, v] of Object.entries(req.headers)) {
-    if (k.toLowerCase() === 'cookie') continue;
-    headers[k] = v;
-  }
   return { ...req, headers };
 }
 

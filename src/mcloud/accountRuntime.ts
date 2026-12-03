@@ -5,7 +5,7 @@ import { rawStoreOf, scoped, scopedAccountOf } from '../store/scoped.ts';
 import { resolveTaskAccounts, type TaskAccountMode } from './taskAccounts.ts';
 import { loadBaseUrl } from './session.ts';
 import { loadAuthRaw } from './sessionExchange.ts';
-import { authorizeRequest, bindAccountCredentials, stripCookies } from './cloudUpload.ts';
+import { authorizeRequest, bindAccountCredentials } from './cloudUpload.ts';
 import { loadJwt } from './sessionExchange.ts';
 import type { Transport } from './client.ts';
 import { DEFAULT_GAP_MS, type TaskDeps } from './tasks/base.ts';
@@ -123,15 +123,17 @@ export function taskDeps(
   // 里，不靠猜。这里只管"别人的一律不留"。
   const auth = loadAuthRaw(store);
   const authorized: Transport = async (req) => {
-    // 顺序要紧：**先**让 `authorizeRequest` 处理 `authorization`（它要读原值判断归属），
-    // **再**清 `cookie`。反过来会把"本账号的另一套票"当成"没带"，
-    // AI 对话那种 `mobile:号:<AI token>` 就会被无谓地覆盖掉。
+    // **只处理 `authorization`**，别的一个都不动。
     //
-    // `jwttoken` 谁都不清：它是"票族"的载体（`play-ai` / `sign-in` 各一张），
-    // 由构造器从 `deps.store`（已按账号 scoped）里取自己那张显式塞进来。
-    // 归属由结构保证 —— scoped store 里读不到别人的票。
-    const own = stripCookies(authorizeRequest(req, auth));
-    return transport(own);
+    // `cookie` 和 `jwttoken` 都是**票族**的载体：
+    // · `cookie`：邮箱那几族靠它（`RMKEY=…; Os_Sso_Sid=…`），
+    //   清掉 ⇒ `disk:queryUserToken` 回空 body ⇒ AI 对话整条链全挂（实测过）；
+    // · `jwttoken`：`play-ai` / `sign-in` 各一张，清掉 ⇒ 趣玩AI 拿不到票（实测过）。
+    //
+    // 它们的归属由**结构**保证，不由这一层猜：构造器从 `deps.store`
+    // （已按账号 scoped）里取自己那张。scoped store 里读不到别人的票 ——
+    // 这才是"隔离变量"，而不是"看到一个可疑的头就清掉"。
+    return transport(authorizeRequest(req, auth));
   };
   return {
     store,
