@@ -87,6 +87,7 @@ export const STATE_READING = 'mcloud.live.gate.reading';
 /** 门的上游基址（**CI 的口子**，见 [`loadGateBase`]）。 */
 export const STATE_GATE_BASE = 'mcloud.live.gate_base';
 
+
 export type GateStep = 'handshake' | 'rooms' | 'done';
 
 export interface GateState {

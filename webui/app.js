@@ -1797,13 +1797,24 @@ function renderLive(l) {
   );
   const next = shortWhen(pool.nextStart || (l.auto && l.auto.nextStart) || '');
   const gateNow = l.gate || {};
-  const liveNow = gateNow.active === true;
+  // 门读数只代表**它被探到的那一刻**，不代表现在。
+  //
+  // 所以这里**不拿时间差去猜"现在还成不成立"** —— 猜出来的还是旧结论，
+  // 只是换了个说法。要不要知道现在，去探一次（`/live/gate/step`），别推算。
+  // 界面能说的只有两件事：① 这次探到的原话；② 它是几点探的。
+  const gateAt = gateNow.at === undefined || gateNow.at === null ? '' : String(gateNow.at);
+  const target = String(gateNow.target || '目标主播');
+  // 大标题只回答**插件在不在干活**。
+  //
+  // 不把"主播在播"写成大标题：那和"插件在不在听"是两件事，写成主状态会和
+  // 副标题打架（标题「正在直播」+ 副标「现在没在听」= 自相矛盾，读者不知道到底在干嘛）。
+  // 主播在播这件事放副标题（它是"为什么现在没在听"的一种原因），不占主位。
   setText(
     'live-hero',
     listening
       ? `正在听${next ? ` ${next} 那场` : ''}`
-      : liveNow
-        ? `「${String(gateNow.target || '目标主播')}」正在直播`
+      : gateAt !== '' && gateNow.active === true
+        ? `上次探到「${target}」在播`
         : next
           ? `下一场 ${next}`
           : '还没探到下一场',
@@ -1823,16 +1834,16 @@ function renderLive(l) {
     bits.push(next ? `正在听 ${next} 那场` : '正在听');
   } else {
     const g = gateNow;
-    const target = String(g.target || '目标主播');
+    // 只报"那次探到的是什么"，并**带上探的时刻** —— 读者自己知道那是过去的事。
     const why =
-      g.at === undefined || g.at === null
+      gateAt === ''
         ? ''
         : g.active === true
-          ? `「${target}」正在播`
+          ? `${when(gateAt)} 探到「${target}」在播`
           : (g.liveCount || 0) === 0
-            ? '谁都没开播'
-            : `有 ${g.liveCount} 间在播，但没有「${target}」的房间`;
-    bits.push(why === '' ? '现在没在听' : `现在没在听：${why}`);
+            ? `${when(gateAt)} 探到谁都没开播`
+            : `${when(gateAt)} 探到有 ${g.liveCount} 间在播，但没有「${target}」的房间`;
+    bits.push(why === '' ? '现在没在听' : `现在没在听 —— ${why}`);
   }
   setText('live-sub', bits.join(' · ') || '还没有日程 —— 它探到下一场就会自己开始听。');
   // 听弹幕时长：任务级参数（照 mcloud Rust 的「听弹幕时长」）。
@@ -4786,6 +4797,23 @@ $('ex-read').addEventListener('click', (e) =>
 );
 
 // 直播
+// 「看现在有没有开播」：**当场探一次**，不拿历史读数推算。
+//
+// 门那一步是状态机（handshake → rooms），一拍只推一段 ⇒ 循环到 `done`。
+// 为什么要这个按钮：`gate.at` 只是"某次探测当时"的时刻。之前界面直接拿它当现状，
+// 于是 15:30 探到"在播"，21:06 还说「正在直播」—— 那个场次早散了。
+$('live-gate-probe').addEventListener('click', (e) =>
+  act(e.currentTarget, async () => {
+    let last = null;
+    for (let i = 0; i < 8; i += 1) {
+      last = await api('/live/gate/step', { method: 'POST', write: true });
+      if (last && last.done === true) break;
+    }
+    toast(last && last.note ? String(last.note) : '探完了');
+    await load();
+  }),
+);
+
 $('live-claim').addEventListener('click', (e) =>
   act(
     e.currentTarget,

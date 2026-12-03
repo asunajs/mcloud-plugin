@@ -369,3 +369,21 @@ test('⚠ create 的 exist：true=用户的 / false=本插件生成的 / null �
   const none = parseCreate(JSON.stringify({ code: 0, data: { fileId: 'F', rapidUpload: true, exist: null } }));
   assert.equal(none.created?.ownedByUs, undefined, '没有 uploadId 就判不了，按不删');
 });
+
+test('⚠ 自己签名的 Authorization 主机不进串号比对（PE 上报 / AI 平台）', async () => {
+  // 故障现场：每一趟都有两条 debug
+  //   `邮件已发送到 …（PE 上报 ：请求没发出去：串号：这个请求带了别的账号的 Authorization）`
+  //   `AI 对话没取到输出（events=0）：请求没发出去：串号：…`
+  // 它们的主机落在 AUTH_DOMAINS 的后缀里，但 `Authorization` **不是账号凭据**：
+  //   · pesupport.mail.10086.cn → `Basic <md5(时间戳+PE_SECRET)>`，PE 自己的签名
+  //   · ai.yun.139.com         → AI 鉴权 token（`/ai/auth` 换出来的平台票）
+  // 拿它们跟云盘账号的 Basic 比必然不等 ⇒ 每发都判串号。
+  const { sendsAuthorizationTo } = await import('../src/mcloud/cloudUpload.ts');
+  assert.equal(sendsAuthorizationTo('https://pesupport.mail.10086.cn/logreport/s'), false);
+  assert.equal(sendsAuthorizationTo('https://ai.yun.139.com/api/outer/assistant/chat/v2/add'), false);
+  // 真账号主机照旧要带凭据（别把闸门一起松掉）
+  assert.equal(sendsAuthorizationTo('https://m.mcloud.139.com/ycloud/x'), true);
+  assert.equal(sendsAuthorizationTo('https://yun.139.com/x'), true);
+  assert.equal(sendsAuthorizationTo('https://mail.10086.cn/x'), true);
+  assert.equal(sendsAuthorizationTo('https://feixin.10086.cn/x'), true);
+});

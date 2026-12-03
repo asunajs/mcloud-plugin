@@ -168,12 +168,30 @@ export function hostOf(rawUrl: string): string {
 }
 
 /**
+ * 这些主机虽然落在 `AUTH_DOMAINS` 的后缀里，但**它们的 `Authorization` 不是账号凭据**。
+ *
+ * · `pesupport.mail.10086.cn`（PE 推送服务的日志上报）用 `Authorization: Basic <md5>`，
+ *   那个 md5 是 `时间戳 + PE_SECRET` 的签名，与账号无关。
+ * · `ai.yun.139.com`（AI 平台）用 `Authorization: <AI 鉴权 token>`，
+ *   那是 `/ai/auth` 换出来的平台票，不是云盘账号的 `Basic`。
+ *
+ * 不排除它们的话，每一发都被判成「串号」—— 而它们本来就该带自己那份。
+ * 判据：**这个主机的 `Authorization` 是不是"云盘账号的 Basic 凭据"**。
+ * 不是 ⇒ 不进比对（比了必然不等，只会误判）。
+ */
+const AUTH_SELF_SIGNED_HOSTS: readonly string[] = ['pesupport.mail.10086.cn', 'ai.yun.139.com'];
+
+/**
  * 这一枪该不该带凭据。**逐字照抄** mcloud 的 `sends_authorization_to`：
  * 解析不出主机就不带；主机与四条后缀做 `endsWith`。
+ *
+ * 例外见 `AUTH_SELF_SIGNED_HOSTS`：那些主机的 `Authorization` 是它自己的签名，
+ * 不属于任何账号 —— 拿它跟账号凭据比必然不等，会被误判成串号。
  */
 export function sendsAuthorizationTo(rawUrl: string): boolean {
   const host = hostOf(rawUrl);
   if (host === '') return false;
+  if (AUTH_SELF_SIGNED_HOSTS.some((exact) => host === exact)) return false;
   return AUTH_DOMAINS.some((suffix) => host.endsWith(suffix));
 }
 
