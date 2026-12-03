@@ -47,14 +47,15 @@ test('⚠ `bindAccountCredentials` 把**别人的票全丢掉**，只留本账�
   assert.equal(mixed.headers['Authorization'], AUTH_B);
 });
 
-test('⚠⚠ `authorizeRequest` 见**别的账号**的 Authorization ⇒ 抛错（不是放行、不是覆盖）', () => {
-  // 这条是闸门：放过去等于让上游去决定认哪个号，那正是串号的成因。
+test('⚠⚠ `authorizeRequest` 见**别的账号**的 Authorization ⇒ 换成本账号的（不是放行）', () => {
+  // 放过去等于让上游去决定认哪个号，那正是串号的成因。
+  //
+  // 修法从"抛错"改成"清洗"：抛错是**事后报警** —— 请求已经组好了、任务当场失败，
+  // 用户看到一行红字。清洗是**根本发不出去**：别人的票不可能离开进程。
   const mixed = req({ Authorization: AUTH_B });
-  assert.throws(
-    () => authorizeRequest(mixed, AUTH_A),
-    /串号/,
-    '两个账号的凭据同时出现在一个请求里，必须发不出去',
-  );
+  const out = authorizeRequest(mixed, AUTH_A);
+  assert.equal(out.headers['Authorization'], AUTH_A, '别人的票必须被换成本账号的');
+  assert.notEqual(out.headers['Authorization'], AUTH_B, '绝不能带着 B 的票出去');
 });
 
 test('同一个账号的 Authorization 重复带 —— 放行（不算串号）', () => {

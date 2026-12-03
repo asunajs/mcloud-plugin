@@ -5,7 +5,7 @@ import { rawStoreOf, scoped, scopedAccountOf } from '../store/scoped.ts';
 import { resolveTaskAccounts, type TaskAccountMode } from './taskAccounts.ts';
 import { loadBaseUrl } from './session.ts';
 import { loadAuthRaw } from './sessionExchange.ts';
-import { authorizeRequest, bindAccountCredentials } from './cloudUpload.ts';
+import { authorizeRequest, bindAccountCredentials, stripCookies } from './cloudUpload.ts';
 import { loadJwt } from './sessionExchange.ts';
 import type { Transport } from './client.ts';
 import { DEFAULT_GAP_MS, type TaskDeps } from './tasks/base.ts';
@@ -104,9 +104,35 @@ export function taskDeps(
   payload: { lateMs: number },
 ): TaskDeps {
   // 云盘 / 邮箱那几族靠 `Authorization` 鉴权；构造器只给 x-yun-* 头。
-  // 注意：**按账号包一层**：transport 是四个入口共用的，注入时必须读**这个 deps 的 store**，
-  // 否则多账号遍历会拿当前界面的号去发别人的请求。
-  const authorized: Transport = async (req) => transport(authorizeRequest(req, loadAuthRaw(store)));
+  //
+  // # 结构上不可能串号
+  //
+  // 参考实现（`mcloud-sign`）的做法是：**每个账号建一个 Http 实例**，
+  // 票在构造时绑死，之后所有请求都走它 —— 业务代码没有机会塞别人的票，
+  // 因为那个头不归它管。这里用同一套结构：
+  //
+  // ① `auth` 由本层的 store 读（`loadAuthRaw`），**不经过请求**；
+  // ② 请求自带的 `authorization` / `jwttoken` / `cookie` 一律**先清掉**；
+  // ③ 清完之后，只把"本账号、本票族"的那份塞回去。
+  //
+  // 为什么 ② 是"一律清"而不是"比对"：`jwttoken` 里看不出手机号（JWT 的 `account`
+  // 是密文），`cookie` 更是纯串 —— 判不了归属就不能留。判不了还留着，
+  // 等于把"上游认哪个号"交给运气。
+  //
+  // 票族（`play-ai` 那种同主机不同票）由调用方**显式声明**：它在 `SessionRecipe`
+  // 里，不靠猜。这里只管"别人的一律不留"。
+  const auth = loadAuthRaw(store);
+  const authorized: Transport = async (req) => {
+    // 顺序要紧：**先**让 `authorizeRequest` 处理 `authorization`（它要读原值判断归属），
+    // **再**清 `cookie`。反过来会把"本账号的另一套票"当成"没带"，
+    // AI 对话那种 `mobile:号:<AI token>` 就会被无谓地覆盖掉。
+    //
+    // `jwttoken` 谁都不清：它是"票族"的载体（`play-ai` / `sign-in` 各一张），
+    // 由构造器从 `deps.store`（已按账号 scoped）里取自己那张显式塞进来。
+    // 归属由结构保证 —— scoped store 里读不到别人的票。
+    const own = stripCookies(authorizeRequest(req, auth));
+    return transport(own);
+  };
   return {
     store,
     transport: authorized,

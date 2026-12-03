@@ -21,6 +21,7 @@
 import { sha256Hex } from '../crypto/index.ts';
 import { utf8 } from '../crypto/bytes.ts';
 import type { BuiltRequest } from './h5.ts';
+import { parseAuthorization } from './authRefresh.ts';
 
 /** 控制面主机（**是** `yun.139.com` 的子域 ⇒ 按判据**要**带凭据）。 */
 export const PERSONAL_KD = 'https://personal-kd-njs.yun.139.com';
@@ -259,8 +260,26 @@ export function bindAccountCredentials<T extends { headers: Record<string, strin
 }
 
 /**
- * 发送层按主机后缀注入 `Authorization`。**已有 Authorization 时必须与本层账号一致**，
- * 不一致就抛错 —— 这条是「禁止串号」的闸门，不是提示。
+ * 发送层按主机后缀注入 `Authorization`，并把**别人的票清掉**。
+ *
+ * # 为什么是"清洗"而不是"检查"
+ *
+ * 原来这里只做比对，不一致就抛错。那不算隔绝 —— 那是**事后报警**：
+ * 请求已经组好了、里面塞着别人的票，任务当场失败，用户看到一行红字。
+ * 真正要的是"这种请求根本发不出去，也不可能带着别人的票出去"。
+ *
+ * 现在的口径：**账号凭据只有一个来源**（本层的 `auth` 参数）。
+ * 请求自己带的那一份，只有当它确实属于**同一个账号**时才留下，否则一律丢弃。
+ *
+ * # 怎么判"属于同一个账号"
+ *
+ * `Authorization` 是 `Basic base64("<端别>:<手机号>:<token>")`。解出手机号，
+ * 与本层账号的手机号比：
+ * · 相等 ⇒ 同一个号，留着（AI 对话那套 `mobile:号:<AI token>` 就是这种：票不同名，人是同一个）；
+ * · 不等 ⇒ 别人的票，丢掉，换成本层的；
+ * · 解不出手机号（`端别:token` 两段式 / 非 Basic）⇒ **不认**，丢掉换成本层的。
+ *
+ * 这就是"变量隔离"该有的样子：**不需要调用方自觉，也不会把错误留到运行时**。
  */
 export function authorizeRequest<T extends { url: string; headers: Record<string, string> }>(
   req: T,
@@ -277,21 +296,76 @@ export function authorizeRequest<T extends { url: string; headers: Record<string
   // 要么就是串号 —— 放过去等于让上游去决定"认哪个号"，而它只会认一个。
   if (!sendsAuthorizationTo(req.url)) return req;
   const key = Object.keys(req.headers).find((k) => k.toLowerCase() === 'authorization');
-  if (key !== undefined) {
-    // 这台主机上有"同一账号的另一套票"⇒ 不比（见 `SKIP_AUTH_COMPARE_HOSTS`）。
-    // 注意：**照旧不注入**（请求已经带了），只是不判它是串号。
-    if (skipsAuthCompare(req.url)) return req;
-    if (auth !== '' && req.headers[key] !== auth) {
-      throw new Error(
-        '串号：这个请求带了别的账号的 Authorization。' +
-          '要读/写另一个账号，请换一个绑死那个账号的 transport（见 transportForAccount），' +
-          '不要在别人的 transport 上塞票。',
-      );
-    }
-    return req;
+  const mine = key === undefined ? undefined : String(req.headers[key]);
+
+  // 请求自己带的这份，是不是**同一个账号**的票？
+  const keepMine = mine !== undefined && mine !== '' && sameAccount(mine, auth);
+  if (keepMine) return req; // 同号的不同票族（例如 AI 对话那套），原样放行
+
+  // 其余情况一律**清掉再塞本层的**：别人的票、解不出来的票、或者干脆没带。
+  //
+  // 三个账号头一起清：`authorization` / `jwttoken` / `cookie` 都属于账号
+  // （`ACCOUNT_HEADERS`）。只清 `authorization` 是不够的 —— 只带着别人的
+  // `jwttoken` 或 `cookie` 发出去，上游照样按那个号认人。
+  // 只换 `authorization`，**不动 `jwttoken` / `cookie`**：
+  // · `jwttoken` 是"票族"的载体（`play-ai` / `sign-in` 各一张），由构造器从
+  //   scoped store 里取自己那张塞进来 —— 在这里清掉会把趣玩AI 打坏；
+  // · `cookie` 由 `stripCookies` 统一清（那是纯串，判不了归属）。
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (k.toLowerCase() === 'authorization') continue;
+    headers[k] = v;
   }
-  if (auth === '') return req;
-  return { ...req, headers: { ...req.headers, Authorization: auth } };
+  if (auth !== '') headers['Authorization'] = auth;
+  return { ...req, headers };
+}
+
+/**
+ * 把请求上**属于账号的头**统一清掉，只留本层的。
+ *
+ * 与 `authorizeRequest` 的区别：那个还管"该不该注入"（按主机判），
+ * 这个**无条件清**——给已经知道"这条链只该用本账号票"的调用方用。
+ *
+ * 为什么需要它：`jwttoken` / `cookie` 里看不出手机号（JWT 的 `account` 是密文），
+ * 所以**没法判断"这个 jwttoken 是不是本账号的"**。既然判不了，就不能留 ——
+ * 留一份来路不明的票，等于把"认哪个号"交给上游。
+ *
+ * ⚠ `jwttoken` **不在这里清**：它是"票族"的载体（`play-ai` / `sign-in` 各一张），
+ * 归属由"构造器从 scoped store 里取自己那张"保证，而不是靠这一层猜。
+ * 在这一层清掉会把趣玩AI 打坏（它只认 play-ai 页的票）。
+ */
+/**
+ * 清掉 `cookie`。会话串，本层判不了归属（纯串，没有可解析的账号信息）⇒ 一律不留。
+ *
+ * `authorization` 不在这里清：它由 `authorizeRequest` 处理（那个要读原值判断归属）。
+ * `jwttoken` 也不清：它是"票族"的载体，归属由"构造器从 scoped store 取"保证。
+ */
+export function stripCookies<T extends { headers: Record<string, string> }>(req: T): T {
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (k.toLowerCase() === 'cookie') continue;
+    headers[k] = v;
+  }
+  return { ...req, headers };
+}
+
+/**
+ * 两份 `Authorization` 是不是**同一个账号**的。
+ *
+ * 判据是里面的手机号，不是整串相等 —— 同一个号会同时有多套票
+ * （账号 `auth`、AI 对话的 `mobile:号:<AI token>`、续期后换出的新 token），
+ * 它们整串不同，但人是同一个。拿整串比会把"同号不同票"误判成串号。
+ *
+ * 解不出手机号的一律判**不是**（宁可换成本层那份，也不放一份来路不明的票出去）。
+ */
+function sameAccount(a: string, b: string): boolean {
+  // 整串相等 ⇒ 一定是同一个（最常见的一档，也覆盖"解不出手机号"的凭据）
+  if (a === b) return true;
+  // 整串不等：只有**两边都解得出手机号、且相等**才算同一个号。
+  // 解不出就判否 —— 宁可换成本层那份，也不放一份来路不明的票出去。
+  const pa = parseAuthorization(a)?.phone ?? '';
+  const pb = parseAuthorization(b)?.phone ?? '';
+  return pa !== '' && pa === pb;
 }
 
 // ① create

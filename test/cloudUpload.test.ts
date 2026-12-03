@@ -80,15 +80,13 @@ test('发送层注入 Authorization：控制面带、存储主机不带、显式
     auth,
   );
   assert.equal(same.headers.authorization, auth, '同一个号：原样放行');
-  assert.throws(
-    () =>
-      authorizeRequest(
-        { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: 'Basic other' } as Record<string, string> },
-        auth,
-      ),
-    /串号/,
-    '别的号：必须发不出去',
+  // 别的号：**清掉换成本账号的**（不是抛错）。
+  // 抛错是"事后报警"——请求已经组好了、任务当场失败。清洗是"根本发不出去"。
+  const other = authorizeRequest(
+    { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: 'Basic other' } as Record<string, string> },
+    auth,
   );
+  assert.equal(other.headers['Authorization'] ?? other.headers['authorization'], auth, '别人的票必须被换成本账号的');
 });
 
 test('⚠ 非账号主机上的 `authorization` 是它**自己的票**，不是账号凭据 —— 不许当串号拦', async () => {
@@ -107,16 +105,12 @@ test('⚠ 非账号主机上的 `authorization` 是它**自己的票**，不是�
   assert.equal(out.headers.authorization, PORTAL_JWT, '自己的票要原样留着（不能清掉、也不能换成账号凭据）');
   assert.notEqual(out.headers.authorization, AUTH, '不许把账号凭据塞进这一枪');
 
-  // 反面：账号主机上带**别人的**凭据仍然必须拦下（串号闸门不能因此松掉）。
-  assert.throws(
-    () =>
-      authorizeRequest(
-        { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: 'Basic 别的号' } as Record<string, string> },
-        AUTH,
-      ),
-    /串号/,
-    '账号主机 + 别人的凭据：照旧拦',
+  // 反面：账号主机上带**别人的**凭据必须被换掉（串号隔离不能因此松掉）。
+  const swapped = authorizeRequest(
+    { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: 'Basic 别的号' } as Record<string, string> },
+    AUTH,
   );
+  assert.equal(swapped.headers['Authorization'] ?? swapped.headers['authorization'], AUTH, '账号主机 + 别人的凭据：换成本账号的');
   // 反面：账号主机上带**自己的**凭据放行（不重复塞）。
   const same = authorizeRequest(
     { url: `${PERSONAL_KD}${FILE_CREATE_PATH}`, headers: { authorization: AUTH } as Record<string, string> },
@@ -417,11 +411,11 @@ test('⚠ 注入 与 比对 是两件事：ai.yun.139.com 要注入，但不比�
   // ③ PE 上报：连注入都没有
   assert.equal(sendsAuthorizationTo('https://pesupport.mail.10086.cn/logreport/s'), false);
 
-  // ④ 闸门没松：真账号主机上带别人的票仍然要抛
+  // ④ 隔离没松：真账号主机上带别人的票必须被**换成本账号的**
   assert.equal(skipsAuthCompare('https://m.mcloud.139.com/ycloud/x'), false);
-  assert.throws(
-    () => authorizeRequest({ url: 'https://m.mcloud.139.com/ycloud/x', method: 'GET', headers: { Authorization: 'Basic OTHER' } }, AUTH),
-    /串号/,
-    '真账号主机上带别人的票必须抛',
+  const swapped = authorizeRequest(
+    { url: 'https://m.mcloud.139.com/ycloud/x', method: 'GET', headers: { Authorization: 'Basic OTHER' } },
+    AUTH,
   );
+  assert.equal(swapped.headers['Authorization'], AUTH, '别人的票必须被换掉（不是抛错，是根本发不出去）');
 });
