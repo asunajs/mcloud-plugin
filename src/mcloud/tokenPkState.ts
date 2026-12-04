@@ -82,6 +82,12 @@ export interface PkState {
   usedToken?: number | undefined;
   /** 给用户看的逐行（`takeLines` 一次取走并清空） */
   lines: string[];
+  /**
+   * 与 `lines` 一一对应的级别（同长度）。调用方**当场就知道**这一步成没成，
+   * 把它记下来，比事后从句子里的词反推可靠 —— 反推漏一个词，失败就显示成白字。
+   * 缺省（老数据 / 没给）时由 `lineLevel` 兜底。
+   */
+  lineLevels?: string[];
   /** 复查过了没（避免 `verify` 在同一趟里跑两遍） */
   verified?: boolean | undefined;
 }
@@ -143,18 +149,39 @@ export function beginLeg(store: Store, nowIso: string): PkState {
   return prev;
 }
 
-/** 记一行给用户看的话（**一行一个用户认得的条目**）。 */
-export function pkLine(st: PkState, line: string): void {
+/**
+ * 记一行给用户看的话（**一行一个用户认得的条目**）。
+ * @param level 这一步的级别。调用方知道 `out.failed`，就该当场给出来；
+ *   不给则由 `lineLevel` 按文本猜（那是兜底，不是正路）。
+ */
+export function pkLine(st: PkState, line: string, level?: string): void {
   st.lines.push(line);
+  if (level !== undefined) {
+    st.lineLevels = st.lineLevels ?? [];
+    // 补齐前面没给级别的行，保证两个数组等长、下标对得上
+    while (st.lineLevels.length < st.lines.length - 1) st.lineLevels.push('');
+    st.lineLevels.push(level);
+  } else if (st.lineLevels !== undefined) {
+    st.lineLevels.push('');
+  }
 }
 
 /** 取走本次运行的逐行并清空（`dailyRun` 用它组 `DailyStep.lines`）。 */
 export function takeTokenPkLines(store: Store, nowIso: string): string[] {
+  return takeTokenPkLinesWithLevels(store, nowIso).lines;
+}
+
+/** 同 `takeTokenPkLines`，但连级别一起取走（`levels[i]` 对应 `lines[i]`，'' = 未给）。 */
+export function takeTokenPkLinesWithLevels(
+  store: Store,
+  nowIso: string,
+): { lines: string[]; levels: string[] } {
   const st = loadTokenPk(store);
-  if (st === null || st.lines.length === 0) return [];
+  if (st === null || st.lines.length === 0) return { lines: [], levels: [] };
   const lines = [...st.lines];
-  saveTokenPk(store, { ...st, lines: [] }, nowIso);
-  return lines;
+  const levels = st.lineLevels === undefined ? [] : [...st.lineLevels];
+  saveTokenPk(store, { ...st, lines: [], lineLevels: [] }, nowIso);
+  return { lines, levels };
 }
 
 /**

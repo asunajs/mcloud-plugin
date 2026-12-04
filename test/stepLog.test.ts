@@ -135,3 +135,27 @@ test('⚠ 动作做了但上游没确认 ⇒ warn（不是 info）', async () =>
   // 真失败仍然是 fail
   assert.equal(stepLevel({ ok: false }), 'fail');
 });
+
+test('⚠ 失败句子里没有坏消息词时，靠文本猜会漏判 —— 所以级别要由步骤自己给', async () => {
+  // 真实现场：`queryUserToken 没给全 account/token 或解不出手机号`。
+  // 它不含"失败/被拒/超时"任何一个词，`lineLevel` 只能猜成非失败 ——
+  // 于是两条失败在日志里是白字，用户看不出出了问题。
+  const failedLine = '灵犀：queryUserToken 没给全 account/token 或解不出手机号';
+  assert.notEqual(lineLevel(failedLine), 'fail', '这是兜底猜测的已知短板（断言它，说明为什么不能靠猜）');
+
+  // 正路：步骤当场知道 `failed`，直接给级别。
+  const { pkLine } = await import('../src/mcloud/tokenPkState.ts');
+  const st = { lines: [] as string[], lineLevels: [] as string[] };
+  pkLine(st as never, failedLine, 'fail');
+  pkLine(st as never, '执行任务 1 项', 'success');
+  assert.equal(st.lines.length, st.lineLevels!.length, '两个数组必须等长、下标对得上');
+  assert.equal(st.lineLevels![0], 'fail');
+  assert.equal(st.lineLevels![1], 'success');
+
+  // 中间夹一行没给级别的：必须补位，否则后面的级别会错位到前一行上
+  const st2 = { lines: [] as string[], lineLevels: [] as string[] };
+  pkLine(st2 as never, 'a', 'fail');
+  pkLine(st2 as never, 'b');
+  pkLine(st2 as never, 'c', 'success');
+  assert.deepEqual(st2.lineLevels, ['fail', '', 'success'], '没给级别的要占位');
+});

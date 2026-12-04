@@ -192,11 +192,11 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       clearAttempt(st);
       if (out.failed === true) {
         st.failed.push({ id, name, why: out.note });
-        pkLine(st, `「${name}」：${out.note}`);
+        pkLine(st, `「${name}」：${out.note}`, 'fail');
       } else {
         st.executed += 1;
         if (!st.touched.includes(id)) st.touched.push(id);
-        pkLine(st, out.note);
+        pkLine(st, out.note, 'success');
       }
       save(deps, st);
       return { ok: true, note: out.note };
@@ -258,10 +258,10 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
         st.claimedCount += 1;
         // 领到的这条已经 FINISH：从 pending 里摘掉
         st.pending = st.pending.filter((x) => x !== id);
-        pkLine(st, r.note);
+        pkLine(st, r.note, 'success');
       } else {
         st.failed.push({ id, name, why: r.note });
-        pkLine(st, r.note);
+        pkLine(st, r.note, 'fail');
       }
       save(deps, st);
       return { ok: true, note: r.note };
@@ -333,7 +333,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (!res.ok) {
         // 抽奖是"花次数"的写口：一失败就停手（别连抽把次数全烧在错误上），记一行
         st.failed.push({ id: 0, name: '抽奖', why: `抽奖没成：${res.error ?? '未知失败'}` });
-        pkLine(st, `抽奖没成：${res.error ?? '未知失败'}`);
+        pkLine(st, `抽奖没成：${res.error ?? '未知失败'}`, 'fail');
         st.phase = 'progress';
         save(deps, st);
         return { ok: true, note: `抽奖没成（${res.error ?? '未知失败'}）—— 停手，继续读进度` };
@@ -342,7 +342,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (!env.ok) {
         const why = `抽奖：${env.message || `code=${env.code}`}`;
         st.failed.push({ id: 0, name: '抽奖', why });
-        pkLine(st, why);
+        pkLine(st, why, 'fail');
         st.phase = 'progress';
         save(deps, st);
         return { ok: true, note: `${why} —— 停手，继续读进度` };

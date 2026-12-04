@@ -24,7 +24,7 @@ import { runPrizes } from './tasks/prizes.ts';
 import { redpackStep } from './tasks/redpack.ts';
 import { redpackDay, redpackSummary, takeRedpackLines } from './tasks/redpackState.ts';
 import { tokenPkStep, tokenPkSummary } from './tasks/tokenPk.ts';
-import { takeTokenPkLines } from './tokenPkState.ts';
+import { takeTokenPkLinesWithLevels } from './tokenPkState.ts';
 import { runReceive } from './tasks/receive.ts';
 import { runRevival } from './tasks/revival.ts';
 import { runSign } from './tasks/sign.ts';
@@ -80,6 +80,8 @@ interface StepResult {
   plumb?: boolean;
   /** 这一步**逐行**给用户看的话（见 `dailyState.ts::DailyStep.lines`） */
   lines?: string[];
+  /** 与 `lines` 一一对应的级别（'' = 没给，按文本兜底猜） */
+  lineLevels?: string[];
 }
 
 async function once(
@@ -207,10 +209,15 @@ export async function runDaily(
     // 顺序反过来会把表压在小结后面，读的人先看到结论、再看到一堆过程。
     // CLI 只打 `detail`（`standalone/mcloudSign.ts`），所以逐行**必须**进 detail，
     // 否则用户在 CLI 上只能看到一句小结 —— 那就是改动可见输出。
-    for (const line of one.lines ?? []) {
+    const givenLines = one.lines ?? [];
+    for (let i = 0; i < givenLines.length; i += 1) {
+      const line = givenLines[i]!;
       detail.push(line);
-      // 逐行读数不是"这一步的结论"，级别照旧由文本判（`lineLevel`）
-      const lv = lineLevel(line);
+      // 级别**优先用步骤自己给的**（它当场就知道成没成）；没给才按文本兜底。
+      // 历史教训：靠正则猜时，「queryUserToken 没给全…」不含任何坏消息词，
+      // 于是被判成白字 —— 失败了却看不出失败。
+      const given = one.lineLevels?.[i] ?? '';
+      const lv = given === '' ? lineLevel(line) : (given as ReturnType<typeof lineLevel>);
       detailLevels.push(lv);
       opts.onLine?.(line, lv);
     }
@@ -507,7 +514,10 @@ export async function runDaily(
       note: r.ok && tally !== undefined ? tally : r.note,
       idle: r.idle,
       pending: r.pending === true,
-      lines: takeTokenPkLines(deps.store, deps.nowIso),
+      ...(() => {
+        const t = takeTokenPkLinesWithLevels(deps.store, deps.nowIso);
+        return { lines: t.lines, lineLevels: t.levels };
+      })(),
     });
   }
 

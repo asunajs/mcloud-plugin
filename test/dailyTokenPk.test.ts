@@ -31,7 +31,11 @@ test('日常顺序：算力大作战在红包派对之后、领取类之前', as
   assert.ok(rp < pk && pk < claim, `顺序不对：红包 ${rp} / 算力 ${pk} / 领取 ${claim}`);
   // 逐行与小结都要接线（否则用户在面板/CLI 只剩一句汇总）
   assert.ok(src.includes("name: '算力大作战'"), '步骤名丢了');
-  assert.ok(src.includes('takeTokenPkLines(deps.store, deps.nowIso)'), '逐行没接');
+  // 取行时要**连级别一起取**：靠句子里的词反推级别，漏一个词失败就显示成白字。
+  assert.ok(
+    src.includes('takeTokenPkLinesWithLevels(deps.store, deps.nowIso)'),
+    '逐行没接（且要带级别）',
+  );
   assert.ok(src.includes('tokenPkSummary(deps.store)'), '汇总句没接（drain 的 note 会截断）');
 });
 
