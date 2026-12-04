@@ -1,5 +1,8 @@
 # AGENTS.md — mcloud-plugin
 
+本仓是独立 Git 仓库。**通用规则见 [`../AGENTS.md`](../AGENTS.md)** —— 进本仓动手前先读它，
+它不随本仓 clone 分发，所以路径按「插件仓的上一级」找。
+
 ## 目录与路径
 
 - 仓库根：`~/mobile/workspace/panel-plugins/mcloud-plugin`。旧路径
