@@ -65,7 +65,7 @@ import {
   parseNoteHeaders,
   cloudTaskStatusRequest,
   delOutLinkRequest,
-  deriveAiAuth,
+  diagnoseQueryUserToken,
   encryptPhone,
   parseCloudTaskStatus,
   parseQueryUserToken,
@@ -1481,24 +1481,28 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     );
     if (!res.ok) return itemFailed(deps, st, `AI 鉴权 queryUserToken 失败：${res.error ?? '未知失败'}`);
     const t = parseQueryUserToken(res.text);
-    const auth = t ? deriveAiAuth(t) : undefined;
-    if (!t || !auth) return itemFailed(deps, st, 'queryUserToken 没给全 account/token 或解不出手机号');
-    if (auth.userDomainId === '') return itemFailed(deps, st, 'queryUserToken 没给 userDomainId');
+    if (t === undefined) {
+      return itemFailed(deps, st, `queryUserToken 解析不了 —— ${diagnoseQueryUserToken(res.text)}`);
+    }
+    // `Authorization` 与手机号都取**已经存着的那一份**（登录时解出、落进 store），
+    // 不再 DES 解 `account` 重拼。解不出来也不判死：手机号是身份声明，
+    // 缺了让上游自己回鉴权错误，别在本地先把任务拦掉。
+    const known = parseAuth(loadAuthRaw(deps.store));
     const next = st.special === 'aiCamera' ? 'camRecognize' : 'aiStatus';
     save(deps, {
       ...st,
       phase: next,
       data: {
         ...(st.data ?? {}),
-        phone: auth.phone,
-        auth: auth.authorization,
-        domain: auth.userDomainId,
+        phone: known?.phone ?? '',
+        auth: known?.raw ?? '',
+        domain: t.userDomainId ?? '',
       },
       day: today(deps),
     });
     return {
       ok: true,
-      note: `AI 鉴权已派生（userDomainId ${auth.userDomainId.length} 字符）'camRecognize' ? '识图' : '查状态'}`,
+      note: `AI 鉴权已派生（userDomainId ${(t.userDomainId ?? '').length} 字符）`,
     };
   }
 

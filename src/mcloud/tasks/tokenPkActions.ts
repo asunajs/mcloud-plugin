@@ -34,7 +34,7 @@ import {
   aiCameraChatRequest,
   aiChatRequest,
   aiRecognizeRequest,
-  deriveAiAuth,
+  diagnoseQueryUserToken,
   getOutLinkRequest,
   mailLoginRequest,
   mailSpecTokenRequest,
@@ -480,15 +480,19 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
     );
     if (!res.ok) return fail(`灵犀：queryUserToken 没成（${res.error ?? '未知失败'}）`);
     const tok = parseQueryUserToken(res.text);
-    const auth = tok === undefined ? undefined : deriveAiAuth(tok);
-    if (auth === undefined) return fail('灵犀：queryUserToken 没给全 account/token 或解不出手机号');
+    if (tok === undefined) {
+      return fail(`灵犀：queryUserToken 解析不了 —— ${diagnoseQueryUserToken(res.text)}`);
+    }
+    // `Authorization` **整串透传**：store 里从登录起就存着 `Basic base64("mobile:<号>:<token>")`。
+    // 不去解 `account`、不重拼 —— 那段手机号只是身份声明，上游未登录时自己发的就是
+    // `mobile:(null):(null)`；为它解一次 DES，只会多出一个能把整个任务拦死的失败点。
+    const authz = parseAuth(loadAuthRaw(deps.store))?.raw ?? '';
     const next = a.key === 'aiCamera' ? 'ai-recognize' : 'ai-chat';
     advance(a, next, {
-      phone: auth.phone,
-      authz: auth.authorization,
-      domain: auth.userDomainId,
+      authz,
+      domain: tok.userDomainId ?? '',
     });
-    return more(`灵犀：AI 鉴权到手'ai-recognize' ? '拍照识图' : '对话'}`);
+    return more(`灵犀：${a.key === 'aiCamera' ? '拍照识图' : '对话'}`);
   }
 
   if (a.step === 'ai-chat') {

@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  deriveAiAuth,
   firstField,
   mailCode,
   parseLinkIds,
@@ -37,16 +36,15 @@ test('mailCode：只有 S_OK 算成', async () => {
   assert.equal(mailCode('not json').ok, false);
 });
 
-test('queryUserToken：解出 account/token/userDomainId，并派生 AI 鉴权', async () => {
-  const account = desEncryptBase64('13800013800', '139_mail');
-  const body = JSON.stringify({ var: { data: { data: { account, token: 'T', userDomainId: 'D' } } } });
+test('queryUserToken：只取字段，不再派生 Authorization（整串从 store 读）', async () => {
+  // `Authorization` 从登录起就整串存在 store 里；这里再去 DES 解 `account` 重拼一遍，
+  // 只会多出一个「手机号解不出来 ⇒ 整个 AI 任务判死」的失败点，而那段手机号
+  // 只是身份声明（上游未登录时自己发的就是 `mobile:(null):(null)`）。
+  const body = JSON.stringify({ var: { data: { data: { account: 'X', token: 'T', userDomainId: 'D' } } } });
   const t = parseQueryUserToken(body);
   assert.ok(t);
-  const auth = deriveAiAuth(t!);
-  assert.ok(auth);
-  assert.equal(auth!.phone, '13800013800');
-  assert.equal(auth!.userDomainId, 'D');
-  assert.match(auth!.authorization, /^Basic /);
+  assert.equal(t!.token, 'T');
+  assert.equal(t!.userDomainId, 'D');
   assert.equal(parseQueryUserToken('{}'), undefined);
 });
 
@@ -111,4 +109,32 @@ test('mailCode：值里带撇号也要认 S_OK；0000 不算成（参考实现�
   assert.equal(mailCode('{"code":"0000"}').ok, false, '0000 不是 S_OK');
   assert.equal(mailCode("{'code':'E_FAIL','summary':'boom'}").ok, false);
   assert.match(mailCode('not json at all').summary, /响应不是 JSON/);
+});
+
+test('⚠ queryUserToken 解析失败时要说清是哪一种（形状 / 字段空 / 解不出手机号）', async () => {
+  const { diagnoseQueryUserToken, parseQueryUserToken } = await import('../src/mcloud/tasks/appTaskExtra.ts');
+  // 原来三种原因挤在同一句「没给全 account/token 或解不出手机号」，
+  // 排查时看不出方向：形状不对要改解析，字段空要看上游，解不出要看密钥。
+  const flat = JSON.stringify({ var: { data: { account: 'AAAA', token: 'T' } } });
+  assert.equal(parseQueryUserToken(flat), undefined, '平铺形状当前解析不了');
+  assert.match(diagnoseQueryUserToken(flat), /平铺在 var\.data 上/, '要说清是形状问题');
+
+  const noVar = JSON.stringify({ result: {} });
+  assert.match(diagnoseQueryUserToken(noVar), /没有 var/);
+
+  const notJson = '<html>busy</html>';
+  assert.match(diagnoseQueryUserToken(notJson), /不是 JSON/);
+
+  const emptyAcc = JSON.stringify({ var: { data: { data: { account: '', token: 'T' } } } });
+  assert.match(diagnoseQueryUserToken(emptyAcc), /account 长度 0/, '要说清哪个字段空');
+
+  // 密文但不解不出：报长度不对，不报明文
+  const bad = JSON.stringify({ var: { data: { data: { account: 'AAAA', token: 'T' } } } });
+  assert.match(diagnoseQueryUserToken(bad), /解不出/);
+
+  // 诊断**不许把密文/凭据写进日志**
+  const secret = JSON.stringify({ var: { data: { data: { account: 'SECRETCIPHER', token: 'SECRETTOKEN' } } } });
+  const d = diagnoseQueryUserToken(secret);
+  assert.ok(!d.includes('SECRETCIPHER'), '不许回显 account 密文');
+  assert.ok(!d.includes('SECRETTOKEN'), '不许回显 token');
 });

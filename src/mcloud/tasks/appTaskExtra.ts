@@ -428,22 +428,55 @@ export function parseQueryUserToken(body: string): AiToken | undefined {
   }
 }
 
-/** queryUserToken 的内层 → AI 域鉴权（手机号是 DES 加密的）。 */
-export function deriveAiAuth(t: AiToken):
-  | { phone: string; authorization: string; userDomainId: string }
-  | undefined {
-  let phone = '';
+/**
+ * `queryUserToken` 响应的**形状诊断**（只在解析失败时用）。
+ * # 为什么需要它
+ * 原来三种完全不同的原因挤在同一句提示里：
+ * 「没给全 account/token 或解不出手机号」。于是日志只能看出"失败了"，
+ * 看不出是"形状不对 / 字段空 / 解密不过"—— 排查时得重新抓包。
+ * 这里只报**结构**（键名、长度、能否解出 11 位数字），不报明文：
+ * `account` 是密文、`token` 是凭据，都不该进日志。
+ */
+export function diagnoseQueryUserToken(body: string): string {
+  let v: unknown;
   try {
-    phone = desDecryptBase64(t.account, '139_mail');
+    v = JSON.parse(body);
   } catch {
-    return undefined;
+    return `响应不是 JSON（前 60 字符：${body.slice(0, 60)}）`;
   }
-  // 注意：解出来必须是**11 位数字**（中国大陆手机号）。DES 的填充去掉之后如果还剩
-  // 乱码（错钥/坏填充），拼进 `Authorization` 只会换来一个"鉴权失败"，
-  // 而那时插件连"是解不出来"还是"上游不认"都分不清（评审）。
-  if (!/^\d{11}$/.test(phone)) return undefined;
-  const authorization = `Basic ${toBase64(utf8(`mobile:${phone}:${t.token}`))}`;
-  return { phone, authorization, userDomainId: t.userDomainId ?? '' };
+  const varObj = (v as { var?: unknown }).var;
+  if (varObj === null || typeof varObj !== 'object') return '没有 var';
+  const varKeys = Object.keys(varObj as object);
+  const data = (varObj as { data?: unknown }).data;
+  if (data === null || typeof data !== 'object') {
+    return `var 里没有 data（var 的键：${varKeys.join(',') || '空'}）`;
+  }
+  const dataKeys = Object.keys(data as object);
+  const inner = (data as { data?: unknown }).data;
+  // 有的响应把字段**平铺在 data 上**，不再包一层 data
+  const flat = 'account' in (data as object) || 'token' in (data as object);
+  if (inner === null || typeof inner !== 'object') {
+    return flat
+      ? `account/token 平铺在 var.data 上（不是 var.data.data）—— 解析器只认后者`
+      : `var.data 里没有 data（data 的键：${dataKeys.join(',') || '空'}）`;
+  }
+  const innerKeys = Object.keys(inner as object);
+  const acc = (inner as { account?: unknown }).account;
+  const tok = (inner as { token?: unknown }).token;
+  const accLen = typeof acc === 'string' ? acc.length : -1;
+  const tokLen = typeof tok === 'string' ? tok.length : -1;
+  const bits = [`内部键：${innerKeys.join(',') || '空'}`];
+  bits.push(accLen < 0 ? 'account 缺失/非字符串' : `account 长度 ${accLen}`);
+  bits.push(tokLen < 0 ? 'token 缺失/非字符串' : `token 长度 ${tokLen}`);
+  if (accLen > 0) {
+    try {
+      const phone = desDecryptBase64(String(acc), '139_mail');
+      bits.push(/^\d{11}$/.test(phone) ? '能解出 11 位手机号' : `解出 ${phone.length} 字符，不是 11 位数字`);
+    } catch (e) {
+      bits.push(`解不出（${e instanceof Error ? e.message : String(e)}）`);
+    }
+  }
+  return bits.join('；');
 }
 
 /** 用 AI 状态口的 RSA 公钥加密手机号。 */
