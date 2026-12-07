@@ -254,9 +254,21 @@ test('整趟：click 在动作之前、复查后才领、RESERVE 不领、汇总
   assert.match(summary, /抽奖次数\+1/, summary);
   assert.match(summary, /累计算力126万/, summary);
   assert.match(summary, /需手动: 分享活动给好友\(inviteFriend\)/, summary);
-  // 逐行：三条动作 + 三条领取（`dailyRun` 之后由 `takeTokenPkLines` 取走）
-  const lines = (JSON.parse(deps.store.getState('mcloud.tokenpk.state') ?? '{}') as { lines?: string[] }).lines ?? [];
-  assert.equal(lines.length, 6, lines.join(' | '));
+  // 逐行：三条动作 + 一条"服务端已认" + 三条领取
+  // （`dailyRun` 之后由 `takeTokenPkLinesWithLevels` 取走）
+  const st = JSON.parse(deps.store.getState('mcloud.tokenpk.state') ?? '{}') as {
+    lines?: string[];
+    lineLevels?: string[];
+  };
+  const lines = st.lines ?? [];
+  assert.equal(lines.length, 7, lines.join(' | '));
+  // 级别：动作执行是 info（还没被服务端认），服务端认了与领到奖励才是 success
+  assert.ok(lines.some((l) => /服务端已认/.test(l)), '要有"服务端已认"那一行');
+  const lv = st.lineLevels ?? [];
+  const at = (re: RegExp) => lv[lines.findIndex((l) => re.test(l))];
+  assert.equal(at(/备份了一次文件|已点|已预约/), 'info', '动作执行不是 success');
+  assert.equal(at(/服务端已认/), 'success');
+  assert.equal(at(/领取「/), 'success', '真领到了才是 success');
   assert.ok(lines.some((l) => l.includes('领取「登录PC客户端传文件」')), lines.join(' | '));
 });
 

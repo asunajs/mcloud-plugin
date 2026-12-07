@@ -196,7 +196,10 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       } else {
         st.executed += 1;
         if (!st.touched.includes(id)) st.touched.push(id);
-        pkLine(st, out.note, 'success');
+        // **动作做完 ≠ 任务成了**：上传/分享只是把请求发出去了，服务端认不认还看
+        // `verify` 那一趟（任务表翻 SUCCESS 才算）。所以这里按 info 记 ——
+        // 涂成绿色会让"我发了个上传"看起来等于"这个任务拿到了"。
+        pkLine(st, out.note, 'info');
       }
       save(deps, st);
       return { ok: true, note: out.note };
@@ -238,6 +241,11 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       }
       st.verified = true;
       st.phase = 'claim';
+      // 这一趟才是"任务真的成了"：服务端把任务表翻成 SUCCESS 的条数。
+      // 前面那些「上传了一张照片」只是把动作发出去了，级别留给这一行。
+      if (success > 0) {
+        pkLine(st, `${success} 条任务服务端已认（共 ${tasks.length} 条）`, 'success');
+      }
       save(deps, st);
       return { ok: true, note: `复查：${success} 条翻成可领、${still} 条还在等（共 ${tasks.length} 条）` };
     }
