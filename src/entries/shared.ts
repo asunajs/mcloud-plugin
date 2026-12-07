@@ -37,14 +37,9 @@ import { applyDefaultContentType, hostFetchOptions, isFetchError } from '../mclo
 import type { Store } from '../store/types.ts';
 import { openFileStore, panelStoreDir } from '../host/fs/fileStore.ts';
 import { importFromPanelSqlite } from '../host/panel/legacy.ts';
-import { rawStoreOf, scoped } from '../store/scoped.ts';
-import { resolveTaskAccounts, type TaskAccountMode } from '../mcloud/taskAccounts.ts';
+import { type StoreHub, storeHub } from '../store/scope.ts';
 import { migrateTaskSwitches } from '../mcloud/tasks/taskSwitches.ts';
-import { migrateFlatKeys } from '../store/keys.ts';
 import { migrateUserConfig, type MigrateResult } from '../host/fs/configMigrate.ts';
-import { loadBaseUrl } from '../mcloud/session.ts';
-import { loadAuthRaw } from '../mcloud/sessionExchange.ts';
-import { authorizeRequest } from '../mcloud/cloudUpload.ts';
 import {
   configuredChannels,
   sendPush,
@@ -96,12 +91,12 @@ export function makeTransport(
 }
 
 /**
- * 造 store 并建目录。四个插件 + CLI 指到**同一个目录**（本地 JSON，见 host/fs/fileStore.ts）。
+ * 造 store（裸）+ 建目录，返回一个 **StoreHub**。
+ * 四个插件 + CLI 指到**同一个目录**（本地 JSON，见 host/fs/fileStore.ts）。
  * @param plugin 写者身份（`mcloud` / `mcloud-daily` / …）：运行记录按写者分文件
  * 注意：这里要 await：目录来自 `host.plugin_data_dir()`（异步）。
- * 入口在加载期顶层 await 一次就够 —— 每个插件一次。
  */
-export async function makeStore(plugin: string): Promise<Store> {
+export async function makeStore(plugin: string): Promise<StoreHub> {
   const dataDir = await panel.pluginDataDir();
   const dir = panelStoreDir(dataDir);
   const store = openFileStore({
@@ -111,29 +106,15 @@ export async function makeStore(plugin: string): Promise<Store> {
     legacy: () => importFromPanelSqlite(dir),
   });
   store.ensureSchema();
-  // 注意：包一层之后 `store.getState/setState` 对**按账号的键**会自动落到当前账号的袋里
-  // （见 `store/scoped.ts`）。调用点不用知道账号的存在 —— 这是有意的：
-  // "记得分账号"是纪律，"分不了账号"才是结构。
-  // 老扁平键 → 账号袋（一次性、幂等）。注意：传**裸 store**：
-  // `migrateFlatKeys` 读写的是扁平键，传路由后的那个会把袋键当普通键读。
-  const { moved } = migrateFlatKeys(store, new Date().toISOString());
-  // 日常子任务开关：老的两个开关键（`mcloud.redpack.enabled` / `mcloud.tokenpk.enabled`）
-  // 改名到 `mcloud.task.<id>.on`（一次性、幂等）。**必须在 `scoped()` 之前** ——
-  // 它直接读写账号袋，包过的那层会把袋键当普通键路由。
+  // 日常子任务开关：老的两个开关键改名到 `mcloud.task.<id>.on`（一次性、幂等）。
+  // **必须在建 hub 之前** —— 它直接读写账号袋。
   const switchesMoved = migrateTaskSwitches(store, new Date().toISOString());
-  // **唯一用户配置文件**：第一次加载时把旧来源（四份 config.json + 旧 state 键）合进
-  // `<store>/config.json`；之后每次空转。注意：必须在 `scoped()` 之前跑 —— 它要直接
-  // 读旧键、删旧键，而包过的那层已经把配置键指到新文件了。
-  // 也必须在各个入口读配置**之前**（注册期算预算就依赖这一点）。
+  // **唯一用户配置文件**：第一次加载时把旧来源合进 `<store>/config.json`；之后每次空转。
   ensureUnifiedConfig(store);
-  const s = scoped(store);
-  if (moved.length > 0) {
-    logTo('info', `状态迁移：${moved.length} 个键搬进账号袋（${moved.join(', ')}）`);
-  }
   if (switchesMoved.length > 0) {
     logTo('info', `任务开关已迁移：${switchesMoved.length} 条（${switchesMoved.join('、')}）`);
   }
-  return s;
+  return storeHub(store);
 }
 
 /**
@@ -170,6 +151,7 @@ export function ensureUnifiedConfig(raw: Store): MigrateResult {
  * 调用时抛」（见面板 docs/host-api.md）。所以任何用到它的任务都必须能在测试里换桩。
  */
 export function makeHost(): HostWs {
+  // 全部异步：llrt 下线后没有「同步 ws」这回事了（以前靠 sync_bridge 阻塞）。
   return {
     wsOpen: (url, opts) => io().wsOpen(url, opts),
     wsSend: (id, text) => io().wsSend(id, text),
@@ -196,26 +178,6 @@ export function makeHost(): HostWs {
 // P3 把它们做成 async 时立刻露馅：改了一处、另一处还是同步的 —— 编译期报"Promise 当值用"。
 // 现在只有一份（领域层），这里只 re-export。
 export { depsForAccount, forEachTaskAccount } from '../mcloud/accountRuntime.ts';
-
-export function taskDeps(
-  store: Store,
-  transport: Transport,
-  payload: { lateMs: number },
-): TaskDeps {
-  // 云盘 / 邮箱那几族靠 `Authorization` 鉴权；构造器只给 x-yun-* 头。
-  // 注意：**按账号包一层**：transport 是四个入口共用的，注入时必须读**这个 deps 的 store**，
-  // 否则多账号遍历会拿当前界面的号去发别人的请求。
-  const authorized: Transport = async (req) => transport(authorizeRequest(req, loadAuthRaw(store)));
-  return {
-    store,
-    transport: authorized,
-    nowIso: new Date().toISOString(),
-    // 基址**每次触发时从 state 读**，不用启动时的快照 ——
-    // 否则「刚把基址指到 mock，任务却还在打真上游」
-    baseUrl: loadBaseUrl(store),
-    lateMs: payload.lateMs,
-  };
-}
 
 /** 面板给任务 handler 的 payload（见 docs/host-api.md）。 */
 export interface TaskPayload {
@@ -295,10 +257,10 @@ export function makePushDeps(transport: Transport): PushDeps {
       }
       return { ok: true, status: res.status, body: res.body ?? '', error: undefined };
     },
-    smtp: (opts) => {
+    smtp: async (opts) => {
       // 注意：失败是**抛错**，错误文本是服务器那句原始文本（`535 bad credentials`）——
       // `sendPush` 那边接住了并原样写进读数。
-      return io().smtp(opts);
+      return await io().smtp(opts);
     },
     nowMs: () => Date.now(),
     log: (msg) => logTo('info', msg),

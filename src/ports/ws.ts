@@ -11,8 +11,8 @@ export interface HostWs {
   wsOpen(
     url: string,
     opts: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' },
-  ): number;
-  wsSend(id: number, text: string): true;
-  wsRecv(id: number, timeout_ms?: number): WsFrame;
-  wsClose(id: number): true;
+  ): Promise<number>;
+  wsSend(id: number, text: string): Promise<true>;
+  wsRecv(id: number, timeout_ms?: number): Promise<WsFrame>;
+  wsClose(id: number): Promise<true>;
 }

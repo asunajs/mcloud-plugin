@@ -64,7 +64,7 @@ export async function bundleAll() {
       platform: 'neutral',
       // panel:host 由面板注入（不是 npm 包）；
       // node:* 是**引擎内置**（LLRT 提供 node:fs / node:path 等），不打进产物。
-      external: ['panel:host', 'node:*'],
+      external: ['./panel-host.mjs', 'node:*'],
       write: false,
       minify: false,
       legalComments: 'none',

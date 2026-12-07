@@ -54,7 +54,7 @@ import {
 import { applyRoomRequest, parseApplyRoom } from '../liveIm.ts';
 import { wakeSleepMs } from './liveAutoTask.ts';
 import { parseSsoToken } from '../h5session.ts';
-import { STATE_AUTH, loadAuthRaw } from '../sessionExchange.ts';
+import { loadAuthRaw } from '../sessionExchange.ts';
 import { parseAuthorization } from '../authRefresh.ts';
 import { extractKouling, hasKouling, isKoulingHead, isKoulingMarker } from '../liveKouling.ts';
 import { KOULING_ANCHOR, loadFreshPool, note, savePoolTo } from '../koulingPool.ts';
@@ -720,7 +720,7 @@ async function applyStep(deps: ListenDeps, st: ListenState, nowMs: number): Prom
  * 开 WS + 等 `o` + 发 PROVISION。**这三件事必须同一次调用**：
  * `o` 是立刻到的（握手响应），而 PROVISION 只能**在收到 `o` 之后**发。
  */
-function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome {
+async function openStep(deps: ListenDeps, st: ListenState, nowMs: number): Promise<TaskOutcome> {
   const auth = loadAuthRaw(deps.store);
   const parsed = parseAuthorization(auth);
   if (parsed === null) {
@@ -742,7 +742,7 @@ function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome
   if (url.startsWith('wss:')) opts.tls = 'native'; // 真主机只给 CBC 套件 ⇒ 必须平台 TLS
   let handle: number;
   try {
-    handle = deps.host.wsOpen(url, opts);
+    handle = await deps.host.wsOpen(url, opts);
   } catch (e) {
     return stepFail(deps, st, `开 WS 失败：${e instanceof Error ? e.message : String(e)}`);
   }
@@ -758,11 +758,11 @@ function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome
   // 第一读：`o` 应当立刻到；到了就发 PROVISION。没到就把句柄存下来，下一拍接着等。
   let first;
   try {
-    first = deps.host.wsRecv(handle, RECV_SLICE_MS);
+    first = await deps.host.wsRecv(handle, RECV_SLICE_MS);
   } catch (e) {
     // 注意：宿主对**句柄不存在**是**抛**（不是返回 close）—— 见 listen 步那段同样的说明。
     try {
-      deps.host.wsClose(handle);
+      await deps.host.wsClose(handle);
     } catch {
       /* 幂等 */
     }
@@ -775,7 +775,7 @@ function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome
     return { ok: false, note: `WS 句柄失效：${st.closedReason}` };
   }
   if (first.type === 'close' || first.type === 'error') {
-    deps.host.wsClose(handle);
+    await deps.host.wsClose(handle);
     st.handle = undefined;
     st.step = 'done';
     st.closedReason = first.type === 'close' ? first.reason : first.message;
@@ -787,7 +787,7 @@ function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome
   let sent = 0;
   if (first.type === 'text') {
     const actions = listener.onFrame(first.data, nowMs);
-    sent += flush(deps, handle, actions.outbound);
+    sent += await flush(deps, handle, actions.outbound);
     st.frames += 1;
   }
   if (sent === 0) {
@@ -802,7 +802,7 @@ function openStep(deps: ListenDeps, st: ListenState, nowMs: number): TaskOutcome
 }
 
 /** 听一拍：读满 [`READ_BURST_MS`]，把该回的回了，把口令落池。 */
-function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: number): TaskOutcome {
+async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: number): Promise<TaskOutcome> {
   const handle = st.handle;
   if (handle === undefined) {
     // 句柄没了（**面板重启过**就是这一种）⇒ 重新走一遍，别假装还在听。
@@ -826,7 +826,7 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
   const silentMs = Date.now() - (st.openedAtMs ?? st.windowStartMs);
   if (silentMs >= EMPTY_GIVEUP_MS && st.frames <= 1 && (st.sockjsHb ?? 0) === 0) {
     try {
-      deps.host.wsClose(handle);
+      await deps.host.wsClose(handle);
     } catch {
       /* 幂等 */
     }
@@ -849,7 +849,7 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
     const sliceMs = Math.min(RECV_SLICE_MS, Math.max(120, deadline - Date.now()));
     let frame;
     try {
-      frame = deps.host.wsRecv(handle, sliceMs);
+      frame = await deps.host.wsRecv(handle, sliceMs);
     } catch (e) {
       // 注意：宿主对**句柄不存在**是**抛**（不是返回 close）—— 面板重启过 / 已经关过
       // 都会走到这里。不接住的话异常会冒到路由上（现象是一个 500，
@@ -942,7 +942,7 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
 
   if (endReason !== undefined) {
     try {
-      deps.host.wsClose(handle);
+      await deps.host.wsClose(handle);
     } catch {
       // 已经关了就是幂等的；抛出来只可能是句柄失效，那更该忽略。
     }
@@ -958,7 +958,7 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
 
   if (Date.now() - st.windowStartMs >= windowMs) {
     try {
-      deps.host.wsClose(handle);
+      await deps.host.wsClose(handle);
     } catch {
       /* 幂等 */
     }
@@ -981,11 +981,11 @@ function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, windowMs: 
   };
 }
 
-function flush(deps: ListenDeps, handle: number, outbound: readonly string[]): number {
+async function flush(deps: ListenDeps, handle: number, outbound: readonly string[]): Promise<number> {
   let n = 0;
   for (const text of outbound) {
     try {
-      deps.host.wsSend(handle, text);
+      await deps.host.wsSend(handle, text);
       n += 1;
     } catch {
       // 发不出去 = 句柄没了（面板重启过 / 已经关了）。下一拍会走"重新走一遍门"。
@@ -995,11 +995,11 @@ function flush(deps: ListenDeps, handle: number, outbound: readonly string[]): n
   return n;
 }
 
-function finish(deps: ListenDeps, st: ListenState, note: string): TaskOutcome {
+async function finish(deps: ListenDeps, st: ListenState, note: string): Promise<TaskOutcome> {
   current = undefined;
   if (st.handle !== undefined) {
     try {
-      deps.host.wsClose(st.handle);
+      await deps.host.wsClose(st.handle);
     } catch {
       /* 幂等 */
     }

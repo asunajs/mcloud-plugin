@@ -91,7 +91,7 @@ const res = await build({
   format: 'esm',
   target: 'es2022',
   platform: 'neutral',
-  external: ['panel:host', 'node:*'],
+  external: ['./panel-host.mjs', 'node:*'],
   write: false,
   minify: false,
   legalComments: 'none',

@@ -9,7 +9,7 @@
 //
 // 这里不写任何业务判断，也不 import 业务代码 —— 它只做"形状翻译"。
 
-import panelHost from 'panel:host';
+import panelHost from './panel-host.mjs';
 import type { Io, FetchOutcome, SmtpOptions, WsFrame } from '../../ports/io.ts';
 import { isNotLoadedYet } from '../../ports/panel.ts';
 import type { PanelEvent, PanelHost, RouterRequest, TaskDef, TaskHandler } from '../../ports/panel.ts';
@@ -83,28 +83,28 @@ export const panelIo: Io = {
       return { error: text(e) } as FetchOutcome;
     }
   },
-  sql(sql, params) {
-    return host.sqlite_query_sync(sql, params ?? []);
+  async sql(sql, params) {
+    return await host.sqlite_query(sql, params ?? []);
   },
-  exec(sql, params) {
-    return host.sqlite_exec_sync(sql, params ?? []);
+  async exec(sql, params) {
+    return await host.sqlite_exec(sql, params ?? []);
   },
-  smtp(opts) {
-    // 面板的 smtp_send 是同步 op，形状 { ok, response }；失败抛错（文本是服务器原始文本）
-    const r = host.smtp_send(opts as SmtpOptions);
+  async smtp(opts) {
+    // 形状 { ok, response }；失败抛错（文本是服务器原始文本）
+    const r = await host.smtp_send(opts as SmtpOptions);
     return { ok: r?.ok === true, response: String(r?.response ?? '') };
   },
-  wsOpen(url, opts) {
-    return host.ws_open(url, opts ?? {});
+  async wsOpen(url, opts) {
+    return (await host.ws_open(url, opts ?? {})) as number;
   },
-  wsSend(id, t) {
-    return host.ws_send(id, t) as true;
+  async wsSend(id, t) {
+    return (await host.ws_send(id, t)) as true;
   },
-  wsRecv(id, timeout_ms) {
-    return host.ws_recv(id, timeout_ms) as WsFrame;
+  async wsRecv(id, timeout_ms) {
+    return (await host.ws_recv(id, timeout_ms)) as WsFrame;
   },
-  wsClose(id) {
-    return host.ws_close(id) as true;
+  async wsClose(id) {
+    return (await host.ws_close(id)) as true;
   },
 };
 

@@ -69,13 +69,13 @@ export interface Io {
   */
   fetch(url: string, opts?: FetchOptions): Promise<FetchOutcome>;
   /** 查询：行数组；宿主出错时给 `{error}`（保持宿主的形状，由调用方判） */
-  sql(sql: string, params?: unknown[]): unknown;
-  exec(sql: string, params?: unknown[]): unknown;
-  smtp(opts: SmtpOptions): { ok: boolean; response: string };
-  wsOpen(url: string, opts?: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' }): number;
-  wsSend(id: number, text: string): true;
-  wsRecv(id: number, timeout_ms?: number): WsFrame;
-  wsClose(id: number): true;
+  sql(sql: string, params?: unknown[]): Promise<unknown>;
+  exec(sql: string, params?: unknown[]): Promise<unknown>;
+  smtp(opts: SmtpOptions): Promise<{ ok: boolean; response: string }>;
+  wsOpen(url: string, opts?: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' }): Promise<number>;
+  wsSend(id: number, text: string): Promise<true>;
+  wsRecv(id: number, timeout_ms?: number): Promise<WsFrame>;
+  wsClose(id: number): Promise<true>;
 }
 
 let installed: Io | null = null;

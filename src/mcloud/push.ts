@@ -444,7 +444,7 @@ export interface PushDeps {
     to: string;
     subject: string;
     text: string;
-  }): { ok: boolean; response: string };
+  }): Promise<{ ok: boolean; response: string }>;
   /** 当前毫秒时间戳（钉钉签名要用）。 */
   nowMs(): number;
   log(msg: string): void;
@@ -550,7 +550,7 @@ export async function sendPush(
       add('email', 'skipped', '缺少 host 或 from');
     } else {
       try {
-        const r = deps.smtp({
+        const r = await deps.smtp({
           host: e.host,
           ...(e.port !== undefined ? { port: e.port } : {}),
           ...(e.tls !== undefined ? { tls: e.tls } : {}),
