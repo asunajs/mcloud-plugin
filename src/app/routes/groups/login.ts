@@ -1,25 +1,25 @@
-// login 那一组路由（19 条）：/login/state · /login/qr/start · /login/qr/poll · /login/sms/start · /login/sms/send · /login/sms/slider · /login/sms/submit · /login/app/start · /login/app/send · /login/app/slider · /login/app/submit · /login/pwd · /login/cancel · /login/device/reset · /h5 · /h5/auth · /h5/step · /h5/playai-page · /auth/refresh
+// login 那一组路由：/login/*（全局） + /h5 · /h5/step · /h5/playai-page · /auth/refresh（按账号）
 //
 // 由 mcloudRoutes 组合（见 ../index.ts）。
 
 import { loadBaseUrl } from '../../../mcloud/session.ts';
 import { runAuthRefresh } from '../../../mcloud/authRefresh.ts';
 import { APP_AUTH_PREFIX } from '../../../mcloud/auth.ts';
-import { currentAccount, loadAccounts } from '../../../mcloud/accounts.ts';
-import { JWT_TTL_MS, authStatus, clearAuth, jwtFresh, loadAuthRaw, loadExchange, loadJwt, maskMobile, needExchange, runExchangeStep, startExchange } from '../../../mcloud/sessionExchange.ts';
+import { loadAccounts } from '../../../mcloud/accounts.ts';
+import { JWT_TTL_MS, authStatus, jwtFresh, loadAuthRaw, loadExchange, loadJwt, maskMobile, needExchange, runExchangeStep, startExchange } from '../../../mcloud/sessionExchange.ts';
 import { PLAY_AI_RECIPE, pageUrl, parseSsoToken, specTokenRequest } from '../../../mcloud/h5session.ts';
 import { qrSvg } from '../../../crypto/qr.ts';
 import { callOnce, callRawText } from '../../../mcloud/client.ts';
 import { CODES, LOGIN_AES_KEY, PC_AUTH_PREFIX, QR_TTL_SECONDS, applyPoll, classifyPoll, classifySendSms, isSuccessCode, parsePcPlatform, parseSliderPuzzle, passwordThirdloginBody, pcClient, puzzleVerfycodeEncrypt, qrExpired, qrPayload, qrRemainingMs, qrThirdloginBody, sendSmsCodeBody, sendSmsCodeBodyWithSlider, sendSmsCodeRequest, sliderAnswer, sliderPuzzleBody, sliderPuzzleRequest, smsThirdloginBody, thirdloginRequest } from '../../../mcloud/login.ts';
 import type { SliderPuzzle } from '../../../mcloud/login.ts';
 import { QR_POLL_MS, clearLogin, loadAppSession, loadDeviceId, loadQrSession, loadSmsSession, loginReading, resetDeviceId, saveAppSession, saveQrSession, saveSmsSession, setSmsSlider, startAppSession, startQrSession, startSmsSession } from '../../../mcloud/loginSession.ts';
-import { rawStoreOf, scoped } from '../../../store/scoped.ts';
 import { APP_LOGIN_AES_KEY, APP_SLIDER_PUZZLE_PATH, appPost, appSendSmsCodeRequest, appThirdloginRequest, classifyAppLogin, classifyAppSendSms, decryptAppUserInfo } from '../../../mcloud/appLogin.ts';
-import { adoptLoginResult, autoPassSlider, json, loadLoginBase, loginCall, loginPlatform, newTid, readBody, sessionPlatform } from '../support.ts';
+import { adoptLoginResult, autoPassSlider, json, loadLoginBase, loginCall, loginPlatform, newTid, readBody, reqAccount, sessionPlatform } from '../support.ts';
 import type { RouteDeps, RouteEntry, SliderSendResult } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 
 /** login 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
-export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
+export function loginRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   void verify;
   return [
 {
@@ -570,17 +570,20 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
       // H5 换票（三步）：凭据状态 + 进度 + 换到的票。**都不回显凭据本身。**
       path: `${base}/h5`,
       method: 'GET',
-      handler: async () => {
-        const jwt = loadJwt(deps.store);
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const one = pick.one;
+        const jwt = loadJwt(one);
         return json(200, {
-          auth: authStatus(deps.store),
-          exchange: loadExchange(deps.store),
+          auth: authStatus(one),
+          exchange: loadExchange(one),
           // 注意：票**不**回显（长度也不给 —— 它比凭据更接近"能直接用"）
           jwt: jwt
             ? {
                 present: true,
                 at: jwt.at,
-                fresh: jwtFresh(deps.store, Date.now()),
+                fresh: jwtFresh(one, Date.now()),
                 // 脱敏放**响应边界**（存储里留真值）：回显值不是凭据，
                 // 但也没必要整串进界面与日志 —— 与凭据的处理同一套纪律。
                 // 注意：上游字段叫 `mobile`，但实际环境上它不是手机号（见 maskMobile）
@@ -597,55 +600,15 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
     },
 
 {
-      // 注意：**这条没有界面入口了**。
-      //
-      // 为什么删：它是个**用户看不懂**的按钮 —— 而参考实现里根本没有它。
-      // 那边换票是**任务里自动的一步**，而且**每个页面有自己的票**
-      // （`SessionRecipe`：`SignInPage` → `sign_in_3`/`1002`、
-      // `MsgPushOn` → `msgpushon`/`1062`；实拍一趟抓到**三张互不相等的
-      // `jwttoken`**）。一个叫「H5 换票」的按钮会让人以为换的是"通用的票"。
-      //
-      // 留着这条路由的理由：它是**单账号那套**（`mcloud.h5.auth`）唯一的写入口，
-      // 而 `loadAuthRaw` 还回落到那一格（老数据）。也留一条不带界面的
-      // "清空"路径（`{clear:true}`）。
-      //
-      // 界面上的凭据入口是 `/accounts` 的 `op:'add'`（那个「凭据」页签）。
-      path: `${base}/h5/auth`,
-      method: 'POST',
-      handler: async (req) => {
-        const body = readBody(req);
-        if (body.clear === true) {
-          clearAuth(deps.store, deps.now());
-          deps.log('原生凭据与换到的票：已清空');
-          return json(200, { cleared: true });
-        }
-        const raw =
-          typeof body.authorization === 'string'
-            ? body.authorization
-            : typeof body.session === 'string'
-              ? body.session
-              : '';
-        if (!raw.trim()) {
-          return json(400, { error: '需要 {"authorization": "Basic …"} 或 {"clear": true}' });
-        }
-        const r = startExchange(deps.store, raw, deps.now());
-        if (!r.ok) return json(400, { error: r.error });
-        // 注意：日志只出指纹，不出凭据
-        deps.log(`原生凭据已收下（指纹 ${r.fingerprint}）—— 点「换票」走三步`);
-        return json(200, { stored: true, fingerprint: r.fingerprint, ...authStatus(deps.store) });
-      },
-    },
-
-{
       // **推进一步**（一次调用一个上游请求）。界面上的按钮循环调这里直到 done。
       path: `${base}/h5/step`,
       method: 'POST',
       handler: async (req) => {
-        // 注意：可以**指定账号**（`{id}`）：卡片上那个「连接」是给**那一条**连的，
-        // 而默认那条路用的是"当前账号"。不指定时行为与以前完全一样。
         const b = readBody(req) as { id?: unknown };
-        const id = typeof b.id === 'string' ? b.id : '';
-        const one = id === '' ? deps.store : scoped(rawStoreOf(deps.store), id);
+        const pick = reqAccount(deps, req, b);
+        if (!pick.ok) return pick.response;
+        const id = pick.id;
+        const one = pick.one;
         // 注意：`runExchangeStep` 只**接着走**已有那一轮，它不会**开始**一轮 ——
         // 开始是 `startExchange`。少了这一句，"连接"永远回"没有待换票的任务"。
         // 注意：此前 `done`（票过期要再换一张）时也要开新的 —— 只判 `null` 的话，
@@ -689,11 +652,10 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
       budget_ms: 30_000,
       handler: async (req) => {
         const b = readBody(req) as { id?: unknown };
-        const id = typeof b.id === 'string' ? b.id : '';
-        const accounts = loadAccounts(deps.store);
-        const found = id === '' ? currentAccount(deps.store) : accounts.find((a) => a.id === id);
-        if (!found) return json(400, { error: `列表里没有这个账号：${id || '（没给 id）'}` });
-        const one = scoped(rawStoreOf(deps.store), found.id);
+        const pick = reqAccount(deps, req, b);
+        if (!pick.ok) return pick.response;
+        const found = loadAccounts(deps.store).find((a) => a.id === pick.id)!;
+        const one = pick.one;
         const auth = loadAuthRaw(one);
         if (!auth) {
           return json(400, { error: `这个号（${found.label || found.id}）还没有原生凭据 —— 先在「账号」页登录` });
@@ -724,19 +686,48 @@ export function loginRoutes(deps: RouteDeps, base: string, verify: () => Promise
       path: `${base}/auth/refresh`,
       method: 'POST',
       handler: async (req) => {
-        const b = readBody(req) as { force?: unknown; leadDays?: unknown };
+        const b = readBody(req) as { force?: unknown; leadDays?: unknown; all?: unknown };
         const force = b.force === true;
         const leadDays = typeof b.leadDays === 'number' ? b.leadDays : undefined;
-        const cur = currentAccount(deps.store);
+        if (b.all === true) {
+          // `skipped` 要一起带出来：还不需要续期的号返回的是 ok+skipped，
+          // 把它们算成「续期完成」就是假续期（用户 2026-12-07：三个号都写着
+          // 「19 天后过期」，点「全部刷新」却说「3/3 个账号续期完成」）。
+          const results: { id: string; label: string; note: string; ok: boolean; skipped: boolean }[] = [];
+          for (const a of loadAccounts(deps.store)) {
+            if (a.disabled === true) continue;
+            const r = await runAuthRefresh(
+              { store: deps.account(a.id), transport: deps.transport, nowIso: deps.now(), baseUrl: loadBaseUrl(deps.store) },
+              force,
+              leadDays,
+            );
+            results.push({ id: a.id, label: a.label, note: r.note, ok: r.ok, skipped: r.skipped === true });
+          }
+          const doneN = results.filter((x) => x.ok && !x.skipped).length;
+          const skipN = results.filter((x) => x.ok && x.skipped).length;
+          const failN = results.filter((x) => !x.ok).length;
+          let note: string;
+          if (failN > 0) {
+            note = `${doneN} 个已续期，${skipN} 个跳过，${failN} 个失败`;
+          } else if (doneN === 0) {
+            // 全都没刷：把「还有几天」说清楚，别让人以为刷新过。
+            const first = results[0]?.note ?? "";
+            note = results.length === 0 ? '没有可续期的账号' : `${results.length} 个都没动：${first}`;
+          } else {
+            note = `${doneN} 个已续期${skipN > 0 ? `，${skipN} 个还不用刷` : ""}`;
+          }
+          deps.log(`凭据续期（全部）：${note}`);
+          return json(200, { ok: failN === 0, all: true, results, note });
+        }
+        const pick = reqAccount(deps, req, b);
+        if (!pick.ok) return pick.response;
         const r = await runAuthRefresh(
-          { store: deps.store, transport: deps.transport, nowIso: deps.now(), baseUrl: loadBaseUrl(deps.store) },
+          { store: pick.one, transport: deps.transport, nowIso: deps.now(), baseUrl: loadBaseUrl(deps.store) },
           force,
           leadDays,
-          // 明确"刷当前这一条、写回这一条"（没有账号时才是单账号那格）
-          cur === undefined ? {} : { auth: cur.auth, accountId: cur.id },
         );
         deps.log(`凭据续期：${r.note}`);
-        return json(200, { ...r, auth: authStatus(deps.store) });
+        return json(200, { ...r, auth: authStatus(pick.one) });
       },
     }
   ];

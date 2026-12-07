@@ -54,7 +54,7 @@ for (const file of files) {
   const src = code(raw);
 
   // R1：只有 host/panel 能 import 'panel:host'
-  if (/from\s+'\.\/panel-host\.mjs'/.test(src) && !r.startsWith('src/host/panel/')) {
+  if (/from\s+'panel:host'/.test(src) && !r.startsWith('src/host/panel/')) {
     problems.push(`R1 ${r}：只有 src/host/panel/* 能 import panel-host.mjs`);
   }
 
@@ -77,7 +77,7 @@ for (const file of files) {
     // 注意：三种 import 形状都要抓：`from 'x'` / `import 'x'`（副作用）/ `import('x')`（动态）。
     // 验证：原来只认 `from 'node:`，向 `src/mcloud/rand.ts` 里加一行
     // `import 'node:fs';` —— **门禁照样通过**。只查一种写法的门禁等于没有。
-    for (const spec of ['../host/', '../../host/', '../../../host/', '../entries/', '../../entries/', '../../../entries/', './panel-host.mjs']) {
+    for (const spec of ['../host/', '../../host/', '../../../host/', '../entries/', '../../entries/', '../../../entries/', 'panel:host']) {
       if (importsOf(src, spec)) {
         problems.push(`R3 ${r}：领域层不许 import ${spec}`);
       }

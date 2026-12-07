@@ -9,7 +9,7 @@
 //
 // 这里不写任何业务判断，也不 import 业务代码 —— 它只做"形状翻译"。
 
-import panelHost from './panel-host.mjs';
+import panelHost from 'panel:host';
 import type { Io, FetchOutcome, SmtpOptions, WsFrame } from '../../ports/io.ts';
 import { isNotLoadedYet } from '../../ports/panel.ts';
 import type { PanelEvent, PanelHost, RouterRequest, TaskDef, TaskHandler } from '../../ports/panel.ts';

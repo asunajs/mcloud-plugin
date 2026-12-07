@@ -56,6 +56,16 @@ export async function bundleAll() {
   const out = {};
   for (const [name, entry] of Object.entries(ENTRIES)) {
     const r = await build({
+      // 源码写 `panel:host`（有 d.ts 类型），产物里换成相对路径 `./panel-host.mjs`：
+      // node/bun 没有 `panel:` 协议解析器，只有 llrt 有内置模块表。
+      plugins: [
+        {
+          name: 'panel-host-relative',
+          setup(b) {
+            b.onResolve({ filter: /^panel:host$/ }, () => ({ path: './panel-host.mjs', external: true }));
+          },
+        },
+      ],
       entryPoints: [join(ROOT, entry)],
       bundle: true,
       format: 'esm',
@@ -64,7 +74,7 @@ export async function bundleAll() {
       platform: 'neutral',
       // panel:host 由面板注入（不是 npm 包）；
       // node:* 是**引擎内置**（LLRT 提供 node:fs / node:path 等），不打进产物。
-      external: ['./panel-host.mjs', 'node:*'],
+      external: ['panel:host', 'node:*'],
       write: false,
       minify: false,
       legalComments: 'none',
