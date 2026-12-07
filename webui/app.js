@@ -884,26 +884,28 @@ function runsToday(recent, todayKey) {
   return seen.size;
 }
 
-function renderDaily(d, accountId) {
-  const run = d.last;
+function renderDaily(d) {
   // 注意：这里**不能**写「今天已完成」—— 那读起来像"今天不会再跑了"。
   // 每一趟都是**照跑**的：后一趟是兜底（插件没法证明所有小任务都到了预期，
   // 见 `src/entries/daily.ts` 里那段）。所以这里说"跑过几趟"。
   const todayKey = new Date().toLocaleDateString('sv');
   // 注意：按 `at` 去重算「趟」，不是数条数：一次触发每个账号各一条记录（见 runsToday）。
   const todayRuns = runsToday(d.recent, todayKey);
-  if (!accountId) {
-    // 没选账号时读数是个空壳（deps.account('')）：这时候说「还没跑过」是错的，
-    // 用户会拿它跟面板任务页那句「上一轮 08:00」对着看，以为数据丢了。
-    setText('daily-hero', '还没选账号');
-  } else if (!run) {
+  // 「日常」跑的是**全部账号**（下面那排 chips 就是每个号的结果），没有"选一个号"这回事。
+  // 结论只看**全局运行记录**（`d.recent`）—— 就是下面那排 chips 用的同一份数据，
+  // 也就是面板任务页「上一轮」那句的来源。不要混用单号读数（按账号取，
+  // 没带 `?account=` 时是空壳），否则"跑过"要分两个来源判，迟早对不上。
+  const recent = d.recent || [];
+  const latest = recent[0];
+  const allOk = latest ? latest.ok !== false : true;
+  if (!latest) {
     setText('daily-hero', '还没跑过');
-  } else if (!run.ok) {
+  } else if (recent.some((x) => x && x.ok === false)) {
     setText('daily-hero', '上次有失败');
   } else if (todayRuns > 0) {
     setText('daily-hero', `今天跑过 ${todayRuns} 趟`);
   } else {
-    setText('daily-hero', '今天还没跑完');
+    setText('daily-hero', allOk ? '今天还没跑完' : '上次有失败');
   }
   // 第二行只放**两件事**：它什么时候自己跑（来自面板那条任务的排期）+
   // 上一次的结果摘要。细节在下面的日志里 —— 验证：
@@ -915,13 +917,11 @@ function renderDaily(d, accountId) {
     // 新面板的"暂停"叫 `enabled === false`（旧字段 `paused` 面板不发，F-145）。
     if (job.paused || job.enabled === false) bits.push('现在**暂停着**（去面板的任务页恢复）');
   }
-  if (run) {
-    const cnt = [];
-    if (run.badCount > 0) cnt.push(`${run.badCount} 步失败`);
-    if (run.pendingCount > 0) cnt.push(`${run.pendingCount} 项等服务端确认`);
-    if (run.okCount > 0) cnt.push(`${run.okCount} 步完成`);
-    if (run.idleCount > 0) cnt.push(`${run.idleCount} 步跳过`);
-    bits.push(`上次 ${when(run.at)}${cnt.length ? `：${cnt.join('、')}` : ''}`);
+  // 摘要只用 `d.recent`（全局运行记录）：`d.last` 是按账号取的，没带 `?account=` 时是空壳。
+  // 之前这里还留着 `run`（旧变量名），改了数据源之后它就是未定义 —— 一渲染就抛
+  // `run is not defined`，整个读数区变成「读数没取到」（2026-12-07 现场）。
+  if (latest) {
+    bits.push(`上次 ${when(latest.at)}：${latest.note || (latest.ok === false ? '失败' : '成功')}`);
   } else {
     bits.push('点「现在跑一次」看看它怎么走');
   }
@@ -2562,7 +2562,8 @@ function paintPrizeHero() {
   }
   const accounts = r.accounts || [];
   if (r.noAccount === true || accounts.length === 0) {
-    setText('prize-hero', '还没选账号');
+    // 这里说的是**一个账号都没加**，不是"没选"—— 领奖本来就不按单号挑。
+    setText('prize-hero', '还没有账号');
     return;
   }
   const n = r.failed
@@ -3208,27 +3209,12 @@ async function loadRunDetail(stepsId, id) {
 // 口子本身**没有删**：`/config` 那条路由还在（e2e 脚本靠它把基址指到 mock，
 // 见 `scripts/e2e-mock.sh`），只是**不再从界面上暴露**。开发要改就调接口。
 
-/** 正在补选账号：防止 `render → load → render` 打转。 */
-let autoPickBusy = false;
-
 function render(r) {
-  // 首次打开（换浏览器 / 清了本地存储也一样）时 `selectedAccountId` 是空的：
-  // 那一次请求不带 `?account=`，读数里 `id` 也是空，于是首页写着「还没选账号」，
-  // 而右上角徽章照样印着一个号 —— 两处说的是两件事。
-  // 列表里既然有号，就替用户选中第一个（「正在看哪个号」的默认值），再重读一次；
-  // 不补这个默认值，整页读数都是空壳。
-  const accounts0 = (r.account && r.account.accounts) || [];
-  if (!autoPickBusy && !r.id && accounts0.length > 0) {
-    autoPickBusy = true;
-    setSelectedAccount(accounts0[0].id);
-    Promise.resolve().then(() => load()).finally(() => {
-      autoPickBusy = false;
-    });
-  }
   // 版本号：`/readings` 给什么印什么（没有就留空，不写死一个数在界面里）
   renderAccount(r.account || {}, r.login || {});
   // 把「选了哪个号」一起传下去：没选时读数是个空壳，别把「没选」说成「没跑过」。
-  renderDaily(r.daily || {}, r.id || '');
+  // 「日常」是全部账号的汇总，不需要“当前选了哪个号”。
+  renderDaily(r.daily || {});
   renderExchange(r.exchange || {});
   renderLive(r.live || {});
   renderData(r.data || {}, r.account || {});
