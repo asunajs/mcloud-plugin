@@ -60,27 +60,6 @@ const $ = (id) => /** @type {PanelEl} */ (document.getElementById(id));
 /** 最近一次读数。 */
 let last = null;
 
-/**
- * 界面自己选中的账号（**不是**服务端状态）。
- * 服务端没有“当前账号”：所有单号接口都靠这个 id 显式带 `?account=`。
- */
-let selectedAccountId = '';
-try {
-  selectedAccountId = localStorage.getItem('mcloud.selectedAccount') || '';
-} catch {
-  selectedAccountId = '';
-}
-
-function setSelectedAccount(id) {
-  selectedAccountId = String(id || '');
-  try {
-    if (selectedAccountId === '') localStorage.removeItem('mcloud.selectedAccount');
-    else localStorage.setItem('mcloud.selectedAccount', selectedAccountId);
-  } catch {
-    /* 隐私模式/无 localStorage：只存在内存里 */
-  }
-}
-
 // 基础
 
 /**
@@ -117,13 +96,41 @@ async function call(url, { method = 'GET', body, write = false, timeoutMs } = {}
   return data;
 }
 
-const api = (path, opts) => {
+const api = (path, opts) => call(API + path, opts);
+
+/** 出来这一页「现在用哪个号」：每页自己的下拉/勾选，离了这一页就不相干。 */
+function pageAcct(page) {
+  if (page === 'exchange') {
+    const el = $('ex-account');
+    return el && el.value ? String(el.value) : '';
+  }
+  if (page === 'prize') {
+    const el = $('prize-account');
+    return String(prizesAccountId || (el && el.value) || '');
+  }
+  if (page === 'live') {
+    // 直播页是多选（一条任务跑哪些号）；探状态只要一个号，取第一个勾上的。
+    const panel = $('live-acct-panel');
+    const box = panel && panel.querySelector('input[data-pick]:checked:not(:disabled)');
+    return box ? String(box.dataset.pick) : '';
+  }
+  return '';
+}
+
+/** 某一页的接口调用：自动带上**这一页**选的那个号。
+ *
+ * 为什么不放在 `api()` 里统一拼：那样会把一个「全局当前账号」的概念偷偷塞回来，
+ * 而插件本来是**每页各选各的**（兑换页 / 领奖页 / 直播页各有自己的下拉）。
+ * 服务端的 `reqAccount` 也明确要求「请求里点名才算数」。
+ */
+function apiOn(page, path, opts) {
+  const id = pageAcct(page);
   let p = path;
-  if (selectedAccountId !== '' && !/[?&]account=/.test(p)) {
-    p += (p.includes('?') ? '&' : '?') + 'account=' + encodeURIComponent(selectedAccountId);
+  if (id !== '' && !/[?&]account=/.test(p)) {
+    p += (p.includes('?') ? '&' : '?') + 'account=' + encodeURIComponent(id);
   }
   return call(API + p, opts);
-};
+}
 
 /** 跑一条任务（面板的任务接口）。 */
 
@@ -654,23 +661,14 @@ function renderAccount(a, login) {
       chip.className = 'badge idle';
     }
   } else {
-    // 选中的号只决定“界面看哪个号”；任务跑哪些号在任务页里选。
-    if (selectedAccountId !== '' && !list.some((x) => x.id === selectedAccountId)) {
-      // 号被删了/换了机器：清掉本地选择，别让每个接口都带着一个不存在的 id。
-      setSelectedAccount('');
-    }
-    const selected = list.find((x) => x.id === selectedAccountId);
-    if (selected) {
-      setText('acct-hero', `正在看：${selected.label || selected.masked}`);
-      setText('acct-sub', '下面各页只显示这个号的读数；任务跑哪些号在任务页里选。');
-      chip.textContent = selected.label || selected.masked;
-      chip.className = 'badge success';
-    } else {
-      setText('acct-hero', n > 1 ? `已登录 ${n} 个账号` : `已登录 ${list[0].label || list[0].masked}`);
-      setText('acct-sub', '先点一张账号卡选一个号；不选就不会读任何账号的数据。');
-      chip.textContent = n > 1 ? `${n} 个账号 · 未选` : '未选账号';
-      chip.className = 'badge idle';
-    }
+    // 注意：原来这里挑「当前账号」那一个报名字（`list.find((x) => x.current)`）。
+    // 删徽章（F-106）时这一处一起改：多个号时按那个指针点名 = 在瞎指，
+    // 而它会被兑换任务停在**最后遍历的那个号**上。
+    const one = list[0];
+    setText('acct-hero', n > 1 ? `已登录 ${n} 个账号` : `已登录 ${one.label || one.masked}`);
+    setText('acct-sub', n > 1 ? `一共 ${n} 个账号，任务会挨个跑。` : '任务会用这个账号跑。');
+    chip.textContent = n > 1 ? `${n} 个账号` : one.label || one.masked;
+    chip.className = 'badge success';
   }
 
   // 会话体检。这一条回答「登录还有效吗」—— 票过期时**所有**任务一起失败，
@@ -715,14 +713,12 @@ function renderAccount(a, login) {
             const dev = x.deviceId ? `设备 ${esc(String(x.deviceId).slice(0, 10))}… · ` : '';
             // 卡片用主面板那套（`.card` + `.card-head` + `.card-title` +
             // `.card-actions`），与面板的插件卡、任务卡同源。
-            const selected = x.id === selectedAccountId;
             return `
-              <li class="card acct-card${selected ? ' is-selected' : ''}" data-acc-pick="${esc(x.id)}" style="cursor:pointer">
+              <li class="card acct-card">
                 <div class="card-head">
                   <div class="card-head-main">
                     <span class="card-title${x.disabled ? ' is-off' : ''}">${esc(x.label || x.masked)}</span>
                     ${badge}
-                    ${selected ? '<span class="badge success">已选</span>' : ''}
                     ${x.disabled ? '<span class="badge idle">已停用</span>' : ''}
                   </div>
                   <div class="card-actions">
@@ -885,19 +881,18 @@ function runsToday(recent, todayKey) {
 }
 
 function renderDaily(d) {
+  // 结论只看**全局运行记录**（`d.recent`）—— 它和面板任务页「上一轮」那句是同一份数据。
+  // 不要混用单号读数（按账号取的那一份，没带 `?account=` 时是空壳），否则
+  // 「跑过没」要分两个来源判，迟早对不上（2026-12-07 现场：大字「还没跑过」
+  // 和下面「上一轮（08:00）」并排）。
+  const recent = d.recent || [];
+  const latest = recent[0];
   // 注意：这里**不能**写「今天已完成」—— 那读起来像"今天不会再跑了"。
   // 每一趟都是**照跑**的：后一趟是兜底（插件没法证明所有小任务都到了预期，
   // 见 `src/entries/daily.ts` 里那段）。所以这里说"跑过几趟"。
   const todayKey = new Date().toLocaleDateString('sv');
   // 注意：按 `at` 去重算「趟」，不是数条数：一次触发每个账号各一条记录（见 runsToday）。
   const todayRuns = runsToday(d.recent, todayKey);
-  // 「日常」跑的是**全部账号**（下面那排 chips 就是每个号的结果），没有"选一个号"这回事。
-  // 结论只看**全局运行记录**（`d.recent`）—— 就是下面那排 chips 用的同一份数据，
-  // 也就是面板任务页「上一轮」那句的来源。不要混用单号读数（按账号取，
-  // 没带 `?account=` 时是空壳），否则"跑过"要分两个来源判，迟早对不上。
-  const recent = d.recent || [];
-  const latest = recent[0];
-  const allOk = latest ? latest.ok !== false : true;
   if (!latest) {
     setText('daily-hero', '还没跑过');
   } else if (recent.some((x) => x && x.ok === false)) {
@@ -905,7 +900,7 @@ function renderDaily(d) {
   } else if (todayRuns > 0) {
     setText('daily-hero', `今天跑过 ${todayRuns} 趟`);
   } else {
-    setText('daily-hero', allOk ? '今天还没跑完' : '上次有失败');
+    setText('daily-hero', '今天还没跑完');
   }
   // 第二行只放**两件事**：它什么时候自己跑（来自面板那条任务的排期）+
   // 上一次的结果摘要。细节在下面的日志里 —— 验证：
@@ -917,9 +912,8 @@ function renderDaily(d) {
     // 新面板的"暂停"叫 `enabled === false`（旧字段 `paused` 面板不发，F-145）。
     if (job.paused || job.enabled === false) bits.push('现在**暂停着**（去面板的任务页恢复）');
   }
-  // 摘要只用 `d.recent`（全局运行记录）：`d.last` 是按账号取的，没带 `?account=` 时是空壳。
-  // 之前这里还留着 `run`（旧变量名），改了数据源之后它就是未定义 —— 一渲染就抛
-  // `run is not defined`，整个读数区变成「读数没取到」（2026-12-07 现场）。
+  // 摘要直接用手边这条记录的一句话结论（它本来就有「21 步都有结果（…用时 24.4s）」），
+  // 不再自己数步数：那份按步聚合的读数同样是按账号取的，没点名时是空壳。
   if (latest) {
     bits.push(`上次 ${when(latest.at)}：${latest.note || (latest.ok === false ? '失败' : '成功')}`);
   } else {
@@ -1239,7 +1233,7 @@ function exGroupWindow(items) {
   return `${s ? fmt(s) : '?'} ~ ${e ? fmt(e) : '?'}`;
 }
 
-/** 手动兑换的账号下拉：只决定这一下用哪个号，不写服务端“当前账号”。 */
+/** 当前账号下拉。切账号会改「当前账号」，任务也会跟着用这个号。 */
 function renderExchangeAccount() {
   const sel = $('ex-account');
   if (!sel) return;
@@ -1250,15 +1244,11 @@ function renderExchangeAccount() {
     pSelect('ex-account', [], '', { disabled: true, placeholder: '还没有账号' });
     return;
   }
-  const picked = list.find((a) => a.id === selectedAccountId);
+  const cur = list.find((a) => a.current) || list[0];
   pSelect(
     'ex-account',
     list.map((a) => ({ value: String(a.id), label: String(a.label || a.id) })),
-    sel.value && list.some((a) => String(a.id) === sel.value)
-      ? sel.value
-      : picked
-        ? String(picked.id)
-        : '',
+    sel.value && list.some((a) => String(a.id) === sel.value) ? sel.value : String(cur.id),
   );
 }
 
@@ -1461,13 +1451,13 @@ function updatePlanPreview() {
   );
 }
 
-/** 填账号下拉：编辑时保留原账号（即使已停用），新建时默认界面选中的账号。 */
+/** 填账号下拉：编辑时保留原账号（即使已停用），新建时默认当前账号。 */
 function fillPlanAccounts(selected) {
   const sel = $('ex-plan-account');
   if (!sel) return;
   const all = (last && last.account && last.account.accounts) || [];
   const usable = all.filter((a) => !a.disabled || a.id === selected);
-  const cur = all.find((a) => a.id === selectedAccountId);
+  const cur = all.find((a) => a.current);
   const want = selected || (cur && cur.id) || (usable[0] && usable[0].id) || '';
   pSelect(
     'ex-plan-account',
@@ -1543,7 +1533,7 @@ async function savePlanDialog() {
   const leadSec = $('ex-plan-lead-sec').value.trim() || '120';
   const maxRuns = $('ex-plan-max').value.trim() || '0';
   await post('config', { leadMs: lead });
-  const r = await api('/exchange/plans', {
+  const r = await apiOn('exchange', '/exchange/plans', {
     method: 'POST',
     write: true,
     body: {
@@ -1599,7 +1589,7 @@ async function exBuyNow(p, btn) {
     if (!(await ensureH5Session())) {
       throw new Error('网页会话没续上 —— 登录凭据可能过期了，去「账号」页重新登录一次');
     }
-    let r = await api('/exchange/order', {
+    let r = await apiOn('exchange', '/exchange/order', {
       method: 'POST',
       write: true,
       body: { query: p.name },
@@ -1610,7 +1600,7 @@ async function exBuyNow(p, btn) {
     // 当成结果，而真正的「✅ 成交（扣了 1800 豆）」被丢掉。
     let last = r;
     for (let i = 0; i < 12; i += 1) {
-      r = await api('/exchange/order', {
+      r = await apiOn('exchange', '/exchange/order', {
         method: 'POST',
         write: true,
         body: { action: 'step' },
@@ -1643,7 +1633,7 @@ async function exToggleSub(p, on, btn) {
   await act(
     btn,
     () =>
-      api('/exchange/subs', {
+      apiOn('exchange', '/exchange/subs', {
         method: 'POST',
         write: true,
         body: { id: p.id, name: p.name, on },
@@ -1707,7 +1697,7 @@ function renderExchange(e) {
   // 不是"要用户处理"的事。只有**原生登录凭据**（auth）过期才需要人重新登录。
   const warn = $('ex-session-warn');
   if (warn) {
-    const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.id === selectedAccountId);
+    const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.current);
     const authExpired =
       !!cur && typeof cur.expireDays === 'number' && Number.isFinite(cur.expireDays) && cur.expireDays <= 0;
     warn.hidden = !authExpired;
@@ -1761,7 +1751,7 @@ function renderExchange(e) {
  */
 let h5Refreshing = null;
 async function ensureH5Session(force = false) {
-  const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.id === selectedAccountId);
+  const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.current);
   if (!force && !(cur && cur.jwtExpired)) return true;
   if (h5Refreshing) return h5Refreshing;
   h5Refreshing = (async () => {
@@ -1781,11 +1771,11 @@ async function refreshPicks() {
   if (!(await ensureH5Session())) {
     throw new Error('网页会话没续上 —— 登录凭据可能过期了，去「账号」页重新登录一次');
   }
-  let r = await api('/exchange/picks', { method: 'POST', write: true });
+  let r = await apiOn('exchange', '/exchange/picks', { method: 'POST', write: true });
   // 票没过期、但被移动云盘拒了（90001）：强制续一轮再重试**一次**。
   if (r && r.ok === false && /90001|未登录|票没被认|会话/.test(String(r.note || ''))) {
     await ensureH5Session(true);
-    r = await api('/exchange/picks', { method: 'POST', write: true });
+    r = await apiOn('exchange', '/exchange/picks', { method: 'POST', write: true });
   }
   return r;
 }
@@ -1799,7 +1789,7 @@ function autoFetchPicksOnce() {
   if (exPicksAutoFetched) return;
   exPicksAutoFetched = true;
   const e = (last && last.exchange) || {};
-  const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.id === selectedAccountId);
+  const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.current);
   const jwtExpired = !!(cur && cur.jwtExpired);
   const have = ((e.picks && e.picks.items) || []).length > 0;
   // 有今天的缓存、且两小时那张票还没过期 ⇒ 一个字都不发。
@@ -2128,7 +2118,7 @@ function paintAppTasks(groups, local) {
   ul.innerHTML = rows.join('');
 }
 
-/** 数据页「App 任务」当前看的是哪个账号（空 = 未选）。 */
+/** 数据页「App 任务」当前看的是哪个账号（空 = 跟当前账号走）。 */
 let matrixAccountId = '';
 
 function matrixLabel(accounts, id) {
@@ -2208,7 +2198,7 @@ async function loadMatrix(account, refresh = false) {
 
 function renderData(d, account) {
   const m = d.matrix || {};
-  const current = selectedAccountId || '';
+  const current = (account && account.current) || '';
   const accounts = (account && account.accounts) || [];
   fillMatrixAccounts(accounts, current);
   const selected = matrixAccountId || current;
@@ -2479,7 +2469,7 @@ $('beans-list').addEventListener('click', (ev) => {
 
 /** `GET /prizes` 那一趟的读数（null = 还没取）。 */
 let prizesNow = null;
-/** 当前看的账号（'' = 还没选）。 */
+/** 当前看的账号（'' = 还没选，第一趟交给后端用当前账号）。 */
 let prizesAccountId = '';
 /** 取数序号：切账号时上一趟可能回来得更晚，不许它盖掉新的。 */
 let prizeFetchSeq = 0;
@@ -2561,9 +2551,14 @@ function paintPrizeHero() {
     return;
   }
   const accounts = r.accounts || [];
-  if (r.noAccount === true || accounts.length === 0) {
-    // 这里说的是**一个账号都没加**，不是"没选"—— 领奖本来就不按单号挑。
+  if (accounts.length === 0 && !r.failed) {
     setText('prize-hero', '还没有账号');
+    return;
+  }
+  // 这一页自己有账号下拉（刚填上就会自己选第一个），`noAccount` 只是那一瞬间的过渡态；
+  // 别把它说成「没有账号」，更不用「选」这种字眼（这一页不按单号挑任务）。
+  if (r.noAccount === true) {
+    setText('prize-hero', '正在读…');
     return;
   }
   const n = r.failed
@@ -2832,7 +2827,7 @@ async function autoProbeGateOnce() {
   try {
     let last = null;
     for (let i = 0; i < 8; i += 1) {
-      last = await api('/live/gate/step', { method: 'POST', write: true });
+      last = await apiOn('live', '/live/gate/step', { method: 'POST', write: true });
       if (last && last.done === true) break;
     }
     if (last && last.reading) {
@@ -3212,8 +3207,6 @@ async function loadRunDetail(stepsId, id) {
 function render(r) {
   // 版本号：`/readings` 给什么印什么（没有就留空，不写死一个数在界面里）
   renderAccount(r.account || {}, r.login || {});
-  // 把「选了哪个号」一起传下去：没选时读数是个空壳，别把「没选」说成「没跑过」。
-  // 「日常」是全部账号的汇总，不需要“当前选了哪个号”。
   renderDaily(r.daily || {});
   renderExchange(r.exchange || {});
   renderLive(r.live || {});
@@ -3821,7 +3814,7 @@ $('add-mac').addEventListener('click', (e) =>
 // 工具栏这个是真动作（刷全部账号的凭据）。
 // 注意：「账号配置」「上游状态」两个跳转按钮都删了 —— 见 index.html 那段说明。
 $('acct-refresh-all').addEventListener('click', (e) =>
-  act(e.currentTarget, () => api('/auth/refresh', { method: 'POST', write: true, body: { all: true } }), (r) => r.note || '已刷新'),
+  act(e.currentTarget, () => api('/auth/refresh', { method: 'POST', write: true }), (r) => r.note || '已刷新'),
 );
 
 // 账号选择器（多选 + 全部）
@@ -4178,7 +4171,7 @@ function renderDebug() {
     pSelect('debug-account', [], '', { disabled: true, placeholder: '还没有账号' });
   } else {
     if (debugAccountId === '' || !list.some((a) => String(a.id) === debugAccountId)) {
-      debugAccountId = String((acc.accounts.find((a) => a.id === selectedAccountId) || list[0]).id);
+      debugAccountId = String((acc.accounts.find((a) => a.current) || list[0]).id);
     }
     pSelect(
       'debug-account',
@@ -4595,7 +4588,6 @@ $('sms-submit').addEventListener('click', (e) =>
       if (r.account) {
         // 注意：先关弹窗再提示：弹窗还开着的话，用户会以为"这一步还要插件执行什么"
         closeAddDialog();
-        setSelectedAccount(r.account.id);
         toast(`登录成功：${r.account.label}`);
         return r;
       }
@@ -4632,7 +4624,6 @@ $('paste-submit').addEventListener('click', (e) =>
       }
       $('paste-body').value = '';
       $('paste-note').textContent = '';
-      if (r && r.account && r.account.id) setSelectedAccount(r.account.id);
       closeAddDialog();
       return r;
     },
@@ -4731,19 +4722,11 @@ $('acct-list').addEventListener('click', async (ev) => {
   const cfg = pick('settings');
   const dis = pick('disable');
   const del = pick('del');
-  const card = evEl(ev).closest('[data-acc-pick]');
-  if (!ref && !ren && !cfg && !dis && !del) {
-    // 点卡片本体 = 选中这个号（客户端状态，不写服务端）
-    if (card) {
-      setSelectedAccount(card.dataset.accPick);
-      await load();
-    }
-    return;
-  }
+  if (!ref && !ren && !cfg && !dis && !del) return;
   const post = (body) => api('/accounts', { method: 'POST', write: true, body });
   try {
     if (ref) {
-      // 注意：这一条**不改当前选中的账号**：后端用 `accountStore(store, id)` 作用在
+      // 注意：这一条**不改当前选中的账号**：后端用 `scoped(store, id)` 作用在
       // 指定账号上。老做法只能"先切过去再刷"，那会让用户莫名其妙的换号。
       const r = await post({ op: 'refresh', id: ref.dataset.accRefresh });
       toast(r.note || '凭据已刷新');
@@ -4777,7 +4760,6 @@ $('acct-list').addEventListener('click', async (ev) => {
       });
       if (!okDel) return;
       const r = await post({ op: 'remove', id });
-      if (selectedAccountId === id) setSelectedAccount('');
       toast(r.note || '已移除');
     }
     await load();
@@ -4792,12 +4774,17 @@ $('daily-run').addEventListener('click', (e) => runTaskAndWait('daily', e.curren
 $('daily-stop').addEventListener('click', (e) => stopRunning('daily', e.currentTarget));
 
 // 兑换
-// 页面上的账号下拉：只切“界面看哪个号”，不再写服务端的“当前账号”。
+// 当前账号（手动兑换用）。切号会改全局「当前账号」—— 原页面也是这个语义。
 SELECT_HANDLERS['ex-account'] = async (ev) => {
   const id = evEl(ev).value;
   if (!id) return;
-  setSelectedAccount(id);
-  await load();
+  try {
+    const r = await api('/accounts', { method: 'POST', write: true, body: { op: 'select', id } });
+    toast(r.note || '已切换账号');
+    await load();
+  } catch (e) {
+    toast(String(e && e.message ? e.message : e), true);
+  }
 };
 
 // 二次确认偏好（localStorage：这台浏览器的事，不是账号属性）。
@@ -4895,7 +4882,7 @@ $('live-claim').addEventListener('click', (e) =>
     async () => {
       const raw = $('live-paste').value.trim();
       if (!raw) throw new Error('先把口令贴进来');
-      await api('/live/codes', { method: 'POST', write: true, body: { codes: raw } });
+      await apiOn('live', '/live/codes', { method: 'POST', write: true, body: { codes: raw } });
       const t0 = Date.now();
       // 注意：拿住 `run_id`：兜底那条路是拿**浏览器的钟**去比面板记的毫秒时刻，
       // 两边钟差 > 2 秒就永远匹配不上（F-144 同族）。`runTask` 回的
@@ -4909,7 +4896,7 @@ $('live-claim').addEventListener('click', (e) =>
         throw new Error('还在跑 —— 日志里能看到它走到哪了；口令会由这一趟自己收走');
       }
       // 保存的旧口令不清会让下一次自动运行误判成“手动领取”。
-      await api('/live/codes', { method: 'POST', write: true, body: { clear: true } });
+      await apiOn('live', '/live/codes', { method: 'POST', write: true, body: { clear: true } });
       return null;
     },
     '这一轮领完了 —— 结果看下面的日志',
@@ -4999,7 +4986,7 @@ $('ex-sched-list').addEventListener('click', async (ev) => {
     return act(
       btn,
       async () => {
-        const r = await api('/exchange/plans', {
+        const r = await apiOn('exchange', '/exchange/plans', {
           method: 'POST',
           write: true,
           body: { action: 'delete', id },
@@ -5015,7 +5002,7 @@ $('ex-sched-list').addEventListener('click', async (ev) => {
   return act(
     btn,
     async () => {
-      const r = await api('/exchange/plans', {
+      const r = await apiOn('exchange', '/exchange/plans', {
         method: 'POST',
         write: true,
         body: { action: 'toggle', id, enabled: on },

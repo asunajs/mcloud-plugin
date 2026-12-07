@@ -325,8 +325,9 @@ test('⚠ 奖品清单旁边就有「读一次」（提示答应的事要在原�
     /\$\('ex-read'\)\.addEventListener[\s\S]{0,160}refreshPicks/.test(js),
     'ex-read 要绑到 refreshPicks（只读清单那一枪）',
   );
+  // 账号是**每页自己带**的（`apiOn('exchange', …)`），所以这里只钉路由与形状。
   assert.ok(
-    /api\('\/exchange\/picks', \{ method: 'POST', write: true \}\)/.test(js),
+    /apiOn\('exchange', '\/exchange\/picks', \{ method: 'POST', write: true \}\)/.test(js),
     'refreshPicks 要打进那条只读路由',
   );
   // 提示指的那颗按钮必须真是就地那颗
@@ -1662,7 +1663,7 @@ test('⚠ 日常**不设"今天跑过就跳过"**：一天两趟都跑，第二�
   const d = dailySource();
   // 那道闸必须没了 —— 插件没法证明所有小任务都到了预期，跳过就等于放弃兜底
   assert.ok(!/doneToday && !manual/.test(d), '不许再有"今天跑过就跳过"');
-  assert.ok(/forEachTaskAccount\(store, '日常', p, transport, (?:async )?\(deps, acctId\) =>/.test(d), '每个账号都照跑');
+  assert.ok(/forEachTaskAccount\(ctx\.hub, '日常', p, transport, (?:async )?\(deps, acctId\) =>/.test(d), '每个账号都照跑');
   // 允许在 `onPhase` 前面夹别的选项（起先是 `deadlineAt`，整趟硬截止）
   assert.ok(/runDaily\(deps, \{[\s\S]{0,120}onPhase/.test(d), '步骤/阶段要边跑边打');
   assert.ok(/`DONE_KEY` 仍然要写[\s\S]{0,160}它现在是\*\*读数\*\*/.test(d), '完成标记只能作读数，不能重新变成跳过闸');
@@ -2010,19 +2011,24 @@ test('⚠ 进直播页就探一次现在，不显示"上次"', async () => {
   assert.ok(/谁都没开播/.test(js), '一间都没播就说清');
 });
 
-test('⚠ 有账号但没选过 ⇒ 自动选中第一个，别让首页写着「还没选账号」', async () => {
-  // 现场：右上角徽章印着 `19****16`，首页却写「还没选账号」—— 两处说的是两件事。
-  // 原因：选择存在 localStorage，换浏览器 / 清了存储就没了，于是请求不带
-  // `?account=`，读数回空壳，整页都是空的。
+test('⚠ 「日常」是全部账号的汇总：不许因为没选单号就说「还没选账号」', async () => {
+  // 现场：右上角印着 `19****16`，下面三个号的 chip 都在，hero 却写「还没选账号」。
+  // 「日常」跑的是全部账号，压根没有"选一个号"这回事 —— `accountId` 为空是常态。
   const h = stripComments(js);
-  assert.ok(/autoPickBusy/.test(h), '要有"正在补选"的标记，防止 render → load 打转');
+  const body = h.slice(h.indexOf('function renderDaily('), h.indexOf('function renderDaily(') + 1600);
+  assert.ok(!/还没选账号/.test(body), '不许再出现「还没选账号」');
+  assert.ok(body.includes('const recent = d.recent || []'), '结论要取自全局运行记录');
+  // 不许混用按单号取的 `d.last`：那是空壳来源，两个来源判"跑过"迟早对不上
+  assert.ok(!/d\.last/.test(body), '不要混用单号读数');
+  // 渲染 chips 用的就是那份全局记录（每个号一条）
   assert.ok(
-    /if \(!autoPickBusy && !r\.id && accounts0\.length > 0\)/.test(h),
-    '判据要落在「读数没有 id、但列表里有号」',
+    /renderAcctChips\('daily-accounts', 'daily-account-detail', d\.recent/.test(h),
+    '每个号的结果来自 `d.recent`',
   );
-  assert.ok(/setSelectedAccount\(accounts0\[0\]\.id\)/.test(h), '要真的选中第一个');
-  // 补选之后必须重读一次 —— 不然页面上还是那份空壳
-  assert.ok(/Promise\.resolve\(\)\.then\(\(\) => load\(\)\)/.test(h), '补选后要重读');
-  // 而且不能破坏「先读数、再任务表」的串行顺序（面板只有一��� JS 执行位）
-  assert.ok(/await api\('\/readings'\);\s*await loadJobs\(\);/.test(h), '串行顺序不能破');
+});
+
+test('领奖：没有账号时说「还没有账号」，不是「还没选账号」', async () => {
+  const h = stripComments(js);
+  const body = h.slice(h.indexOf('function paintPrizeHero('), h.indexOf('function paintPrizeHero(') + 1500);
+  assert.ok(!/还没选账号/.test(body), '领奖不按单号挑，不该出现「选」字样');
 });

@@ -91,19 +91,19 @@ test('⚠ 存目标要**同时**写「用户要换的那句」与「这一单在
   // 那一格恒空 ⇒ 每次触发都回「没有设兑换目标」，**选谁都抢不到**。
   const h = handlerOf('/exchange/order`');
   assert.ok(
-    /deps\.store\.setState\('mcloud\.exchange\.plan', query, d\.nowIso\)/.test(h),
+    /accountDeps\(\)\.store\.setState\('mcloud\.exchange\.plan', query, nowIso\)/.test(h),
     '没写 `mcloud.exchange.plan` ⇒ 定时链读不到目标',
   );
-  assert.ok(/startOrder\(d, query\)/.test(h), '排队那一半也得留着（逐步推进读它）');
+  assert.ok(/startOrder\(accountDeps\(\), query\)/.test(h), '排队那一半也得留着（逐步推进读它）');
   // 空值不许把已存的目标抹了（界面那边另有"空就不发"的挡，这里是后端那道闸）
-  assert.ok(/if \(query !== ''\) deps\.store\.setState\(/.test(h), '空查询该只失败、不清目标');
+  assert.ok(/if \(query !== ''\) accountDeps\(\)\.store\.setState\(/.test(h), '空查询该只失败、不清目标');
 });
 
 test('⚠ 缓存是**账号级**的，且"每天清一次"发生在读的时候（本地写一格，不打上游）', async () => {
   const keys = srcOf('src/store/keys.ts');
   assert.ok(/'mcloud\.exchangelist\.pick': 'account'/.test(keys), '这一格必须按账号存（每个号清单不同）');
   // 读视图时同时判过期：点开这一屏就是"今天第一次看"
-  assert.ok(/picks: readPickCache\(deps\.store, nowIso\)/.test(routes), '区块视图要把缓存带出去（并在此处作废）');
+  assert.ok(/picks: readPickCache\(one, nowIso\)/.test(routes), '区块视图要把缓存带出去（并在此处作废）');
   const list = srcOf('src/mcloud/tasks/exchangeList.ts');
   assert.ok(/if \(c === null \|\| c\.date !== today\)/.test(list), '过期判据要在读缓存里');
   assert.ok(/store\.setState\(STATE_PICK, '', nowIso\)/.test(list), '过期要**就地写空**，不是留着每次判');
@@ -128,7 +128,7 @@ test('兑换页对齐原页面：关注 / 分组 / 二次确认 / 本地判定 /
   assert.ok(/function renderExchangeSubs\(/.test(js), '缺关注区');
   assert.ok(/function renderExchangeTable\(/.test(js), '缺分组清单');
   assert.ok(/function exBuyNow\(/.test(js), '缺立即兑换');
-  assert.ok(/api\('\/exchange\/subs', \{/.test(js), '关注要走订阅路由');
+  assert.ok(/apiOn\('exchange', '\/exchange\/subs', \{/.test(js), '关注要走订阅路由');
   assert.ok(/data-label="奖品"/.test(js), '窄屏卡片需要字段名');
   assert.ok(/ex-group-row/.test(js) && /ex-group-row/.test(css), '分组头要样式');
   // 组名用上游组字典里的具体名称，不再显示「第 N 组」。
@@ -138,7 +138,7 @@ test('兑换页对齐原页面：关注 / 分组 / 二次确认 / 本地判定 /
   assert.ok(/data-group-toggle/.test(js), '组头要可点击');
   assert.ok(/exOpenGroups/.test(js) && /open \? '' : ' hidden'/.test(js), '默认折叠，点开才显示');
   assert.ok(/path: `\$\{base\}\/exchange\/subs`/.test(routes), '后端要有订阅路由');
-  assert.ok(/readSubscriptions\(deps\.store\)/.test(routes), '读数里要带关注');
+  assert.ok(/readSubscriptions\(one\)/.test(routes), '读数里要带关注');
   // 数字输入改成「− 数字 +」整条胶囊步进器。
   assert.ok(/data-step-for="ex-plan-lead-sec"/.test(html) && /data-step-for="ex-plan-lead"/.test(html), '数字框要有左右加减');
   assert.ok(/\.stepper-input/.test(css) && /flex: 1/.test(css), '步进器输入要撑满胶囊中间');
@@ -146,15 +146,15 @@ test('兑换页对齐原页面：关注 / 分组 / 二次确认 / 本地判定 /
   for (const id of ['ex-plan-dialog', 'ex-plan-cron', 'ex-plan-lead-sec', 'ex-plan-submit']) {
     assert.ok(html.includes(`id="${id}"`), `缺定时弹窗的 ${id}`);
   }
-  assert.ok(/api\('\/exchange\/plans'/.test(js), '定时保存走计划表，不起单');
+  assert.ok(/apiOn\('exchange', '\/exchange\/plans'/.test(js), '定时保存走计划表，不起单');
   assert.ok(/action: 'save'/.test(js), '计划保存动作是 save');
   // 多计划：入口按目标整点分发，每条计划只跑自己的账号。
   const entry = exchangeSource();
   const run = srcOf('src/mcloud/tasks/exchangeRun.ts');
   assert.ok(/duePlans\(loadPlans\(store\)/.test(entry), '入口要按计划分发');
-  assert.ok(/depsForAccount\(store, plan\.accountId/.test(entry), '每条计划一个账号的 deps');
+  assert.ok(/depsForAccount\(ctx\.hub, plan\.accountId/.test(entry), '每条计划一个账号的 deps');
   assert.ok(
-    /scopedAccountOf\(deps\.store\)/.test(run) && /a\.id === scopedId/.test(run),
+    /accountIdOf\(deps\.store\)/.test(run) && /a\.id === scopedId/.test(run),
     'runExchange 要按 scoped 账号过滤（否则每条计划会跑全部账号）',
   );
   assert.ok(/schedulePlan/.test(routes) && /STATE_SCHEDULE_PLAN/.test(routes), '读数要带定时目标');
