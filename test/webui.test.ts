@@ -2009,3 +2009,20 @@ test('⚠ 进直播页就探一次现在，不显示"上次"', async () => {
   assert.ok(/」正在直播`/.test(js), '探到在播就说"正在直播"');
   assert.ok(/谁都没开播/.test(js), '一间都没播就说清');
 });
+
+test('⚠ 有账号但没选过 ⇒ 自动选中第一个，别让首页写着「还没选账号」', async () => {
+  // 现场：右上角徽章印着 `19****16`，首页却写「还没选账号」—— 两处说的是两件事。
+  // 原因：选择存在 localStorage，换浏览器 / 清了存储就没了，于是请求不带
+  // `?account=`，读数回空壳，整页都是空的。
+  const h = stripComments(js);
+  assert.ok(/autoPickBusy/.test(h), '要有"正在补选"的标记，防止 render → load 打转');
+  assert.ok(
+    /if \(!autoPickBusy && !r\.id && accounts0\.length > 0\)/.test(h),
+    '判据要落在「读数没有 id、但列表里有号」',
+  );
+  assert.ok(/setSelectedAccount\(accounts0\[0\]\.id\)/.test(h), '要真的选中第一个');
+  // 补选之后必须重读一次 —— 不然页面上还是那份空壳
+  assert.ok(/Promise\.resolve\(\)\.then\(\(\) => load\(\)\)/.test(h), '补选后要重读');
+  // 而且不能破坏「先读数、再任务表」的串行顺序（面板只有一��� JS 执行位）
+  assert.ok(/await api\('\/readings'\);\s*await loadJobs\(\);/.test(h), '串行顺序不能破');
+});

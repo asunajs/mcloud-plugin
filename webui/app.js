@@ -3208,7 +3208,23 @@ async function loadRunDetail(stepsId, id) {
 // 口子本身**没有删**：`/config` 那条路由还在（e2e 脚本靠它把基址指到 mock，
 // 见 `scripts/e2e-mock.sh`），只是**不再从界面上暴露**。开发要改就调接口。
 
+/** 正在补选账号：防止 `render → load → render` 打转。 */
+let autoPickBusy = false;
+
 function render(r) {
+  // 首次打开（换浏览器 / 清了本地存储也一样）时 `selectedAccountId` 是空的：
+  // 那一次请求不带 `?account=`，读数里 `id` 也是空，于是首页写着「还没选账号」，
+  // 而右上角徽章照样印着一个号 —— 两处说的是两件事。
+  // 列表里既然有号，就替用户选中第一个（「正在看哪个号」的默认值），再重读一次；
+  // 不补这个默认值，整页读数都是空壳。
+  const accounts0 = (r.account && r.account.accounts) || [];
+  if (!autoPickBusy && !r.id && accounts0.length > 0) {
+    autoPickBusy = true;
+    setSelectedAccount(accounts0[0].id);
+    Promise.resolve().then(() => load()).finally(() => {
+      autoPickBusy = false;
+    });
+  }
   // 版本号：`/readings` 给什么印什么（没有就留空，不写死一个数在界面里）
   renderAccount(r.account || {}, r.login || {});
   // 把「选了哪个号」一起传下去：没选时读数是个空壳，别把「没选」说成「没跑过」。
