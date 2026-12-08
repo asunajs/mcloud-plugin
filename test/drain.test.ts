@@ -19,13 +19,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { drain } from '../src/drain.ts';
-import { memStore } from '../src/store/memory.ts';
-import type { Store } from '../src/store/types.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import type { AccountStore } from '../src/store/scope.ts';
 import type { TaskDeps, TaskOutcome } from '../src/mcloud/tasks/base.ts';
 
 const NOW = '2026-10-15T01:00:00.000Z';
 
-function deps(store: Store = memStore()): TaskDeps {
+function deps(store: AccountStore = memAccountStore('test')): TaskDeps {
   return { store, transport: async () => ({ status: 200, headers: {}, body: '{}' }), nowIso: NOW };
 }
 
@@ -242,4 +242,23 @@ test('⚠ 中间隔了别的话就不算重复（状态真的变了要打出来�
     { label: '交错', maxSteps: 10, onStep: (note) => seen.push(note) },
   );
   assert.deepEqual(seen, ['A', 'B', 'A', '完']);
+});
+
+test('⚠ 走完的那句不带步数 —— 步数是实现细节，用户要的是"成了什么"', async () => {
+  // 现场：「验证「许愿好礼等你领」：有效（19****16 验的）—— 验「…」：10 步走完 —— 1 条口令领到 1 条」
+  // 「10 步走完」不告诉任何人发生了什么，只把一行拉长。
+  const d = deps();
+  let n = 0;
+  const r = await drain(
+    async () => {
+      n += 1;
+      return { ok: true, note: n === 1 ? '读余额：180 朵' : '1 条口令领到 1 条，进账 10 朵' };
+    },
+    d,
+    { label: '验口令', more: () => n < 2 },
+  );
+  assert.equal(r.ok, true);
+  assert.doesNotMatch(r.note, /\d+ 步/, `不许报步数：${r.note}`);
+  assert.doesNotMatch(r.note, /步走完/, `不许出现"步走完"：${r.note}`);
+  assert.equal(r.note, '1 条口令领到 1 条，进账 10 朵', '要留最后一步的原话');
 });

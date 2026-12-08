@@ -10,7 +10,7 @@
 // 而结论一样。真正要「不漏」的是领取（② 本来逐号跑），不是验证。
 
 import { drain } from '../../drain.ts';
-import { rawStoreOf, scoped } from '../../store/scoped.ts';
+import { accountStore, rawStoreOf } from '../../store/scope.ts';
 import { loadFreshPool } from '../koulingPool.ts';
 import type { TaskDeps } from './base.ts';
 import { loadDrawState, runLiveDraw } from './liveDraw.ts';
@@ -46,7 +46,7 @@ export async function verifyCode(
   const order = accounts.length > 0 ? accounts : [''];
   let last = '';
   for (const id of order) {
-    const deps = id === '' ? base : { ...base, store: scoped(baseStore, id) };
+    const deps = id === '' ? base : { ...base, store: accountStore(baseStore, id) };
     // 注意：`runLiveDraw` 是**一次一步**的状态机：单调用只发第一个请求（读余额），
     // 推完整条链要 `drain`。早先直接调一次 = 只发了读余额那一枪、什么结论都没有。
     // 注意：`fresh: true` 绕开「这号领过这批 ⇒ 不发请求」那条捷径 —— 验要的就是那一枪。
@@ -56,7 +56,10 @@ export async function verifyCode(
       async (d) => await runLiveDraw(d, { codes: [code], fresh: true }),
       deps,
       {
-        label: `验「${code}」`,
+        // label 只用于**出错时**的兜底文案（`drain` 的长 note 会截短成一句）。
+        // 不写口令名：调用方那一行已经写了「验证「X」」，再带一遍就成了
+        // 「验证「X」：有效 —— 验「X」：…」。
+        label: '验口令',
         // 注意：`more()` 必须看**这一步写进去的那个袋**（`deps.store`，不是外层 base 的袋）：
         // 两个袋不是同一个的时候，它读到的是旧状态（done）⇒ 立刻说"没得做了"，
         // 整条链只发第一枪，结论永远是「没结论」。

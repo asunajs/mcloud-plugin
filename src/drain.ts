@@ -108,11 +108,14 @@ export async function drain(
   for (let i = 0; opts.maxSteps === undefined || i < opts.maxSteps; i++) {
     if (i > 0 && opts.gap === true) await waitGap(deps);
     if (i > 0 && opts.more && !(await opts.more())) {
+      // 走完就说**最后一步自己的话**，不报"走了几步"：
+      // 步数是状态机的实现细节（「10 步走完」），用户要的是"这件事成了没、成了什么"。
+      // 一步都没走时才退回一句空结论 —— 那时确实没有可说的。
       return {
         ok: true,
         idle: true,
         steps,
-        note: `${opts.label}：${steps} 步走完${lastNote ? ` —— ${lastNote}` : ''}`,
+        note: brief(lastNote, opts.label),
         notes,
       };
     }
@@ -161,9 +164,8 @@ export async function drain(
       ok: false,
       idle: false,
       steps,
-      note:
-        `${opts.label}：走满 ${opts.maxSteps} 步还没完 —— 点「现在跑一次」可以接着走` +
-        `${lastNote ? `（最后一步：${brief(lastNote, opts.label)}）` : ''}`,
+      // 没走完要**说出来**（不冒充成功），但说的是"没完"这件事，不是步数。
+      note: `${opts.label}：还没完 —— 点「现在跑一次」可以接着走`,
       notes,
     };
   }
