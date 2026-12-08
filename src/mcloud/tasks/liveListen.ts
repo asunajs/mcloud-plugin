@@ -787,7 +787,9 @@ async function openStep(deps: ListenDeps, st: ListenState, nowMs: number): Promi
   let sent = 0;
   if (first.type === 'text') {
     const actions = listener.onFrame(first.data, nowMs);
-    sent += await flush(deps, handle, actions.outbound);
+    const gotFirst = await flush(deps, handle, actions.outbound);
+    if (gotFirst < 0) return dropHandle(deps, st, 'SockJS 的 `o` 发不出去（连接已断）');
+    sent += gotFirst;
     st.frames += 1;
   }
   if (sent === 0) {
@@ -888,7 +890,9 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
       st.decodeFail = (st.decodeFail ?? 0) + 1;
     }
     const actions = listener.onFrame(frame.data, Date.now());
-    flush(deps, handle, actions.outbound);
+    if ((await flush(deps, handle, actions.outbound)) < 0) {
+      return dropHandle(deps, st, '回包发不出去（连接已断）');
+    }
     if (actions.outbound.length > 0) st.acks += 1;
     if (actions.texts.length > 0) {
       st.danmakuFrames += 1;
@@ -936,7 +940,9 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
   // 心跳：**每一拍都要看一眼**它到点没（15 秒一拍，而插件的调用间隔是 10 秒）
   const due = listener.dueHeartbeat(Date.now());
   if (due.length > 0) {
-    flush(deps, handle, due);
+    if ((await flush(deps, handle, due)) < 0) {
+      return dropHandle(deps, st, '心跳发不出去（连接已断）');
+    }
     st.lastHeartbeatAtMs = Date.now();
   }
 
@@ -988,11 +994,22 @@ async function flush(deps: ListenDeps, handle: number, outbound: readonly string
       await deps.host.wsSend(handle, text);
       n += 1;
     } catch {
-      // 发不出去 = 句柄没了（面板重启过 / 已经关了）。下一拍会走"重新走一遍门"。
-      break;
+      // 发不出去 = 句柄没了（面板重启过 / 对端关了）。返回 -1 让调用方把句柄清掉：
+      // 只说 break 的话句柄还留在状态里，接下来每一拍都拿它再发一次 ——
+      // 面板那边就是每分钟一条 502 ws_error（2026-12-08 现场：7 分钟 7 条）。
+      return -1;
     }
   }
   return n;
+}
+
+/** 句柄已经死了：清掉并退回握手，下一拍重新走一遍门（不再拿它反复发）。 */
+function dropHandle(deps: ListenDeps, st: ListenState, why: string): TaskOutcome {
+  current = undefined;
+  st.handle = undefined;
+  st.step = 'handshake';
+  persist(deps, st);
+  return { ok: true, note: `${why} ⇒ 下一拍重新走一遍门` };
 }
 
 async function finish(deps: ListenDeps, st: ListenState, note: string): Promise<TaskOutcome> {
