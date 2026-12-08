@@ -5,6 +5,7 @@
 import { drain } from '../drain.ts';
 import { isPlumbing, lineLevel, stepLevel, stepTally, userLine } from './tasks/stepLog.ts';
 import type { LineLevel } from './tasks/stepLog.ts';
+import { waitMs } from './tasks/base.ts';
 import type { TaskDeps, TaskOutcome } from './tasks/base.ts';
 import type { DailyStep } from './dailyState.ts';
 import type { SessionRecipe } from './h5session.ts';
@@ -52,6 +53,20 @@ import { loadPlayAiSnapshot } from './playAiState.ts';
 // `marketName=National_playAI` + `sourceId=1044`，服务端据此发这个活动自己的会话。
 // 用签到页那套票去读没问题，但抽奖/上报这种写口按活动维度认账 —— 两张票不能互相顶替。
 const DAILY_PAGES: readonly SessionRecipe[] = ['sign-in', 'play-ai'];
+
+/**
+ * 两页换票之间的间隔（毫秒）。
+ *
+ * 换 SSO 那一步对两个页面是**同一枪**：同一个口、同一份 `Authorization`、
+ * 同一个 `toSourceId`（`001005` 是"哪一类 H5 票"的编号，不含页面信息）。
+ * 连发两次 ⇒ 上游回 `{code:401, msg:"重复请求"}` —— 而 SSO 本身
+ * "换到 4 分钟后重放已被拒"（`h5session.ts` ④）。
+ *
+ * 取 5 秒：够把两枪错开（上游从"同一瞬间两次"变成"先后两次"），
+ * 又远小于 `JWT_TTL_MS`（100 分钟），不会拖慢整趟。真正省掉这一枪的
+ * 是 `needExchange`（票还新就不换）—— 这里只兜住"两页都确实要换"那一档。
+ */
+export const TICKET_GAP_MS = 5_000;
 
 /** 界面上的名字。用"哪一族"而不是配方编号 —— 用户不认 `sign-in`。 */
 const PAGE_LABEL: Record<SessionRecipe, string> = {
@@ -308,10 +323,17 @@ export async function runDaily(
   if (!needTicket) {
     push({ name: '换票（签到）', ok: true, note: '这次只跑了不需要它的族', idle: true });
   }
+  let exchangedOne = false;
   for (const page of DAILY_PAGES) {
     if (!needTicket) break;
     opts.onPhase?.(`换票（${PAGE_LABEL[page]}）`);
     if (needExchange(deps.store, Date.now(), page)) {
+      // **两页之间必须留间隔**：换 SSO 那一步打的是同一个口、同一份凭据、
+      // 同一个 `toSourceId`（`001005` 是"哪一类 H5 票"的编号，不区分页面），
+      // 背靠背发两枪 → 上游回 `{code:401, msg:"重复请求"}`。
+      // 而 SSO 本身"换到 4 分钟后重放已被拒"（见 `h5session.ts` ④），
+      // 所以第二页要么等一等，要么认到自己手上那张。
+      if (exchangedOne) waitMs(deps, TICKET_GAP_MS);
       // 注意：`runExchangeStep` 只**接着走**已有那一轮，它不会**开始**一轮 ——
       // 参考实现里换票是任务自己做的事，没有"让用户去点某个按钮"这一步。
       // 少了这一句，新登录的号永远是「没有会话」，而日志里只说"没有会话"、
@@ -336,6 +358,9 @@ export async function runDaily(
         { label: `换票（${PAGE_LABEL[page]}）` },
       );
       push({ name: `换票（${PAGE_LABEL[page]}）`, ok: r.ok, note: r.note, idle: r.idle });
+      // 只有**真发了换票请求**才算"刚换过"：走到这里 `needExchange` 为真，
+      // 说明这一页确实缺票、确实打上游了（不论成败）。
+      exchangedOne = true;
     } else {
       push({ name: `换票（${PAGE_LABEL[page]}）`, ok: true, note: '还新，不用换', idle: true });
     }
