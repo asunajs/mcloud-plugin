@@ -729,6 +729,12 @@ async function openStep(deps: ListenDeps, st: ListenState, nowMs: number): Promi
   if (st.chatRoomId === undefined || st.jwt === undefined) {
     return stepFail(deps, st, '开 WS 缺聊天室号或票（上一拍的状态不完整）');
   }
+  // 没有 WS 凭据就别开：开了也是一条**收不到任何房间消息**的连接
+  // （服务端只回自己的心跳），而它的表现和"这间房没人说话"一模一样 ——
+  // 与其静默空听 90 秒，不如当场说清是凭据缺了。
+  if (st.accessToken === undefined || st.accessToken === '') {
+    return stepFail(deps, st, '开 WS 缺 WS 凭据（`userToken` 那一步没换成）');
+  }
 
   const url = liveWsUrl(loadWsBase(deps.store), randomServerId(), sockjsSessionId());
   const opts: { headers: Record<string, string>; timeout_ms: number; tls?: 'native' } = {
@@ -749,8 +755,12 @@ async function openStep(deps: ListenDeps, st: ListenState, nowMs: number): Promi
 
   st.handle = handle;
   st.openedAtMs = Date.now();
+  // PROVISION 的 `auth` 必须是 ③ 换来的 **WS 凭据**（`accessToken`），
+  // 不是门的门户票（`st.jwt`）。拿 JWT 当 WS 凭据 = 连得上、心跳通、PROVISION 也回，
+  // 但服务端不往这条连接推房间消息 ⇒ **一条弹幕都收不到**，而它看起来和
+  // "这间房没人说话"完全一样（只有自己的心跳回包）。
   const listener = listenerFor(deps, st, nowMs, {
-    accessToken: st.jwt,
+    accessToken: st.accessToken ?? '',
     chatRoomId: st.chatRoomId,
     phone: parsed.phone,
   });
@@ -818,8 +828,9 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
   if (parsed === null || st.jwt === undefined || st.chatRoomId === undefined) {
     return stepFail(deps, st, '听的那一步缺凭据/票/聊天室号');
   }
+  // 同 open 步：喂给 PROVISION 的是 **WS 凭据**，不是门户票。
   const listener = listenerFor(deps, st, nowMs, {
-    accessToken: st.jwt,
+    accessToken: st.accessToken ?? '',
     chatRoomId: st.chatRoomId,
     phone: parsed.phone,
   });
