@@ -39,7 +39,8 @@ import {
   startExchange,
   loadAuthRaw,
 } from '../sessionExchange.ts';
-import { currentAccount } from '../accounts.ts';
+import { accountById } from '../accounts.ts';
+import { accountIdOf } from '../../store/scope.ts';
 import {
   activityState,
   pageModuleRequest,
@@ -285,7 +286,8 @@ function session(deps: TaskDeps): PlayAiSession | undefined {
   const rec = loadJwt(deps.store, 'play-ai');
   if (rec === null || rec.jwt === '') return undefined;
   // 用户域：账号级（换号不会串）。没有就不带 —— 不编一个。
-  const acct = currentAccount(deps.store);
+  const acctId = accountIdOf(deps.store);
+  const acct = acctId === null ? undefined : accountById(deps.store, acctId);
   return {
     jwt: rec.jwt,
     cookie: sess.cookie,
@@ -753,7 +755,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
             .find((x) => x.id === target?.taskId && x.moduleId === target?.moduleId)?.isComplete === true;
         if (!flipped(got.modules) && st.actOk !== false) {
           for (let i = 0; i < PLAYAI_VERIFY_TRIES; i += 1) {
-            waitMs(deps, PLAYAI_VERIFY_GAP_MS);
+            await waitMs(deps, PLAYAI_VERIFY_GAP_MS);
             const again = await readModules(deps.transport, s, deps.baseUrl);
             if (!again.ok) break;
             got = again;
@@ -991,7 +993,7 @@ export async function playAiStep(deps: TaskDeps): Promise<TaskOutcome> {
         // 照人手节奏：2~4 秒随机。放在**返回之前**等 —— 状态机下一拍进来才发下一发，
         // 所以等在这里等于"两发之间隔这么久"。
         const gap = playAiDrawGapMs();
-        waitMs(deps, gap);
+        await waitMs(deps, gap);
         st.phase = 'draw';
         save(deps, st);
         return { ok: true, note: `抽了第 ${drawn} 次（${what}）—— 还剩 ${left} 次，${Math.round(gap / 1000)} 秒后接着抽` };

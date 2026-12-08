@@ -106,7 +106,7 @@ export async function drain(
   let lastShown: string | undefined;
 
   for (let i = 0; opts.maxSteps === undefined || i < opts.maxSteps; i++) {
-    if (i > 0 && opts.gap === true) waitGap(deps);
+    if (i > 0 && opts.gap === true) await waitGap(deps);
     if (i > 0 && opts.more && !(await opts.more())) {
       return {
         ok: true,

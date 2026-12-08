@@ -496,7 +496,7 @@ export async function runExpansionStep(deps: TaskDeps): Promise<TaskOutcome> {
 
   if (st.step === 'wait') {
     const wait = (st.waitAt ?? 0) - depsNowMs(deps);
-    if (wait > 0) waitMs(deps, wait);
+    if (wait > 0) await waitMs(deps, wait);
     save(deps, { ...st, step: 'recheck', waitAt: undefined });
     return { ok: true, note: `${label}：等满了（${Math.max(0, wait)}ms）` };
   }

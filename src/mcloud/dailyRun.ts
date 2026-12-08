@@ -299,11 +299,9 @@ export async function runDaily(
   // `msg-push-on` 那张票没有用户了。哪天要再接那一族的读/写，把它加回
   // `DAILY_PAGES` 即可（配方还在 `h5session.ts`）。
   //
-  // 注意： 这里必须用 `deps.store`，**不能用模块级那个 `store`**。
-  // 模块级那份是"没作用在某个账号上"的（`scopedAccountOf` 得到 undefined），
-  // 于是 `loadAuthRaw` 会回落到**当前账号**、`needExchange` 读的也是当前账号的票。
-  // 表现：多账号跑的时候，B 的票过期了，判据却在看 A 的票 —— A 刚续过就说"不用换"，
-  // B 的票就这么一直烂着，整段任务「code=90001 未登录」。
+  // 注意： 这里必须用 `deps.store`（**构造时绑定到这个账号**的那一份），
+  // 不能用模块级 / 全局 store。否则 `loadAuthRaw` 与 `needExchange` 读的都不是
+  // 这个号的票 —— 多账号时 B 的票过期了，判据却在看 A 的票。
   // （故障现场：移动的票 15:33 过期，而「测试」16:31 刚续过 ⇒ 判"还新"，
   // 移动那 8 步全废。与 F-081 同一族。）
   opts.onPhase?.('正在检查登录票');
@@ -333,7 +331,7 @@ export async function runDaily(
       // 背靠背发两枪 → 上游回 `{code:401, msg:"重复请求"}`。
       // 而 SSO 本身"换到 4 分钟后重放已被拒"（见 `h5session.ts` ④），
       // 所以第二页要么等一等，要么认到自己手上那张。
-      if (exchangedOne) waitMs(deps, TICKET_GAP_MS);
+      if (exchangedOne) await waitMs(deps, TICKET_GAP_MS);
       // 注意：`runExchangeStep` 只**接着走**已有那一轮，它不会**开始**一轮 ——
       // 参考实现里换票是任务自己做的事，没有"让用户去点某个按钮"这一步。
       // 少了这一句，新登录的号永远是「没有会话」，而日志里只说"没有会话"、

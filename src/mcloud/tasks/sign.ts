@@ -59,7 +59,7 @@ export async function runSign(deps: TaskDeps): Promise<TaskOutcome> {
   }
 
   // 否则等一秒再看日历：`currentMonth` 且 `t` 的那一格才是今天
-  waitMs(deps, Math.min(Math.max(deps.settleMs ?? SIGN_SETTLE_MS, 0), 8000));
+  await waitMs(deps, Math.min(Math.max(deps.settleMs ?? SIGN_SETTLE_MS, 0), 8000));
   const info = await fetchInfoV3({ store: deps.store, transport: deps.transport, baseUrl: deps.baseUrl });
   if (!info.ok) return { ok: false, note: `看结果时没回话（${info.error}）` };
 

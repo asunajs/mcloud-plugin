@@ -166,7 +166,7 @@ export async function runRedpackJob(ctx: RedpackCtx): Promise<JobStep> {
     case 'waitBrowse': {
       const slept = job.sleptMs ?? 0;
       if (slept >= REDPACK_PLAN.browseWaitMs) return go(ctx, job, 'browse');
-      waitMs(ctx.deps, REDPACK_PLAN.browseSliceMs);
+      await waitMs(ctx.deps, REDPACK_PLAN.browseSliceMs);
       ctx.st.job = { ...job, sleptMs: slept + REDPACK_PLAN.browseSliceMs };
       return { kind: 'again' };
     }
@@ -373,7 +373,7 @@ async function installPoll(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   if (tries >= REDPACK_PLAN.pollTries) {
     return go(ctx, { ...job, appIndex: (job.appIndex ?? 0) + 1, pollTries: 0, installTaskId: undefined }, 'status');
   }
-  waitMs(ctx.deps, REDPACK_PLAN.pollGapMs);
+  await waitMs(ctx.deps, REDPACK_PLAN.pollGapMs);
   ctx.st.job = { ...job, pollTries: tries };
   return { kind: 'again' };
 }
@@ -389,7 +389,7 @@ async function topicList(ctx: RedpackCtx, job: RedpackJob): Promise<JobStep> {
   }
   const tries = (job.topicTries ?? 0) + 1;
   if (tries >= REDPACK_PLAN.topicTries) return unknownTopic(ctx, job, topic.question);
-  waitMs(ctx.deps, REDPACK_PLAN.topicGapMs);
+  await waitMs(ctx.deps, REDPACK_PLAN.topicGapMs);
   ctx.st.job = { ...job, topicTries: tries };
   return { kind: 'again' };
 }

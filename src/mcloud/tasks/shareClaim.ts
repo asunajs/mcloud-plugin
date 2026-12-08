@@ -107,7 +107,7 @@ export async function runShareClaim(deps: TaskDeps): Promise<TaskOutcome> {
   // 调用方定的规矩是"只有服务端认了才算成功、不伪造成功"，所以这里以**任务表**为准。
   // 注意：两个市场各读一发（V3 一次一个市场），否则 434 在哪个市场里不一定被刷到。
   const settle = Math.min(Math.max(deps.settleMs ?? 5000, 0), 8_000);
-  if (settle > 0) waitMs(deps, settle);
+  if (settle > 0) await waitMs(deps, settle);
   for (let i = 0; i < MATRIX_MARKETS.length; i++) await runAppTaskMatrix(deps);
   const after = readMatrix(deps.store)
     .flatMap((r) => r?.items ?? [])

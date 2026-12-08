@@ -27,6 +27,7 @@ import { CLIENT_QUERY, EP_METHOD, REFERER_SIGN_IN, SHOW_LOADING, buildH5Request,
 import type { EndpointName } from '../h5.ts';
 import { SESSION_KEY, loadSession, saveSession } from '../../store/types.ts';
 import type { Session, Store } from '../../store/types.ts';
+import type { AccountStore } from '../../store/scope.ts';
 import { jwtExpiry } from '../session.ts';
 import { exchangeOnce } from '../tokenGate.ts';
 import type { SessionRecipe } from '../h5session.ts';
@@ -55,7 +56,8 @@ export function hostBase(deps: { baseUrl?: string | undefined }, fallback: strin
 
 
 export interface TaskDeps {
-  store: Store;
+  /** 构造时绑定的账号 store —— 账号不能在任务里换。 */
+  store: AccountStore;
   transport: Transport;
   /** 当前时刻（ISO），注入是为了测试可复现 */
   nowIso: string;
@@ -134,9 +136,9 @@ export function gapDelayMs(deps: TaskDeps): number {
 }
 
 /** 在两个任务之间等一个**随机**间隔，返回等了多少毫秒（0 = 没等）。 */
-export function waitGap(deps: TaskDeps): number {
+export async function waitGap(deps: TaskDeps): Promise<number> {
   const ms = gapDelayMs(deps);
-  if (ms > 0) waitMs(deps, ms);
+  if (ms > 0) await waitMs(deps, ms);
   return ms;
 }
 
@@ -146,45 +148,54 @@ export function depsNowMs(deps: TaskDeps): number {
 }
 
 /**
- * 同步等一会儿（自旋）。
+ * 等一会儿（真 sleep，`await`）。
  *
- * 面板是**同步沙箱**，没有 `setTimeout`，所以只能忙等；测试里注入 `spin` +
- * 假 `nowMs`，等待就是"把时钟往前拨"，真秒数一秒都不花。
+ * # 为什么不是忙等
+ *
+ * 早先这里（以及调用它的 `spin`）是 `while (Date.now() - t0 < 2) {}` 自旋，理由是
+ * 「面板是同步沙箱，没有 setTimeout」—— 那适用于 llrt。现在插件跑 node/bun，
+ * `setTimeout` 一直都有，而自旋会**占满事件循环**：host 的日志 flush 定时器停摆，
+ * 等待期间一条日志都发不出去，长任务看起来像卡死（2026-12-07 实测 9 秒自旋，
+ * 400ms 的 flush 零次触发）。
  *
  * # 等多久由调用方决定，这里不夹
  *
- * 曾经有过一道 `Math.min(ms, 10_000)` 的硬上限，理由是"忙等会把执行预算吃光"。
+ * 曾经有过一道 `Math.min(ms, 10_000)` 的硬上限，理由是"会把执行预算吃光"。
  * 那个理由站不住：**预算的边界是面板给的 `budget_ms`**（日常缺省 600 秒，上限 12 小时），
- * 而面板的看门狗按 `start + budget_ms` 判定，预算内的自旋不会被杀（见
- * `exchangeTiming.ts` 那段同口径说明）。插件自己再夹一个 10 秒，等于**替上游砍掉
+ * 面板的看门狗按 `start + budget_ms` 判定。插件自己再夹一个 10 秒，等于**替上游砍掉
  * 本来能等到的结果** —— 而"等不到"和"不给等"是两件事。
  *
  * 真要保护预算，那是调用方的事：它知道这一趟还有多少活要干、这一步值不值得等。
- * 这里只负责"等这么久"，并在钟不走时退出（防挂死）。
+ * 这里只负责"等这么久"。
  */
-export function waitMs(deps: TaskDeps, ms: number): void {
+export async function waitMs(deps: TaskDeps, ms: number): Promise<void> {
   if (!(ms > 0)) return;
+  // 注意：**钟不走就撤**。
+  //
+  // 单测注入假时钟（`nowMs`）+ `spin`：等待的语义是「把时钟往前拨」，一秒真时间都不花。
+  // 所以这里按「时钟推进」判定，而不是按「有没有注入」：连续若干轮读到的还是同一个时刻
+  // ⇒ 这个等待没有意义（假时钟没人推进 / 真时钟卡住），直接返回，别把用例挂死。
   const start = depsNowMs(deps);
   const end = start + ms;
-  // 注意：**防挂死**：`nowMs` 是注入的。测试里它常是个常量（假时钟）——
-  // `while (now() < end)` 会**永远转下去**，把整趟拖死。
-  // 所以钟不走就撤：连续若干轮读到的还是同一个时刻 ⇒ 当成"这里的等待没有意义"。
-  // 这不是"假设不会发生"，是"发生了也不能卡住"。
+  // 判据是「**时钟会不会自己走**」，不是「有没有注入」。
+  //
+  // · 注入了 `nowMs` ⇒ 时钟由调用方控制（单测的假钟）：只能靠 `spin` 推，睡觉没用，
+  //   因为睡的是真时间、假钟一秒都不动。推不动就撤（连续读到同一时刻）。
+  // · 没注入 ⇒ 真时钟：睡 20ms 再看一眼，事件循环照常转（日志能冲、请求能收发）。
+  const fakeClock = deps.nowMs !== undefined;
   let frozen = 0;
   while (depsNowMs(deps) < end) {
-    if (deps.spin) deps.spin();
-    else {
-      const t0 = Date.now();
-      while (Date.now() - t0 < 2) {
-        /* 忙等 2ms */
+    if (fakeClock) {
+      deps.spin?.();
+      if (depsNowMs(deps) === start) {
+        frozen += 1;
+        if (frozen > 5) return;
       }
+      continue;
     }
-    if (depsNowMs(deps) === start) {
-      frozen += 1;
-      if (frozen > 5) return;
-    } else {
-      frozen = 0;
-    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, Math.min(20, Math.max(1, end - depsNowMs(deps))));
+    });
   }
 }
 

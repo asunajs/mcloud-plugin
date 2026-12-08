@@ -126,7 +126,7 @@ export async function runMCloudDay(deps: TaskDeps): Promise<TaskOutcome> {
       for (let i = 0; i < times; i += 1) {
         if (i > 0) {
           // 连抽之间等一会儿：照人手节奏（见文件头）。
-          waitMs(deps, mcloudDayDrawGapMs());
+          await waitMs(deps, mcloudDayDrawGapMs());
           await journaling(deps, s, MCLOUDDAY_KW.lotteryAgain);
         }
         const r = await callRawText(

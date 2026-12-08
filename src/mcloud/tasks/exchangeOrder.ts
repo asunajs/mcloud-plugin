@@ -216,32 +216,58 @@ export function exchangeLeadMs(store: Pick<Store, 'getState'>): number {
 }
 
 /**
- * 自旋等到某个时刻，返回**实际等了多久**（毫秒）。
- * 注意：必须有上限：沙箱里没有计时器，而"时钟不动"（宿主给的时刻卡住、
- * 或者目标算错了）会让这条线程永远回不来。上限用**墙钟**算 ——
- * 自旋本身不改时间，所以数自旋次数是没用的。
+ * 等到某个时刻，返回**实际等了多久**（毫秒）。
+ *
+ * # 必须是真 sleep，不能自旋
+ *
+ * 这里原来每 2ms 空转一次（理由是「沙箱里没有 setTimeout」，那是 llrt 的约束）。
+ * 而上限是 `MAX_WAIT_MS` = **61 分钟** —— 也就是说兑换任务在等整点时，会把
+ * 事件循环占满将近一小时：日志 flush 停摆、`/readiness` 之类全哑，界面看起来
+ * 就是整个插件死了。node/bun 都有计时器，没有理由自旋。
+ *
+ * 上限仍然要有：`deps.nowMs` 是可注入的，测试里常是常量 —— 钟不走就永远等不到。
+ * 上限用**墙钟**算，并且每次睡眠不超过 200ms，这样既省 CPU 又能及时看到钟在走。
  */
-function spinUntil(targetMs: number, deps: TaskDeps): number {
+async function spinUntil(targetMs: number, deps: TaskDeps): Promise<number> {
   const nowFn = () => depsNowMs(deps);
-  const spin =
-    deps.spin ??
-    (() => {
-      // 真实现：忙等一小会儿。**不是** `setTimeout`（沙箱里没有）。
-      const t0 = Date.now();
-      while (Date.now() - t0 < 2) {
-        /* 忙等 2ms */
-      }
-    });
   const started = nowFn();
   const hardDeadline = started + MAX_WAIT_MS;
+  let frozen = 0;
+  let last = started;
   while (true) {
     const now = nowFn();
     if (now >= targetMs) return Math.max(0, now - started);
-    // 兜底：等过头了（目标算错 / 时钟卡住）就放弃，不把线程占死
+    // 注入了 `nowMs` ⇒ 时钟由调用方控制（假钟）：只能靠 `spin` 推，睡觉没用。
+    if (deps.nowMs !== undefined) {
+      deps.spin?.();
+      const after = nowFn();
+      if (after === last) {
+        frozen += 1;
+        if (frozen > 5) return Math.max(0, after - started);
+      } else {
+        frozen = 0;
+        last = after;
+      }
+      continue;
+    }
+    // 钟不走（真时钟卡住 / 目标算错）⇒ 放弃，别把这一趟挂死。
+    if (now === last) {
+      frozen += 1;
+      if (frozen > 5) return Math.max(0, now - started);
+    } else {
+      frozen = 0;
+      last = now;
+    }
+    // 兜底：等过头了（目标算错 / 时钟卡住）就放弃，不把这一趟占死
     if (now - started > MAX_WAIT_MS || now >= hardDeadline) {
       return Math.max(0, now - started);
     }
-    spin();
+    // 一次最多睡 200ms：既不会把事件循环占住，也能及时响应时钟推进
+    // （注入的假时钟要靠调用方推进，睡太久会让它多等很多轮）。
+    const left = Math.min(200, Math.max(1, targetMs - now));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, left);
+    });
   }
 }
 
@@ -466,7 +492,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
             note: `${label}：还没到窗口（还差 ${Math.round(w.ms / 1000)}s）—— 本次零请求，交给下一次触发`,
           };
         }
-        const waited = spinUntil(w.untilMs, deps);
+        const waited = await spinUntil(w.untilMs, deps);
         deps.store.setState(STATE_LAST_WAIT, String(Math.round(waited)), deps.nowIso);
       }
     }
@@ -474,7 +500,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 老版本这一步靠"面板的下一次触发"来承担那 500ms，也就是把节拍交给了
     // 调度器（秒级）。现在链在一次触发里跑完，这 500ms 得自己等 ——
     // 它是契约的一部分（`task.ts:86-88`：两枪的顺序与间隔）。
-    if (step === 'warm-2') spinUntil(depsNowMs(deps) + PREHEAT_DELAY_MS, deps);
+    if (step === 'warm-2') await spinUntil(depsNowMs(deps) + PREHEAT_DELAY_MS, deps);
     const keyword = step === 'warm-1' ? VISIT_LOG_KEYWORD_EXCHANGE : VISIT_LOG_KEYWORD_EXCHANGE_TIMES;
     const res = await callRawText(
       deps.transport,
@@ -564,7 +590,7 @@ export async function runOrderStep(deps: TaskDeps): Promise<TaskOutcome> {
           false,
         );
       }
-      const waited = spinUntil(f.untilMs, deps);
+      const waited = await spinUntil(f.untilMs, deps);
       deps.store.setState(STATE_LAST_WAIT, String(Math.round(waited)), deps.nowIso);
     }
     const plan = st.plan;

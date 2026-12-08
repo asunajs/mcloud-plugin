@@ -14,9 +14,10 @@ import { waitMs, gapDelayMs, waitGap, DEFAULT_GAP_MS } from '../src/mcloud/tasks
 import { matrixKey } from '../src/mcloud/tasks/appTaskMatrix.ts';
 import { runAppTaskStep, startAppTask } from '../src/mcloud/tasks/appTask.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-11-02T02:00:00.000Z';
 
@@ -27,10 +28,10 @@ function clock(stepMs = 100) {
 }
 
 function depsWith(gapMs: [number, number] | undefined, c = clock()): { deps: TaskDeps; sent: BuiltRequest[]; t: { ms: number } } {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'J', savedAt: NOW }), NOW);
-  store.setState('mcloud.h5.auth', 'Basic cGM6MTM4MDAxMzgwMDA6dG9r', NOW);
+  setTestAuth(store, 'Basic cGM6MTM4MDAxMzgwMDA6dG9r', NOW);
   const items = [
     { taskId: 115, state: 'UNFINISH', enable: 1, groupId: 'g1', name: '点一下' },
     { taskId: 1009, state: 'UNFINISH', enable: 1, groupId: 'g1', name: '小云互动礼' },
@@ -131,7 +132,7 @@ test('drain：`gap: true` 时步与步之间等，`gap` 不开就一步不等', 
 test('⚠ `waitMs` 遇到**不走的钟**不能死循环', async () => {
   const deps = { nowIso: NOW, nowMs: () => 1000 } as TaskDeps; // 永远 1000
   const t0 = Date.now();
-  waitMs(deps, 5000);
+  await waitMs(deps, 5000);
   const cost = Date.now() - t0;
   assert.ok(cost < 1000, `假钟不走时要立刻撤（实际卡了 ${cost}ms）`);
 });
@@ -140,7 +141,7 @@ test('`waitGap` 走假钟时等满再返回，返回的就是等掉的时长', a
   const c = clock(50);
   const { deps } = depsWith([500, 2000], c);
   const before = c.t.ms;
-  const waited = waitGap(deps);
+  const waited = await waitGap(deps);
   assert.ok(waited >= 500 && waited <= 2000);
   assert.ok(c.t.ms - before >= waited - 50, `时钟要走够（差 ${c.t.ms - before - waited}ms）`);
 });

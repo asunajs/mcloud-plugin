@@ -210,7 +210,7 @@ export async function tokenPkStep(deps: TaskDeps): Promise<TaskOutcome> {
       if (s === undefined) return { ok: false, note: 'H5 票没了 —— 没法复查' };
       // 动作做完服务端要一点时间才记上（参照实现睡 3 秒再复查）。抓包只看到"页面重开时
       // 已经是 SUCCESS"，看不出这个延迟 —— 按参照实现取 3 秒；测试里 `settleMs:0` 跳过。
-      waitMs(deps, deps.settleMs ?? 3000);
+      await waitMs(deps, deps.settleMs ?? 3000);
       const res = await callRawText(deps.transport, listRequest(s, deps.baseUrl));
       if (!res.ok) return { ok: false, note: `复查没读到任务表：${res.error ?? '未知失败'}` };
       const env = parsePk(res.text);

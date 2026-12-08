@@ -363,7 +363,7 @@ function clickedButIneffective(deps: TaskDeps, st: TaskState): number[] {
 }
 
 /** 换到下一条待办（跳过今天已经点过的）。没有下一条 ⇒ 收摊。 */
-function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
+async function advance(deps: TaskDeps, st: TaskState): Promise<TaskOutcome> {
   const clicked = freshClicked(st, deps);
   const failedIds = (st.failed ?? []).map((f) => f.id);
   const next = pendingItems(deps).find(
@@ -472,7 +472,7 @@ function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
   // 而且上一条刚收尾、下一条立刻开工，两件事会撞在同一秒里。
   // 这一段**故意不放进 drain**：drain 只认"一步"，分不清哪几步属于同一条任务，
   // 放进去会把同一串"上传→确认→转换"也拉开，白白吃掉 60 秒预算。
-  const gap = waitGap(deps);
+  const gap = await waitGap(deps);
   return {
     ok: true,
     note: `下一条 #${next.itemId}（「${next.name}」）${gap > 0 ? ` —— 隔了 ${gap}ms 再打` : ''}`,
@@ -486,7 +486,7 @@ function advance(deps: TaskDeps, st: TaskState): TaskOutcome {
  * 于是 `drain` 一停 —— 一条 AI 对话没回话，后面 10 条就再没机会做（故障现场：
  * 三账号都停在 #609，`已完成 0 条`）。
  */
-function itemFailed(deps: TaskDeps, st: TaskState, why: string): TaskOutcome {
+async function itemFailed(deps: TaskDeps, st: TaskState, why: string): Promise<TaskOutcome> {
   const keep = (st.failed ?? []).filter((f) => f.id !== st.itemId);
   const failed = [...keep, { id: st.itemId, why }];
   // 注意：手里还攥着**插件造的**文件时不能直接换条：`advance` 会重建 state、把 `fileId`
@@ -496,7 +496,7 @@ function itemFailed(deps: TaskDeps, st: TaskState, why: string): TaskOutcome {
     save(deps, { ...st, phase: 'trash', failed, day: today(deps) });
     return { ok: true, note: `#${st.itemId}：「${why}」—— 先把这个文件收尾，再换下一条` };
   }
-  const out = advance(deps, { ...st, failed });
+  const out = await advance(deps, { ...st, failed });
   return {
     ok: true,
     note: `#${st.itemId}：「${why}」—— 这一条先记下，继续下一条。${out.note}`,
@@ -877,7 +877,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const wait = (st.settleAt ?? 0) - depsNowMs(deps);
     // 真等：动作和复查之间必须有间隔，不能同一瞬间拿旧矩阵下结论。
     // 面板是同步沙箱，没有 setTimeout，所以这里同步等（有 10 秒硬上限）。
-    waitMs(deps, wait);
+    await waitMs(deps, wait);
     // 生产环境默认 5 秒；测试传 0 时直接用它手里的 mock 矩阵。
     if ((deps.settleMs ?? 5000) > 0) {
       for (let i = 0; i < MATRIX_MARKETS.length; i++) await runAppTaskMatrix(deps);
@@ -919,7 +919,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   const cur = pend.find((p) => p.gi === st.gi && p.ii === st.ii);
   if (!cur) {
     // 这条已经不在待办里了（比如读数刷新后它变成 FINISH）⇒ 换下一条
-    return advance(deps, st);
+    return await advance(deps, st);
   }
 
   // ① 传文件（需要时才走；它自己是三枪的状态机）
@@ -935,7 +935,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 传完不该再去 visit/click（那会重复打），有插件造的文件就收尾，否则换下一条。
     const base = st;
     const afterClick = freshClicked(base, deps).includes(base.itemId);
-    const finishUpload = (ours: string | undefined): TaskOutcome => {
+    const finishUpload = async (ours: string | undefined): Promise<TaskOutcome> => {
       // 注意：434（分享）是**上传的消费者**：传完要去分享，不是去收尾 ——
       // 以前这一支对"已打卡"的条目一律进 trash，于是刚传上去的文件当场被删，
       // 分享那一格永远"手里没有文件"。
@@ -948,7 +948,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
           save(deps, { ...base, phase: 'trash', fileId: ours, fileOwned: true, day: today(deps) });
           return { ok: true, note: '文件已传完' };
         }
-        const out = advance(deps, base);
+        const out = await advance(deps, base);
         return { ok: true, note: `文件已传完（不是本插件生成的）—— ${out.note}` };
       }
       save(deps, { ...base, phase: 'visit', fileId: ours, fileOwned: true, day: today(deps) });
@@ -976,14 +976,14 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     // 注意：上传三枪失败（create/PUT/complete）也是**这一条**没成，不是整趟别做了。
     // 以前这里直接 `return out`（ok:false）⇒ drain 当场收工（评审 抓到的漏洞）。
-    if (!out.ok) return itemFailed(deps, st, out.note);
+    if (!out.ok) return await itemFailed(deps, st, out.note);
     return out;
   }
 
   // ①b 记访问日志（漏了它打卡不生效）
   if (st.phase === 'visit') {
     const res = await callRawText(deps.transport, journalingRequest(deps, st.itemId));
-    if (!res.ok) return itemFailed(deps, st, `记访问日志：${res.error ?? '未知失败'}`);
+    if (!res.ok) return await itemFailed(deps, st, `记访问日志：${res.error ?? '未知失败'}`);
     save(deps, { ...st, phase: 'click', day: today(deps) });
     return { ok: true, note: `已记访问日志 #${st.itemId}（HTTP ${res.status}）` };
   }
@@ -1040,12 +1040,12 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
         save(deps, { ...stj, phase: 'trash', fileOwned: stj.fileOwned ?? true, day: today(deps) });
         return { ok: true, note: `#${stj.itemId} 今天已经点过了 —— 不重发，去收尾${jn}` };
       }
-      const out = advance(deps, stj);
+      const out = await advance(deps, stj);
       return { ok: true, note: `#${stj.itemId} 今天已经点过了 —— 不重发。${jn}${out.note}` };
     }
     const res = await callRawText(deps.transport, clickRequest(deps, st.itemId));
     // 打卡失败也只是**这一条**没成（参考实现里它是 `continue` 下一条，不是整趟停）。
-    if (!res.ok) return itemFailed(deps, st, `打卡：${res.error ?? '未知失败'}`);
+    if (!res.ok) return await itemFailed(deps, st, `打卡：${res.error ?? '未知失败'}`);
     // 点了就记下来（哪怕响应不理想 —— 不可回滚的东西不能"当没发过"）
     const clicked = [...freshClicked(st, deps), st.itemId];
     // 参考实现：`task/click` 之后补一发 visitlog（`click_with_key` 的第二发）。
@@ -1066,7 +1066,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       save(deps, { ...stj, phase: 'trash', fileOwned: stj.fileOwned ?? true, day: today(deps) });
       return { ok: true, note: `打卡 #${stj.itemId}（HTTP ${res.status}）${jn}` };
     }
-    const out = advance(deps, stj);
+    const out = await advance(deps, stj);
     // 注意：`advance` 现在只回 `ok:true`（"没生效"由收尾那次矩阵复查判，见 `settle`）
     // —— 这里写死 `true`，别再写 `out.ok` 让人以为还有判死逻辑（评审）。
     return {
@@ -1081,14 +1081,14 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const market = st.data?.marketName ?? 'sign_in_3';
     const a = await callRawText(deps.transport, entryPostRequest(deps, market));
     // 注意：同一阶段里的连发也要隔（0.5–2 秒）：三枪连着打，上游那边还没记完上一枪。
-    waitGap(deps);
+    await waitGap(deps);
     const b = await callRawText(deps.transport, entryGetRequest(deps));
-    waitGap(deps);
+    await waitGap(deps);
     // 409 / 1005 的“补那一发”都是 task2（参考实现 409 验证靠它翻 FINISH）。
     const c = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task2'));
     const bits = [a.ok ? 'doTaskPost ok' : `doTaskPost ：${a.error ?? ''}`, b.ok ? 'page/doTask ok' : `page/doTask ：${b.error ?? ''}`];
     if (!c.ok) bits.push(`补打卡：${c.error ?? '未知失败'}`);
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       // `advance` 现在只回 `ok:true`；这里写死 true，别让人以为还有判死逻辑（评审）。
       ok: true,
@@ -1108,18 +1108,18 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const bits: string[] = [];
     const a1 = await callRawText(deps.transport, entryPostRequest(deps, market));
     bits.push(a1.ok ? 'doTaskPost ok' : `doTaskPost ：${a1.error ?? ''}`);
-    waitGap(deps);
+    await waitGap(deps);
     const c1 = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task'));
     bits.push(c1.ok ? 'key=task ok' : `key=task ：${c1.error ?? ''}`);
     // 两次请求之间要隔开：抓包间隔约 35 秒；这里使用任务间隔，不硬等 35 秒。
     // `currstep` 由服务端结算，隔一个 gap 足够让上一枪落账。
-    waitGap(deps);
+    await waitGap(deps);
     const a2 = await callRawText(deps.transport, entryPostRequest(deps, market));
     bits.push(a2.ok ? 'doTaskPost#2 ok' : `doTaskPost#2 ：${a2.error ?? ''}`);
-    waitGap(deps);
+    await waitGap(deps);
     const c2 = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task2'));
     bits.push(c2.ok ? 'key=task2 ok' : `key=task2 ：${c2.error ?? ''}`);
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       // 四发里有一发没发出去才判失败；状态是否真的翻 FINISH 由收尾那次矩阵复查判。
       ok: true,
@@ -1130,24 +1130,24 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.phase === 'portal') {
     const market = st.data?.marketName ?? 'sign_in_3';
     const a = await callRawText(deps.transport, entryPostRequest(deps, market));
-    waitGap(deps);
+    await waitGap(deps);
     const b = await callRawText(deps.transport, entryGetRequest(deps));
     const link = st.data?.link ?? '';
     const url = link === '' ? undefined : portalUrl(link, deps);
     let page = '没有入口链接';
     if (url !== undefined) {
-      waitGap(deps);
+      await waitGap(deps);
       const p = await callRawText(deps.transport, portalPageRequest(deps, url));
       page = p.ok ? `入口页 HTTP ${p.status}（${p.text.length} 字节）` : `入口页没取成：${p.error ?? ''}`;
     }
     // 1017 的 gate 在 currstep=1 时不会打，参考实现用 task2 补；604 的 gate 会自己打。
     if (st.itemId === 1017) {
-      waitGap(deps);
+      await waitGap(deps);
       const c = await callRawText(deps.transport, clickRequest(deps, st.itemId, 'task2'));
       if (!c.ok) page += `；补打卡：${c.error ?? ''}`;
     }
     const bits = [a.ok ? 'doTaskPost ok' : 'doTaskPost 失败', b.ok ? 'page/doTask ok' : 'page/doTask 失败', page];
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return { ok: true, note: `入口页 #${st.itemId}（${bits.join('；')}）。${out.note}` };
   }
 
@@ -1155,7 +1155,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     // 注意：**传完就建外链**这一步之间不能是 0ms：上传是不是"上游已经落账"没有保证
     // （验证两枪之间只有 ~350ms，见 F-130）。上一条刚传完就建链，可能拿到
     // `1010010006`（记录已被删除/参数错误）之类，而那是**没有错误提示**的失败。
-    waitGap(deps);
+    await waitGap(deps);
     // 注意：收尾要用这个文件的 id 和归属：上传状态机只记得“这一次”，
     // 而分享跑完就 `advance` 会把 fileId 丢掉 —— 那正是以前留在云盘里的原因。
     let fileId = st.fileId;
@@ -1174,13 +1174,13 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
  * "日志说分享成功了，云朵却没涨，而且没有任何错误提示"。
  * 记进 `failed` 之后，复查会把 `#434 建外链失败：…` 原样念出来。
  */
-    const trashNext = (why: string): TaskOutcome => {
+    const trashNext = async (why: string): Promise<TaskOutcome> => {
       const failed = [...(st.failed ?? []).filter((f) => f.id !== st.itemId), { id: st.itemId, why }];
       if (fileOwned === true) {
         save(deps, { ...st, phase: 'trash', fileId, fileOwned: true, failed, day: today(deps) });
         return { ok: true, note: `分享 #${st.itemId} ：${why} —— 先把文件收尾（原因已记下）` };
       }
-      const out = advance(deps, { ...doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }), failed });
+      const out = await advance(deps, { ...doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }), failed });
       return { ok: false, note: `分享 #${st.itemId} ：${why}${out.note}` };
     };
     const req = getOutLinkRequest(deps, [fileId]);
@@ -1210,7 +1210,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
 
   if (st.phase === 'shareDel') {
     // 建链与删链之间同样不能 0ms：链刚建出来就删，上游那边可能还没落账。
-    waitGap(deps);
+    await waitGap(deps);
     let ids: string[] = [];
     try {
       ids = JSON.parse(st.data?.linkIds ?? '[]') as string[];
@@ -1239,7 +1239,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
             : `分享 #${st.itemId}：${delWhy}`,
       };
     }
-    const out = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
+    const out = await advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
     return {
       // 注意：删外链失败**不许判死**：`trash` 已经排在下一步，判死会让后续收尾步骤根本无法执行
       // （评审）。失败写进 note，文件照旧收尾。
@@ -1255,10 +1255,10 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   // ③b 1020 邮件转存：一次一步
   if (st.phase === 'mailLogin') {
     const res = await callRawText(deps.transport, mailSpecTokenRequest(deps));
-    if (!res.ok) return itemFailed(deps, st, `邮箱 SSO token 失败：${res.error ?? '未知失败'}`);
+    if (!res.ok) return await itemFailed(deps, st, `邮箱 SSO token 失败：${res.error ?? '未知失败'}`);
     const parsed = parseSsoToken(res.text);
     if (!parsed.ok || parsed.value === undefined) {
-      return itemFailed(deps, st, `邮箱 SSO token 没换到：${parsed.error}`);
+      return await itemFailed(deps, st, `邮箱 SSO token 没换到：${parsed.error}`);
     }
     save(deps, {
       ...st,
@@ -1272,9 +1272,9 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.phase === 'mailLogin2') {
     const sso = st.data?.sso ?? '';
     const res = await callRawText(deps.transport, mailLoginRequest(sso));
-    if (!res.ok) return itemFailed(deps, st, `邮箱登录：${res.error ?? '未知失败'}`);
+    if (!res.ok) return await itemFailed(deps, st, `邮箱登录：${res.error ?? '未知失败'}`);
     const sess = parseMailSession(res.text);
-    if (!sess) return itemFailed(deps, st, '邮箱登录响应里没有 var.sid / var.rmkey');
+    if (!sess) return await itemFailed(deps, st, '邮箱登录响应里没有 var.sid / var.rmkey');
     const nextPhase =
       st.special === 'aiAssistant' || st.special === 'aiWorkbench' || st.special === 'aiCamera'
         ? 'aiQuery'
@@ -1302,14 +1302,14 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.phase === 'noteAuth') {
     const auth = parseAuth(loadAuthRaw(deps.store));
     if (!auth || auth.token === '') {
-      const out = advance(deps, doneState(deps, st));
+      const out = await advance(deps, doneState(deps, st));
       return { ok: true, note: `云笔记 #${st.itemId}：没有 authToken，跳过。${out.note}` };
     }
     const res = await callRawText(deps.transport, noteAuthRequest(auth.token, auth.phone));
-    if (!res.ok) return itemFailed(deps, st, `云笔记鉴权：${res.error ?? '未知失败'}`);
+    if (!res.ok) return await itemFailed(deps, st, `云笔记鉴权：${res.error ?? '未知失败'}`);
     const headers = parseNoteHeaders(res.text);
     if (!headers) {
-      const out = advance(deps, doneState(deps, st));
+      const out = await advance(deps, doneState(deps, st));
       return { ok: true, note: `云笔记 #${st.itemId}：鉴权响应没有 headers.app_auth，跳过。${out.note}` };
     }
     const noteId = uuidV4().replace(/-/g, '').padEnd(32, '0').slice(0, 32);
@@ -1349,7 +1349,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       headers = {};
     }
     const res = await callRawText(deps.transport, noteDeleteRequest(st.data?.noteId ?? '', headers));
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       ok: true,
       note: res.ok ? `云笔记已移进回收站。${out.note}` : `删云笔记：${res.error ?? '没删成'}（旧实现也忽略）。${out.note}`,
@@ -1359,9 +1359,9 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (st.phase === 'mailActiveAction') {
     const sess = { sid: st.data?.sid ?? '', rmkey: st.data?.rmkey ?? '' };
     const a = await callRawText(deps.transport, mailAutologinRequest(sess));
-    waitGap(deps);
+    await waitGap(deps);
     const b = await callRawText(deps.transport, marketClickRequest(st.itemId, 'sign_in_3'));
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       ok: true,
       note: `邮箱活跃 #${st.itemId}（autologin ${a.ok ? 'ok' : '失败'}；市场打卡 ${b.ok ? 'ok' : '失败'}）。${out.note}`,
@@ -1381,7 +1381,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     }
     const auth = parseAuth(loadAuthRaw(deps.store));
     const account = `${auth?.phone ?? ''}@139.com`;
-    waitGap(deps);
+    await waitGap(deps);
     const b = await callRawText(
       deps.transport,
       composeMailRequest(sess, {
@@ -1398,7 +1398,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     // （验证：光发信 + 打卡，1004 仍是 `第 1 步`）。
     // 注意：用**本条会话**的 cguid（`mailLogin2` 已经生成过），别再新造一个 ——
     // 同一会话两个 cguid，"这次活跃算不算这个会话的"就说不清了（评审）。
-    if (code.ok) waitGap(deps);
+    if (code.ok) await waitGap(deps);
     const pe = code.ok
       ? await callRawText(deps.transport, peActiveReportRequest(sess, st.data?.cguid ?? newCguid(), Date.now()))
       : undefined;
@@ -1409,11 +1409,11 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     // `task/click` 不可回滚，同一趟打两发是文件头第 ① 条明令禁止的
     // （评审：验证一趟两发 id=1004）。已打过就只做 PE 上报。
     const already = freshClicked(st, deps).includes(1004);
-    if (!already && pe !== undefined) waitGap(deps);
+    if (!already && pe !== undefined) await waitGap(deps);
     const c = already
       ? { ok: true, status: 0, text: '', chars: 0, tookMs: 0, error: undefined }
       : await callRawText(deps.transport, clickRequest(deps, 1004));
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       // 注意：业务失败**不停整趟**（参考实现里 runner 失败只记账，continue 下一条）：
       // 这一条进 `clicked`、收尾那段复查会把它列进"本机动过、服务端仍是待办"。
@@ -1434,7 +1434,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     );
     const rec = res.ok ? parseAiRecognize(res.text) : undefined;
     if (!rec || !rec.success || !rec.fileId) {
-      return itemFailed(deps, st, `AI 相机识图：${rec?.message ?? res.error ?? '没有 fileId'}`);
+      return await itemFailed(deps, st, `AI 相机识图：${rec?.message ?? res.error ?? '没有 fileId'}`);
     }
     // 注意：识图会在用户网盘里落一个文件 ⇒ 登记成"插件造的"，否则清理那一步不会删它
     registerOwnedFile(deps, rec.fileId);
@@ -1464,7 +1464,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const got = sse.events > 0 || sse.text !== '' || (res.ok && res.text.includes('"success":true'));
     // 注意：参考实现（`runners.rs` 的 AiCamera）也是"没回话只记一条 note"，
     // 成败交给收尾的矩阵复查 —— 不在这里判死。
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       ok: true,
       note: got
@@ -1479,10 +1479,10 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       deps.transport,
       queryUserTokenRequest(sess, st.data?.cguid ?? newCguid()),
     );
-    if (!res.ok) return itemFailed(deps, st, `AI 鉴权 queryUserToken 失败：${res.error ?? '未知失败'}`);
+    if (!res.ok) return await itemFailed(deps, st, `AI 鉴权 queryUserToken 失败：${res.error ?? '未知失败'}`);
     const t = parseQueryUserToken(res.text);
     if (t === undefined) {
-      return itemFailed(deps, st, `queryUserToken 解析不了 —— ${diagnoseQueryUserToken(res.text)}`);
+      return await itemFailed(deps, st, `queryUserToken 解析不了 —— ${diagnoseQueryUserToken(res.text)}`);
     }
     // `Authorization` 与手机号都取**已经存着的那一份**（登录时解出、落进 store），
     // 不再 DES 解 `account` 重拼。解不出来也不判死：手机号是身份声明，
@@ -1525,7 +1525,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const domain = st.data?.domain ?? '';
     const res = await callRawText(deps.transport, aiChatRequest(auth, domain, '你好'));
     const sse = res.ok ? parseSse(res.text) : { events: 0, text: '' };
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       // 注意： **这里不许判死**：参考实现（`runners.rs:453-465`）遇到"没回话"只记一条
       // note（`acted` 不算），整趟照常往下走；而这一条到底成没成，由收尾那次
@@ -1566,7 +1566,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     if (uploadDone(deps)) return pdfUploaded();
     const out = await runUploadStep(deps, utf8(makePdf(ts)));
     if (uploadDone(deps)) return pdfUploaded();
-    if (!out.ok) return itemFailed(deps, st, out.note);
+    if (!out.ok) return await itemFailed(deps, st, out.note);
     return out;
   }
 
@@ -1596,7 +1596,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
           : `PDF 转换code=${code.code} ${code.summary}）—— 仍然先收尾（文件不能留在网盘里）`,
       };
     }
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       ok: true,
       note: code.ok ? `PDF 转换完成。${out.note}` : `PDF 转换：code=${code.code} ${code.summary}。${out.note}`,
@@ -1609,18 +1609,18 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const a = await callRawText(deps.transport, billPageRequest(sess, cguid));
     // 注意：这一阶段原先一口气 6 枪（账单页 → 搜邮件 → 标已读 → 读信 → 埋点）：
     // 中间没有一拍，等于把"看账单"这件事在一秒里演完。逐枪之间隔 0.5–2 秒。
-    waitGap(deps);
+    await waitGap(deps);
     const b = await callRawText(deps.transport, billMailsSearchRequest(sess, cguid));
     const mid = b.ok ? firstField(b.text, 'mid') : undefined;
     if (!mid) {
-      return itemFailed(deps, st, '账单：邮件列表里取不到 mid');
+      return await itemFailed(deps, st, '账单：邮件列表里取不到 mid');
     }
-    waitGap(deps);
+    await waitGap(deps);
     const c = await callRawText(deps.transport, markMailReadRequest(sess, cguid, mid));
-    waitGap(deps);
+    await waitGap(deps);
     const d = await callRawText(deps.transport, readMessageRequest(sess, cguid, mid));
     const mq: boolean[] = [];
-    waitGap(deps);
+    await waitGap(deps);
     for (const [actionType, clientType, channel] of [
       ['1003', '2', ''],
       ['1003', '2', ''],
@@ -1632,9 +1632,9 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       );
       mq.push(r.ok);
     }
-    waitGap(deps);
+    await waitGap(deps);
     const e = await callRawText(deps.transport, logBehaviorActionRequest(sess, 111631, 261, cguid, '110542_6'));
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       ok: true,
       note: `账单 #${st.itemId}（页 ${a.ok ? 'ok' : '失败'}；mid 已取；标读 ${c.ok ? 'ok' : '失败'}；读信 ${d.ok ? 'ok' : '失败'}；MQ ${mq.filter(Boolean).length}/3；像素 ${e.ok ? 'ok' : '失败'}）。${out.note}`,
@@ -1664,7 +1664,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
     const res = await callRawText(deps.transport, mailSearchRequest(sess, st.data?.cguid ?? newCguid()));
     const mid = res.ok ? firstField(res.text, 'mid') : undefined;
     if (!mid) {
-      return itemFailed(deps, st, `邮件列表里取不到 mid：${res.error ?? '响应里没有 mid'}`);
+      return await itemFailed(deps, st, `邮件列表里取不到 mid：${res.error ?? '响应里没有 mid'}`);
     }
     save(deps, { ...st, phase: 'mailBackup', data: { ...(st.data ?? {}), mid }, day: today(deps) });
     return { ok: true, note: `找到邮件 mid（${mid.length} 字符）` };
@@ -1677,7 +1677,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
       mailBackupRequest(sess, st.data?.cguid ?? newCguid(), st.data?.mid ?? '', st.data?.directoryId ?? ''),
     );
     const code = res.ok ? mailCode(res.text) : { ok: false, code: '', summary: res.error ?? '未知失败' };
-    const out = advance(deps, doneState(deps, st));
+    const out = await advance(deps, doneState(deps, st));
     return {
       ok: true,
       note: code.ok
@@ -1689,12 +1689,12 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   // ③ 收尾
   if (!st.fileId) {
     // 注意：**不许发空 fileIds** ⇒ 换下一条
-    const out = advance(deps, st);
+    const out = await advance(deps, st);
     return { ok: true, note: `这条没有要收尾的文件 —— 不发这次空请求。${out.note}` };
   }
   if (st.fileOwned === false) {
     // 撞上用户已有文件：只做动作，绝不删。
-    const out = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
+    const out = await advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
     return { ok: true, note: `这条的文件不是本插件生成的 ⇒ 不删。${out.note}` };
   }
   const fileId = st.fileId;
@@ -1705,7 +1705,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   if (!parsed.ok) {
     // 登记表里还留着：链尾那一枪会再试，跨天也不会丢。
     // 注意：收尾失败**不拖垮整趟**（参考实现里它只是这一条的 problem）。
-    const out0 = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
+    const out0 = await advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
     return { ok: true, note: `收尾 #${st.itemId} 被拒（${parsed.why}）—— 文件留着，链尾再清。${out0.note}` };
   }
   unregisterOwnedFile(deps, fileId);
@@ -1723,7 +1723,7 @@ export async function runAppTaskStep(deps: TaskDeps): Promise<TaskOutcome> {
   }
   // 注意：收尾也要把这一条记成"动过了"：`fileId` 那支以前只清 id 不记 clicked，
   // 于是不打卡的 runner（`currstep != 0`）收完尾又被挑回来 —— 1014 那次 60 步死循环。
-  const out = advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
+  const out = await advance(deps, doneState(deps, { ...st, fileId: undefined, fileOwned: undefined }));
   return { ok: true, note: `收尾 #${st.itemId}：文件已移进回收站。${out.note}` };
 }
 

@@ -9,9 +9,10 @@ import { readFileSync } from 'node:fs';
 
 import { runDaily } from '../src/mcloud/dailyRun.ts';
 import { setTokenPkEnabled } from '../src/mcloud/tokenPkState.ts';
-import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
+import { jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { setTestAuth } from './helpers.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
@@ -40,14 +41,15 @@ test('日常顺序：算力大作战在红包派对之后、领取类之前', as
 });
 
 function depsFor(tokenPkOn: boolean): { deps: TaskDeps; sent: BuiltRequest[] } {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
-  store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
+  store.setState(jwtKey(store), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   setTokenPkEnabled(store, tokenPkOn, NOW);
   const sent: BuiltRequest[] = [];
   // 全回「未登录」：不是要跑成，而是让整趟快速走到尾部；只关心 tokenpk 发没发
@@ -86,4 +88,15 @@ test('开着：日常真的会去拉 task/list（其余步骤照旧失败也不�
   assert.ok(list !== undefined);
   assert.equal(list.headers.activityid, 'National_TokenPK');
   assert.match(String(list.headers.jwttoken ?? ''), /JWT/);
+});
+
+test('⚠ 两页换票之间要留间隔 —— 换 SSO 那一步对两页是同一个口、同一份凭据', async () => {
+  // 现场：`sign-in` 与 `play-ai` 背靠背换 SSO，上游回 `{code:401, msg:"重复请求"}`。
+  // 避免的正确姿势是**错开**，不是等失败了再补救。
+  const src = readFileSync('src/mcloud/dailyRun.ts', 'utf8');
+  assert.ok(/export const TICKET_GAP_MS = [0-9_]+/.test(src), '要有间隔常量');
+  // `waitMs` 现在是 async（真 sleep，不再忙等占事件循环），断言接受 `await`。
+  assert.ok(/if \(exchangedOne\) await waitMs\(deps, TICKET_GAP_MS\)/.test(src), '第二页之前要等一等');
+  // 只有真发过换票请求才算"刚换过"
+  assert.ok(/exchangedOne = true/.test(src), '发过才置位');
 });

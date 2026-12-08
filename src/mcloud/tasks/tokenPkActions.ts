@@ -229,7 +229,7 @@ async function stepAiToolsPoll(
     // 验证两次 `stepAction` 之间只隔几十毫秒 —— 不主动等的话 12 次轮询两秒就打完了，
     // 算法那边还在 status=2，一路空转到放弃。
     advance(a, 'aitools-poll', { aiPolls: String(polls + 1) });
-    waitMs(deps, AITOOLS_POLL_MS);
+    await waitMs(deps, AITOOLS_POLL_MS);
     return more(`「${a.name}」还在生成（status=${st.status}）—— 等下一轮`);
   }
   // 交叉核对：`algorithmCode` 应该等于那件任务的 taskId，不等说明挑错了活儿。
@@ -438,7 +438,7 @@ export async function stepAction(deps: TaskDeps, s: PkSession, a: PkAttempt): Pr
 
   if (a.step === 'note-wait') {
     // 参照实现 sleep 2 秒再删；测试里 `settleMs:0` 直接跳过
-    waitMs(deps, deps.settleMs ?? 2000);
+    await waitMs(deps, deps.settleMs ?? 2000);
     advance(a, 'note-delete');
     return more('等好了');
   }
