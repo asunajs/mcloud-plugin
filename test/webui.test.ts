@@ -1380,12 +1380,15 @@ test('⚠ 直播：口令只收**一次**（一个账号听到，所有账号都
   assert.ok(/return (?:await )?drawOnce\(ctx, deps, startedMs, manual \? manualCodes : null\);/.test(live), '每个账号都领（手动只领贴的那条）');
   // 听窗口不能再按账号摊预算
   assert.ok(!/runLive\(deps, startedMs\)/.test(live), '不再有"每账号跑一遍"');
-  // 截止按**整趟**算，但要给后面的**领取**留出按账号数预留的余量（F-145：
-  // 固定 20 秒是单账号时代的数，多账号时领取被面板腰斩）。
+  // 截止按**整趟**算，**不按账号数扣减**：原来那套"25 秒/号 + 10 秒底"的预留
+  // 会把听弹幕本身截短 —— 预算一紧 `Math.max(0, 预算 − 预留)` 落到 0，
+  // 循环一次都不进，日志写成「听了 0 拍」，看着像压根没去听。
+  // 听多久由用户设的 `listen_seconds` 决定，别在"听"这一步替"领"做减法。
   assert.ok(
-    /const drawReserveMs =[\s\S]{0,200}ctx\.budgetMs - drawReserveMs/.test(live),
-    '截止按整趟算（扣除按账号数预留的领取余量）',
+    /const listenDeadline = runStartMs \+ loadListenSeconds\(deps\.store\) \* 1000/.test(live),
+    '截止 = 开始 + 用户设的听时长',
   );
+  assert.ok(!/drawReserveMs/.test(live), '不再按账号数扣减听窗口');
   // 获取口令阶段的日志不挂在某个账号名下
   assert.ok(/logBoth\(store, 'start', '口令', at\)/.test(live), '收口令要单独一段');
   // 注意：直播要同时刷新「自动定时」（下一场 + 1 小时）。丢了调用点不会报错，

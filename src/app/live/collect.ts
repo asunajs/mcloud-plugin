@@ -12,7 +12,7 @@ import { maskCode, traceStep } from '../../mcloud/liveTrace.ts';
 import { logBoth } from '../../mcloud/log.ts';
 import { labelOf, resolveTaskAccounts } from '../../mcloud/taskAccounts.ts';
 import type { RunStep } from '../../mcloud/runLog.ts';
-import { rawStoreOf } from '../../store/scoped.ts';
+import { rawStoreOf } from '../../store/scope.ts';
 import type { TaskDeps, TaskOutcome } from '../../mcloud/tasks/base.ts';
 import { readGateReading, runLiveGate } from '../../mcloud/tasks/liveGateTask.ts';
 import { clearListenCooldown, loadListenSeconds, runLiveListen } from '../../mcloud/tasks/liveListen.ts';
@@ -244,16 +244,13 @@ export async function collectOnce(
   /** 本次运行已经拿去验过的口令（同一个口令不重复验：重复领只会回 200112）。 */
   const verified = new Set<string>();
   const ld = listenDeps(ctx, deps);
-  // 听满用户设的窗口，但给后面的**领取**留足余量。
-  // 注意：领取按账号**串行**（每号一条 9+N 步的链，步间还有随机间隔 ≈ 15~25 秒）——
-  // 以前固定留 20 秒是"单账号"时代的数：3 个号时第二个还没领完，
-  // 面板就把整个 handler 掐了，后面账号的运行记录都来不及写（F-145）。
-  // 现在按账号数预留（25 秒/号 + 10 秒底），预算太小就少听 —— 听是锦上添花，
-  // 领是这趟的目的。
-  const drawReserveMs =
-    10_000 + resolveTaskAccounts(rawStoreOf(ctx.store), '直播', 'auto').length * 25_000;
-  const listenDeadline =
-    runStartMs + Math.min(loadListenSeconds(deps.store) * 1000, Math.max(0, ctx.budgetMs - drawReserveMs));
+  // 听满用户设的窗口。**不按账号数扣减**：
+  // 原来那套"25 秒/号 + 10 秒底"的预留，本意是给后面的领取留时间，代价却是
+  // 把听弹幕本身截短 —— 预算一紧张，`Math.max(0, 预算 − 预留)` 直接落到 0，
+  // 循环一次都不进，日志写成「听了 0 拍」，看起来像"压根没去听"。
+  // 窗口该多长是用户设的（`listen_seconds`），预算够不够由面板那条任务自己管，
+  // 不该在"听"这一步替"领"做减法。
+  const listenDeadline = runStartMs + loadListenSeconds(deps.store) * 1000;
   while (Date.now() < listenDeadline) {
     // 注意：这里**不能**用 `step()`：它每拍都往 `steps` 里塞一条，30 拍就是 30 行
     // 「听弹幕：正在听…」——用户看到的是刷屏，不是进度。只在收尾时落一条。
