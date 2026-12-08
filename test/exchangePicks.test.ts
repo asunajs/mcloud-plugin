@@ -49,7 +49,9 @@ test('⚠ 下拉与「奖品清单」那张表读**同一份**缓存（`picks`�
   // 原来表格读的是 `e.reading.prizes` —— 而那个读数里**根本没有 `prizes` 这一格**
   // （`readExchangeList` 回的是摘要，可兑的那部分键叫 `ok`）⇒ 表格恒空、
   // 界面永远说"还没有清单读数"，而目标只能手打。这条就是钉住那个死形状。
-  assert.ok(/exPicks = \(e\.picks && e\.picks\.items\) \|\| \[\];/.test(js), '下拉与表都要吃 `picks`');
+  // 现在以**这一页自己**读到的那份为准（`exPicksNow`），`/readings` 那份只当初始值：
+  // 清单缓存写在账号自己的袋里，`/readings` 不分账号时拿不到（实测 57 vs 0）。
+  assert.ok(/exPicks = \(exPicksNow && exPicksNow\.items\) \|\| \[\];/.test(js), '下拉与表都要吃 `picks`');
   assert.ok(!/e\.reading\.prizes/.test(jsCode), '`reading.prizes` 不许回来（那个键不存在）');
   assert.ok(!/p\.stock/.test(jsCode), '`stock` 也不许回来（上游没这个字段）');
   // 表格列里有"编号" —— 名字撞车时（会员1天/会员3天）那是唯一分得开的东西

@@ -1135,6 +1135,14 @@ function exIsSub(p) {
 
 /** 清单缓存：表格 / 关注 / 定时弹窗共用一份。 */
 let exPicks = [];
+/** 这一页**自己**读到的那份清单（`POST /exchange/picks` 的返回）。
+ *
+ * 为什么不直接用 `/readings` 带回的 `exchange.picks`：那份是**不分账号**取的（`deps.store`），
+ * 而清单缓存写在**账号自己的袋里**（`exchangeList::savePickCache`）—— 不点名账号时永远是空的。
+ * 实测：`POST /exchange/picks?account=A` 有 57 件，`GET /readings`（不带 account）0 件，
+ * `GET /readings?account=A` 57 件。所以以本地这份为准，`/readings` 那份只当初始值。
+ */
+let exPicksNow = null;
 
 function exFindPick(name, id) {
   return exPicks.find((p) => (id !== undefined && p.id === id) || p.name === name);
@@ -1709,7 +1717,9 @@ function renderExchange(e) {
   }
 
   // 清单表读**缓存**（`picks`，全量、按天作废），不是摘要读数。
-  exPicks = (e.picks && e.picks.items) || [];
+  // 本地那份优先（见 `exPicksNow` 的注释）；还没有时才用 `/readings` 带回的。
+  if (exPicksNow === null && e.picks && Array.isArray(e.picks.items)) exPicksNow = e.picks;
+  exPicks = (exPicksNow && exPicksNow.items) || [];
   const can = exPicks.filter((p) => p.verdict === 'ok').length;
   // 注意：不报"哪天那份"：缓存**只有今天那份**能读回来（过期即清），
   // 所以这一格恒等于"今天"，写上只会有两个坏处 —— 多一串日期要读，
@@ -1777,6 +1787,10 @@ async function refreshPicks() {
     await ensureH5Session(true);
     r = await apiOn('exchange', '/exchange/picks', { method: 'POST', write: true });
   }
+  // 成功就把这份清单记在本地：`act()` 之后还会 `load()` 一次 `/readings`，
+  // 那趟不分账号、拿不到这份，会把表格清空（2026-12-07 现场：toast 说 57 件，
+  // 表格却写「还没有清单」）。
+  if (r && r.picks) exPicksNow = r.picks;
   return r;
 }
 
@@ -1791,7 +1805,7 @@ function autoFetchPicksOnce() {
   const e = (last && last.exchange) || {};
   const cur = ((last && last.account && last.account.accounts) || []).find((a) => a.current);
   const jwtExpired = !!(cur && cur.jwtExpired);
-  const have = ((e.picks && e.picks.items) || []).length > 0;
+  const have = ((exPicksNow && exPicksNow.items) || (e.picks && e.picks.items) || []).length > 0;
   // 有今天的缓存、且两小时那张票还没过期 ⇒ 一个字都不发。
   // 票过期则**自动续票并重读**（mcloud 的 H5Client 语义：票过期无感，不是让用户点）。
   if (have && !jwtExpired) return;
@@ -2471,6 +2485,8 @@ $('beans-list').addEventListener('click', (ev) => {
 let prizesNow = null;
 /** 当前看的账号（'' = 还没选，第一趟交给后端用当前账号）。 */
 let prizesAccountId = '';
+/** 补读只用一次：见 `loadPrizes` 里那段（否则 `noAccount` 会来回打转）。 */
+let prizeAccountRetried = false;
 /** 取数序号：切账号时上一趟可能回来得更晚，不许它盖掉新的。 */
 let prizeFetchSeq = 0;
 /** 弹窗里正在领的那一件。 */
@@ -2786,6 +2802,16 @@ async function loadPrizes(force = false, btn = null) {
   if (seq !== prizeFetchSeq) return r;
   prizesNow = r;
   if (r.account && r.account.id) prizesAccountId = r.account.id;
+  // 第一次进这一页时 `prizesAccountId` 还是空的 ⇒ 这一趟没点名账号，服务端只回候选列表
+  // （`noAccount: true`）。用刚拿到的候选定下**这一页**的号，再读一遍；只补一次，避免打转。
+  if (r.noAccount === true && !prizeAccountRetried) {
+    const cand = (r.accounts || []).find((x) => x && x.id && x.disabled !== true);
+    if (cand) {
+      prizeAccountRetried = true;
+      prizesAccountId = String(cand.id);
+      return await loadPrizes(force, btn);
+    }
+  }
   paintPrizeAll();
   if (target) {
     target.disabled = false;
@@ -2823,6 +2849,10 @@ let prizesAutoFetched = false;
 let gateProbed = false;
 async function autoProbeGateOnce() {
   if (gateProbed) return;
+  // 这一页自己没勾账号就**不探**：探状态必须点名一个号（服务端 `reqAccount`），
+  // 没勾就发等于让接口回 400，然后在界面上弹一条假故障（2026-12-07 现场：
+  // 「没探到直播状态：需要账号 id」）。
+  if (pageAcct('live') === '') return;
   gateProbed = true;
   try {
     let last = null;
