@@ -8,9 +8,10 @@ import { loadPushConfig, savePushBindings, savePushConfig, savePushRules } from 
 import type { PushRule } from '../../../mcloud/pushConfig.ts';
 import { json, parseJson } from '../support.ts';
 import type { RouteDeps, RouteEntry } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 
 /** push 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
-export function pushRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
+export function pushRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   void verify;
   return [
 {

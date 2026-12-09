@@ -19,7 +19,7 @@ import {
 import { MATRIX_MARKETS, matrixKey, parseMatrixItem } from '../src/mcloud/tasks/appTaskMatrix.ts';
 import { pendingItems } from '../src/mcloud/tasks/appTask.ts';
 import { parseSignInEnvelope } from '../src/mcloud/envelope.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
@@ -45,8 +45,8 @@ const RAW_CLAIM_ROW = {
 };
 
 /** 造一份**已经解析过**的矩阵读数（跟 runAppTaskMatrix 落盘的形状一致）。 */
-function storeWith(items: unknown[]): ReturnType<typeof memStore> {
-  const store = memStore();
+function storeWith(items: unknown[]): ReturnType<typeof memAccountStore> {
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: 'c=1', jwt: 'J', savedAt: NOW }), NOW);
   store.setState(
@@ -57,7 +57,7 @@ function storeWith(items: unknown[]): ReturnType<typeof memStore> {
   return store;
 }
 
-function mkDeps(store: ReturnType<typeof memStore>, reply: (req: BuiltRequest) => { status: number; body: string }) {
+function mkDeps(store: ReturnType<typeof memAccountStore>, reply: (req: BuiltRequest) => { status: number; body: string }) {
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {
     sent.push(req);
@@ -78,7 +78,7 @@ function mkDeps(store: ReturnType<typeof memStore>, reply: (req: BuiltRequest) =
 
 /** 造一个会回答 taskListV3 的 transport：`after` 决定"领完之后"读到的那一行长什么样。 */
 function mkDepsWithMatrix(
-  store: ReturnType<typeof memStore>,
+  store: ReturnType<typeof memAccountStore>,
   opts: { click: { status: number; body: string }; after: 'claimed' | 'still' | 'missing' },
 ) {
   const sent: BuiltRequest[] = [];

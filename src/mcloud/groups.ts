@@ -54,6 +54,7 @@
 
 
 import type { Store } from '../store/types.ts';
+import type { AccountStore } from '../store/scope.ts';
 
 /** 副作用等级。顺序即"从安全到危险"，界面按它排序/配色。 */
 export type Risk = 'none' | 'ledger' | 'write-cloud' | 'irreversible' | 'spend';
@@ -316,7 +317,7 @@ export interface GroupRow extends GroupMeta {
  * 里有），界面需要就自己 join。插件只说插件自己知道的事 —— 状态表里的失败原因、
  * runs 表里的最近记录。
  */
-export function groupView(store: Store): { groups: GroupRow[]; totals: Record<string, number> } {
+export function groupView(store: Store, account: AccountStore | null = null): { groups: GroupRow[]; totals: Record<string, number> } {
   const recent = store.recentRuns(200);
   const byTask = new Map<string, { firedAt: string; ok: boolean; note: string; lateMs: number }[]>();
   for (const r of recent) {
@@ -337,7 +338,7 @@ export function groupView(store: Store): { groups: GroupRow[]; totals: Record<st
   const groups: GroupRow[] = GROUPS.map((g) => {
     const tasks = TASK_META.filter((t) => t.group === g.id).map((t) => ({
       ...t,
-      lastError: store.getState(`mcloud.last_error.${t.name}`) ?? '',
+      lastError: account?.getState(`mcloud.last_error.${t.name}`) ?? '',
       recent: byTask.get(t.name) ?? [],
     }));
     return {

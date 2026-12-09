@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import {
   TRACE_KEY,
   TRACE_MAX,
@@ -15,7 +15,7 @@ import { testDeps } from './helpers.ts';
 const NOW = '2026-11-16T10:30:00.000Z';
 
 test('追踪环：一趟开始时清空，之后一条条按顺序读回来', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   traceStep(store, NOW, 'collect/查开播', '开播了', { ok: true, ms: 120 });
   traceStep(store, NOW, 'account', '小号：都成了', { ok: true });
 
@@ -30,7 +30,7 @@ test('追踪环：一趟开始时清空，之后一条条按顺序读回来', as
 });
 
 test('追踪环：有上限（不能把 state 撑大），旧的先丢', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   traceBegin(store, NOW);
   for (let i = 0; i < TRACE_MAX + 30; i++) traceStep(store, NOW, 'step' + String(i));
   const all = readTrace(store);
@@ -40,7 +40,7 @@ test('追踪环：有上限（不能把 state 撑大），旧的先丢', async (
 });
 
 test('追踪环：坏值当空（别让一个坏 JSON 把任务带崩）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.setState(TRACE_KEY, '{不是数组', NOW);
   assert.deepEqual(readTrace(store), []);
 });
@@ -53,7 +53,7 @@ test('⚠ 口令进环要脱敏（原文留在池里就够，环是快照）', a
 });
 
 test('GET /api/live/trace：把环交出去（界面/curl 直接看）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const routes = mcloudRoutes(testDeps(store));
   const r = routes.find((x) => x.path.endsWith('/api/live/trace'));
   assert.ok(r !== undefined, '缺 /live/trace 这条路由');

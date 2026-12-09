@@ -55,7 +55,7 @@ import {
   xhsWaitMs,
 } from '../src/mcloud/koulingPool.ts';
 import type { ProbeRoom } from '../src/mcloud/koulingPool.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 
 /**
  * 基准时刻：**必须落在直播窗口内**（本机）。
@@ -378,7 +378,7 @@ test('认不出的状态按 **unknown** 收（保守方向：还要再验一次�
 });
 
 test('store 适配层：写进去能读回来', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { pool } = loadPoolFrom(store);
   note(pool, codes(['甲']), 'manual', T0);

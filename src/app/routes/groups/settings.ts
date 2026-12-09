@@ -12,25 +12,33 @@ import { loadGateBase, saveGateBase } from '../../../mcloud/tasks/liveGateTask.t
 import { BASE_VIDEO_IM_WS, loadImBase, loadListenRoom, loadListenSeconds, loadWsBase, loadWsHeartbeat, saveImBase, saveListenRoom, saveTaskListenSeconds, saveWsBase, saveWsHeartbeat } from '../../../mcloud/tasks/liveListen.ts';
 import { DEFAULT_PC_PLATFORM, parsePcPlatform } from '../../../mcloud/login.ts';
 import { STATE_LOGIN_BASE, STATE_LOGIN_PREF } from '../../../mcloud/loginSession.ts';
-import { buildReadings } from '../readings.ts';
-import { json, loginPlatform, readBody } from '../support.ts';
+import { buildGlobalReadings, buildReadings } from '../readings.ts';
+import { json, loginPlatform, optionalAccount, readBody, reqAccount } from '../support.ts';
 import type { RouteDeps, RouteEntry } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 
 /** settings 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
-export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
-  void verify;
+export function settingsRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   return [
 {
       // **七个区块的读数一次给全** —— 界面只调这一个
       path: `${base}/readings`,
       method: 'GET',
-      handler: () => json(200, buildReadings(deps)),
+      handler: (req) => {
+        const pick = optionalAccount(deps, req);
+        if (pick !== null && !pick.ok) return pick.response;
+        return json(200, pick === null ? buildGlobalReadings(deps) : buildReadings(deps, pick.id));
+      },
     },
 
 {
       path: `${base}/session`,
       method: 'GET',
-      handler: () => json(200, sessionStatus(deps.store, deps.now())),
+      handler: (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        return json(200, sessionStatus(pick.one, deps.now()));
+      },
     },
 
 {
@@ -38,11 +46,14 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
       method: 'POST',
       handler: async (req) => {
         const body = readBody(req);
+        const pick = reqAccount(deps, req, body);
+        if (!pick.ok) return pick.response;
+        const one = pick.one;
 
         if (body.clear === true) {
-          deps.store.setState('mcloud.session', '', deps.now());
+          one.setState('mcloud.session', '', deps.now());
           deps.log('会话已清空');
-          return json(200, { cleared: true, status: sessionStatus(deps.store, deps.now()) });
+          return json(200, { cleared: true, status: sessionStatus(one, deps.now()) });
         }
 
         const raw = typeof body.session === 'string' ? body.session : '';
@@ -52,10 +63,10 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         const parsed = parseSessionInput(raw, deps.now());
         if (!parsed.ok) return json(400, { error: parsed.reason });
 
-        importSession(deps.store, parsed.session, deps.now());
+        importSession(one, parsed.session, deps.now());
         // 导入后立刻真验一次：「能不能用」要靠上游回答，不是靠格式对不对
-        const check = await verify();
-        const st = sessionStatus(deps.store, deps.now());
+        const check = await verify(one);
+        const st = sessionStatus(one, deps.now());
         // 日志只出结论与脱敏摘要
         deps.log(`导入会话：${check.note}（cookie ${st.cookie}）`);
         return json(200, { imported: true, verified: check.ok, note: check.note, status: st });
@@ -65,12 +76,14 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
 {
       path: `${base}/session/verify`,
       method: 'POST',
-      handler: async () => {
-        const check = await verify();
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const check = await verify(pick.one);
         return json(200, {
           verified: check.ok,
           note: check.note,
-          status: sessionStatus(deps.store, deps.now()),
+          status: sessionStatus(pick.one, deps.now()),
         });
       },
     },
@@ -80,26 +93,25 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 口令主页地址：同一条路（**完整 URL**，不是源 —— 见 liveRoom.ts 的 loadLiveUrl）
       path: `${base}/config`,
       method: 'GET',
-      handler: () =>
-        json(200, {
+      handler: (req) => {
+        const pick = optionalAccount(deps, req);
+        if (pick !== null && !pick.ok) return pick.response;
+        const one = pick?.one ?? null;
+        return json(200, {
           baseUrl: loadBaseUrl(deps.store) || '(真主机)',
-          liveUrl: loadLiveUrl(deps.store),
           liveUrlDefault: XIAOHONGSHU_KOULING_PROFILE_URL,
-          // 门的两个主机（user-njs / v.cmcc-cs.cn）—— 一个口子，见 liveGateTask.loadGateBase
-          gateBase: loadGateBase(deps.store) || '(真主机)',
-          // 弹幕那条 WS 的主机（videoim.cmcc-cs.cn:20102）—— **另一个口子**：
-          // 它是 `wss://` 且带端口，与上面那两台 http 主机不是同一族（混成一个会写出
-          // "指到 mock 之后协议的 scheme/端口丢了"这种错）。
-          wsBase: loadWsBase(deps.store),
-          // 收到 SockJS 心跳帧 `h` 回什么（空=不回）。默认 `h`。
-          wsHeartbeat: loadWsHeartbeat(deps.store) || '(不回)',
-          // 听哪一间房的**诊断口子**（空 = 按主播昵称选）。见 liveListen.loadListenRoom 的注释。
-          listenRoom: loadListenRoom(deps.store) ?? 0,
-          // 进房间那一台（videoim.cmcc-cs.cn:20103，HTTPS）—— **第三个口子**：
-          // 与上面两台 http 主机、以及带端口的 wss 主机都不是同一个。
-          imBase: loadImBase(deps.store) || '(真主机)',
-          listenSeconds: loadListenSeconds(deps.store),
-        }),
+          // 账号级的口子只在选了账号时给；没选账号就只回全局项。
+          ...(one === null ? {} : {
+            liveUrl: loadLiveUrl(one),
+            gateBase: loadGateBase(one) || '(真主机)',
+            wsBase: loadWsBase(one),
+            wsHeartbeat: loadWsHeartbeat(one) || '(不回)',
+            listenRoom: loadListenRoom(one) ?? 0,
+            imBase: loadImBase(one) || '(真主机)',
+            listenSeconds: loadListenSeconds(one),
+          }),
+        });
+      },
     },
 
 {
@@ -156,6 +168,16 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
       handler: (req) => {
         const body = readBody(req);
         const out: Record<string, string> = {};
+        // 账号级字段：只有传了这些才要求 id；全局字段（baseUrl/loginBase/…）照旧不用选号。
+        const accountKeys = ['liveUrl', 'gateBase', 'wsBase', 'imBase', 'wsHeartbeat', 'listenRoom'];
+        const needsAccount = accountKeys.some((k) => k in body);
+        const pick = needsAccount ? reqAccount(deps, req, body) : null;
+        if (pick !== null && !pick.ok) return pick.response;
+        const one = pick !== null && pick.ok ? pick.one : null;
+        const accountStore = () => {
+          if (one === null) throw new Error('账号级配置需要 account');
+          return one;
+        };
 
         // 注意：只改**传了的**那个字段。
         // 早先这里无条件写 `baseUrl`（没传就当空串），于是"只想改口令主页"会把
@@ -209,7 +231,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
               error: 'liveUrl 要以 http:// 或 https:// 开头（清空 = 用默认主页）',
             });
           }
-          saveLiveUrl(deps.store, v, deps.now());
+          saveLiveUrl(accountStore(), v, deps.now());
           deps.log(v ? `口令主页已改为 ${v}` : '口令主页已恢复为默认（发布方的小红书主页）');
           out.liveUrl = v || XIAOHONGSHU_KOULING_PROFILE_URL;
         }
@@ -237,7 +259,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           if (v && !/^https?:\/\//.test(v)) {
             return json(400, { error: 'gateBase 要以 http:// 或 https:// 开头（清空 = 用真主机）' });
           }
-          saveGateBase(deps.store, v, deps.now());
+          saveGateBase(accountStore(), v, deps.now());
           deps.log(v ? `直播日程的接口基址已改为 ${v}` : '直播日程的接口基址已恢复成真主机');
           out.gateBase = v || '(真主机)';
         }
@@ -249,7 +271,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           if (v && !/^wss?:\/\//.test(v)) {
             return json(400, { error: 'wsBase 要以 ws:// 或 wss:// 开头（清空 = 用真主机）' });
           }
-          saveWsBase(deps.store, v, deps.now());
+          saveWsBase(accountStore(), v, deps.now());
           deps.log(v ? `听弹幕的 WS 主机已改为 ${v}` : '听弹幕的 WS 主机已恢复为真主机');
           out.wsBase = v || BASE_VIDEO_IM_WS;
         }
@@ -259,7 +281,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           if (v && !/^https?:\/\//.test(v)) {
             return json(400, { error: 'imBase 要以 http:// 或 https:// 开头（清空 = 用真主机）' });
           }
-          saveImBase(deps.store, v, deps.now());
+          saveImBase(accountStore(), v, deps.now());
           deps.log(v ? `进房间的主机已改为 ${v}` : '进房间的主机已恢复为真主机');
           out.imBase = v || '(真主机)';
         }
@@ -277,7 +299,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           if (raw !== '' && raw !== 'h') {
             return json(400, { error: 'wsHeartbeat 只能是 "h"（默认）或 "none"（不回）' });
           }
-          saveWsHeartbeat(deps.store, raw, deps.now());
+          saveWsHeartbeat(accountStore(), raw, deps.now());
           deps.log(raw === '' ? '读到 SockJS 心跳帧 h 时**不回**' : '读到 h 时回一帧 h');
           out.wsHeartbeat = raw === '' ? '(不回)' : raw;
         }
@@ -287,7 +309,7 @@ export function settingsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           if (raw !== '' && !/^\d+$/.test(raw)) {
             return json(400, { error: 'listenRoom 要给房间号（纯数字）或空串（= 按主播昵称选）' });
           }
-          saveListenRoom(deps.store, raw, deps.now());
+          saveListenRoom(accountStore(), raw, deps.now());
           deps.log(raw === '' ? '听弹幕：恢复按主播昵称选房' : `听弹幕：诊断口子 —— 只听房间 ${raw}`);
           out.listenRoom = raw === '' ? '0' : raw;
         }

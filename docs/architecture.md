@@ -103,7 +103,7 @@
   已经写进文件的值搬回 state，值不丢）。
 * **哪些键归它**：`src/store/userConfigKeys.ts` 的 `CONFIG_BINDINGS` —— 一张表说了算。
   那些键**不在** `KEY_SCOPE` 里出现，`scopeOf()` 先查绑定表并返回 `'config'`。
-* **调用点不用改**：`scoped()` 的 `getState/setState` 照旧，物理位置由路由层决定。
+* **调用点不用改**：`getState/setState` 照旧；账号由 `accountStore(base, id)` 在构造时选定，物理位置由路由层决定。
   裸 store 上写配置键**直接抛错**（`assertNotConfigKey`），避免产生第二份配置。
 * **不必重载插件**：`JsonFile` 按 `mtime+size` 失效缓存 ⇒ 面板保存之后，插件**下一次读**
   就是新值（以前要等面板重载那个插件）。

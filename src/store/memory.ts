@@ -6,7 +6,7 @@
 // 这里刻意**不做** SQL：接口语义（尤其是 `lateStats` 的分位数口径）要和宿主实现一致，
 // 所以两边都按同一份接口文档实现，并由同一批测试断言同样的行为。
 
-import { scoped } from './scoped.ts';
+import { storeHub, type AccountStore, type GlobalStore, type StoreHub } from './scope.ts';
 import type { RunRecord, RunStat, SqlParam, Store, UserConfigPort } from './types.ts';
 import { assertNotConfigKey, getPath, setPath, type ConfigDoc } from './userConfigKeys.ts';
 
@@ -14,7 +14,7 @@ interface Row extends RunRecord {
   id: number;
 }
 
-export function memStore(): Store {
+function makeRaw(): Store {
   // 注意：与生产**同一条路由**（见 scoped.ts 文件头）——不然"测试里对、实际环境里错"。
   const state = new Map<string, string>();
   const runs: Row[] = [];
@@ -33,14 +33,14 @@ export function memStore(): Store {
     snapshot: () => JSON.parse(JSON.stringify(configDoc)) as ConfigDoc,
   };
 
-  return scoped({
+  return {
     ensureSchema: () => {},
     userConfig,
 
     getState: (key) => state.get(key) ?? null,
 
     setState: (key, value) => {
-      // 注意：用户设置**不属于 state**（见 `userConfigKeys.ts`）：它要走 `scoped()` 的
+      // 注意：用户设置**不属于 state**（见 `userConfigKeys.ts`）：它要走 `accountStore()/globalStore()` 的
       // 路由才能落到配置文件。裸 store 上写这些键 = 又造出第二个家 ⇒ 直接报错。
       assertNotConfigKey(key);
       state.set(key, value);
@@ -96,5 +96,21 @@ export function memStore(): Store {
           ok: r.ok ? 1 : 0,
           note: (r.note ?? null) as SqlParam,
         })),
-  });
+  };
 }
+
+/** 一份全新的内存后端（裸 store）。 */
+export function memHub(): StoreHub {
+  return storeHub(makeRaw());
+}
+
+/** 全局作用域 store：账号键会抛。 */
+export function memGlobalStore(): GlobalStore {
+  return memHub().global;
+}
+
+/** 指定账号的 store（独立后端）。需要共享后端时用 `memHub().account(id)`。 */
+export function memAccountStore(accountId: string): AccountStore {
+  return memHub().account(accountId);
+}
+

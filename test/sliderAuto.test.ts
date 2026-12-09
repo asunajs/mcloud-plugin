@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { testDeps } from './helpers.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { decryptWithDynamicIv } from '../src/crypto/aes.ts';
 import { utf8 } from '../src/crypto/bytes.ts';
 import {
@@ -119,7 +119,7 @@ function gatedTransport(opts: {
 }
 
 test('⚠ PC：一次点击就把滑块过了（自动取题 → 解坐标 → 带答案重发）', async () => {
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   const rs = mcloudRoutes(testDeps(store, { transport: gatedTransport({ seen, blocked: 1 }), now: NOW }));
   await post(rs, '/login/sms/start', { phone: '13800013800', pcPlatform: 'win' });
@@ -138,7 +138,7 @@ test('⚠ PC：一次点击就把滑块过了（自动取题 → 解坐标 → �
 });
 
 test('⚠ 手机端：同样一次点击过完（答案走 `puzzleVerfycodeEncrypt`）', async () => {
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   const rs = mcloudRoutes(testDeps(store, { transport: gatedTransport({ seen, blocked: 1 }), now: NOW }));
   await post(rs, '/login/app/start', { phone: '13800013800' });
@@ -154,7 +154,7 @@ test('⚠ 手机端：同样一次点击过完（答案走 `puzzleVerfycodeEncry
 });
 
 test('⚠ 一直拦：两轮之后**放弃并说人话**（不许假装成功、也不许无限重试）', async () => {
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   // 全部拦下（blocked 设很大）
   const rs = mcloudRoutes(
@@ -170,7 +170,7 @@ test('⚠ 一直拦：两轮之后**放弃并说人话**（不许假装成功、
 });
 
 test('⚠ 旧题作废（200059553）⇒ 换**新**题，不是拿旧答案再试', async () => {
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   // 第一次带答案的那发回 200059553（旧挑战作废）
   const rs = mcloudRoutes(

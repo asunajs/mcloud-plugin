@@ -19,14 +19,14 @@ import {
 import { runSign } from '../src/mcloud/tasks/sign.ts';
 import { runTask } from '../src/mcloud/tasks/base.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 
 const NOW = '2026-10-13T01:00:00.000Z';
 const SESSION = { cookie: 'c=1', jwt: 'J', deviceId: 'dev-1', savedAt: NOW };
 
 function seeded() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
   return store;
@@ -122,7 +122,7 @@ test('sign：有设备号才发 isdeviceid 与 deviceId（且要走到"提交"�
   assert.equal(submit.headers['isdeviceid'], 'true');
 
   // 没有设备号：只带 client=app，不发 isdeviceid
-  const store2 = memStore();
+  const store2 = memAccountStore('test');
   store2.ensureSchema();
   store2.setState(SESSION_KEY, JSON.stringify({ cookie: 'c=1', savedAt: NOW }), NOW);
   const sent2: { url: string; headers: Record<string, string> }[] = [];
@@ -184,7 +184,7 @@ test('底座：失败原因落盘，成功时清掉；没有会话不发请求',
   assert.equal(okOut.ok, true);
   assert.equal(store.getState('mcloud.last_error.prizes'), '', '成功后要清掉上次的失败');
 
-  const empty = memStore();
+  const empty = memAccountStore('test');
   empty.ensureSchema();
   let n = 0;
   const out2 = await runPrizes({

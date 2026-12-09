@@ -24,8 +24,8 @@ import {
 } from '../src/mcloud/tasks/taskExpansion.ts';
 import { STATE_UPLOAD } from '../src/mcloud/tasks/upload.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { upsertAccount } from '../src/mcloud/accounts.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
@@ -45,7 +45,7 @@ interface MkOpts {
 }
 
 function mkDeps(routes: Record<string, RouteBody>, opts: MkOpts = {}) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'J', savedAt: NOW }), NOW);
   const sent: BuiltRequest[] = [];
@@ -276,13 +276,13 @@ test('⚠ 任务隔离：App 任务的上传格是 done，也不许当成"任务
 });
 
 test('⚠ 账号隔离：A 的完成标记不挡 B，B 也读不到 A 的槽位', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'J', savedAt: NOW }), NOW);
   const a = upsertAccount(store, `Basic ${Buffer.from('mobile:13800013800:t').toString('base64')}`, NOW, 'A').account;
   const b = upsertAccount(store, `Basic ${Buffer.from('mobile:19900000000:t').toString('base64')}`, NOW, 'B').account;
-  const oneA = scoped(rawStoreOf(store), a.id);
-  const oneB = scoped(rawStoreOf(store), b.id);
+  const oneA = accountStore(rawStoreOf(store), a.id);
+  const oneB = accountStore(rawStoreOf(store), b.id);
   const day = NOW.slice(0, 10);
   oneA.setState(STATE_EXPAND, JSON.stringify({ step: 'done', day, backupOn: true }), NOW);
   oneA.setState(STATE_UPLOAD_EXPANSION, JSON.stringify({ step: 'done', name: 'a.bin' }), NOW);

@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 import {
@@ -21,7 +21,7 @@ import {
 const NOW = '2026-10-23T04:00:00.000Z';
 
 function mkDeps(body = JSON.stringify({ code: '0000', success: true }), status = 200) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {

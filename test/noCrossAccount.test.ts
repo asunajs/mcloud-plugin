@@ -17,8 +17,8 @@ import {
   bindAccountCredentials,
 } from '../src/mcloud/cloudUpload.ts';
 import { transportForAccount, transportForStore } from '../src/mcloud/accountRuntime.ts';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memHub } from '../src/store/memory.ts';
+import { accountStore, globalStore, rawStoreOf, type StoreHub } from '../src/store/scope.ts';
 import { upsertAccount } from '../src/mcloud/accounts.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { Transport } from '../src/mcloud/client.ts';
@@ -75,23 +75,22 @@ test('不是凭据域名就不注入（预签名 URL 那条）', () => {
   assert.deepEqual(authorizeRequest(s3, AUTH_A).headers, {}, '其他主机不得携带该账号的票');
 });
 
-function twoAccounts(): { base: ReturnType<typeof memStore>; a: string; b: string } {
-  const base = memStore();
-  base.ensureSchema();
-  const a = upsertAccount(base, AUTH_A, NOW, '13800013800');
-  const b = upsertAccount(base, AUTH_B, NOW, '19900000000');
-  return { base, a: a.account.id, b: b.account.id };
+function twoAccounts(): { hub: StoreHub; a: string; b: string } {
+  const hub = memHub();
+  const a = upsertAccount(hub.global, AUTH_A, NOW, '13800013800');
+  const b = upsertAccount(hub.global, AUTH_B, NOW, '19900000000');
+  return { hub, a: a.account.id, b: b.account.id };
 }
 
 test('⚠⚠ `transportForAccount` 发出去的请求**只带这个号的凭据**（换号就换票）', async () => {
-  const { base, a, b } = twoAccounts();
+  const { hub, a, b } = twoAccounts();
   const sentA: BuiltRequest[] = [];
   const sentB: BuiltRequest[] = [];
   const innerA: Transport = async (r) => { sentA.push(r); return { status: 200, headers: {}, body: '{}' }; };
   const innerB: Transport = async (r) => { sentB.push(r); return { status: 200, headers: {}, body: '{}' }; };
 
-  await transportForAccount(base, a, innerA)(req({ jwttoken: 'JWT-STALE-FROM-OTHER' }));
-  await transportForAccount(base, b, innerB)(req({ jwttoken: 'JWT-STALE-FROM-OTHER' }));
+  await transportForAccount(hub, a, innerA)(req({ jwttoken: 'JWT-STALE-FROM-OTHER' }));
+  await transportForAccount(hub, b, innerB)(req({ jwttoken: 'JWT-STALE-FROM-OTHER' }));
 
   assert.equal(sentA[0]?.headers['Authorization'], AUTH_A);
   assert.equal(sentB[0]?.headers['Authorization'], AUTH_B);
@@ -101,20 +100,20 @@ test('⚠⚠ `transportForAccount` 发出去的请求**只带这个号的凭据*
   assert.notEqual(sentA[0]?.headers['jwttoken'], 'JWT-STALE-FROM-OTHER');
 });
 
-test('⚠ `transportForStore` 在**没绑账号**的 store 上直接抛错（不许拿它发按账号的请求）', () => {
-  const { base } = twoAccounts();
-  const raw = rawStoreOf(base);
+test('⚠ `transportForStore` 只接受 accountStore；global store 不能发按账号的请求', () => {
+  const { hub } = twoAccounts();
+  const g = globalStore(rawStoreOf(hub.global));
   assert.throws(
-    () => transportForStore(base, raw, (async () => ({ status: 200, headers: {}, body: '{}' })) as Transport),
-    /串号/,
-    '没 scoped 就拿它发请求，等于用当前账号的身份去读别人的账',
+    () => transportForStore(g as never, (async () => ({ status: 200, headers: {}, body: '{}' })) as Transport),
+    /串号|没有绑定账号/,
+    'global store 没有账号身份，不能拿它发请求',
   );
 });
 
-test('`transportForStore` 在 scoped 过的 store 上按那个账号注入', async () => {
-  const { base, b } = twoAccounts();
+test('`transportForStore` 在 accountStore 上按那个账号注入', async () => {
+  const { hub, b } = twoAccounts();
   const sent: BuiltRequest[] = [];
   const inner: Transport = async (r) => { sent.push(r); return { status: 200, headers: {}, body: '{}' }; };
-  await transportForStore(base, scoped(rawStoreOf(base), b), inner)(req());
+  await transportForStore(hub.account(b), inner)(req());
   assert.equal(sent[0]?.headers['Authorization'], AUTH_B);
 });

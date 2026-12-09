@@ -19,7 +19,7 @@ import {
   summarize,
 } from '../src/mcloud/tasks/appTaskMatrix.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
@@ -27,7 +27,7 @@ const NOW = '2026-10-13T08:05:00.000Z';
 const SESSION = { cookie: 'c=1', jwt: 'J', deviceId: 'dev-1', savedAt: NOW };
 
 function seeded() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
   return store;
@@ -196,7 +196,7 @@ test('凭据过期：**不发** taskListV3（否则把读数盖成全零的"游�
   // 故障现场：过期会话下 taskListV3 回 `{"code":0,…20 条全 WAIT}`，
   // 三个号读出来**一模一样** —— 那是游客清单，不是各自的数据。
   const expired = `${btoa(JSON.stringify({ alg: 'HS256' }))}.${btoa(JSON.stringify({ exp: 1700000000 }))}.sig`;
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: expired, savedAt: NOW }), NOW);
   const sent: string[] = [];

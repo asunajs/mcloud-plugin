@@ -13,15 +13,15 @@ import { drain } from '../../src/drain.ts';
 import { runLiveDraw, loadDrawState, STATE_DRAW } from '../../src/mcloud/tasks/liveDraw.ts';
 import { STATE_CODES } from '../../src/mcloud/tasks/liveRoom.ts';
 import { SESSION_KEY } from '../../src/store/types.ts';
-import { memStore } from '../../src/store/memory.ts';
+import { memAccountStore } from '../../src/store/memory.ts';
 import type { TaskDeps } from '../../src/mcloud/tasks/base.ts';
 
 const NOW = '2026-11-16T03:59:13.000Z';
 const LATER = '2026-11-16T03:59:48.000Z';
 const SESSION = { cookie: 'c=1', jwt: 'JWT-1', deviceId: 'dev-1', savedAt: NOW };
 
-function seeded(codes: string[]): ReturnType<typeof memStore> {
-  const store = memStore();
+function seeded(codes: string[]): ReturnType<typeof memAccountStore> {
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
   store.setState(
@@ -33,7 +33,7 @@ function seeded(codes: string[]): ReturnType<typeof memStore> {
 }
 
 function depsOf(
-  store: ReturnType<typeof memStore>,
+  store: ReturnType<typeof memAccountStore>,
   transport: unknown,
   nowIso = NOW,
 ): TaskDeps {

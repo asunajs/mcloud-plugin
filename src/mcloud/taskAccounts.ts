@@ -234,6 +234,19 @@ export function labelOf(store: ReadableState, acctId: string): string {
 }
 
 /**
+ * 「共享资源」归哪个账号：
+ * · 先取这条任务 auto 选择里的第一个启用账号；
+ * · 一条都没选/都停用 ⇒ 退到账号表里第一个启用账号；
+ * · 一个启用账号都没有 ⇒ `undefined`。
+ * 只有任务层与 `/readings` 的提示用它；路由层不拿它替用户选号。
+ */
+export function resourceAccountId(store: ReadableState, task: string): string | undefined {
+  const picked = resolveTaskAccounts(store, task, 'auto');
+  if (picked.length > 0) return picked[0];
+  return loadAccounts(store as never).find((a) => a.disabled !== true)?.id;
+}
+
+/**
  * 日志前缀用的短名：昵称原样；纯 11 位手机号只留前 3 后 4。
  * 已经是 `138****3800` 这种形状的不再二次处理。
  */

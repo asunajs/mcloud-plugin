@@ -16,7 +16,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { saveSession } from '../src/store/types.ts';
 import type { Store } from '../src/store/types.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
@@ -30,7 +30,7 @@ import {
 const NOW = '2026-10-19T01:00:00.000Z';
 
 function storeWithQueue(items: unknown[]): Store {
-  const store = memStore();
+  const store = memAccountStore('test');
   saveSession(store, { cookie: 'a=b', deviceId: 'B'.padEnd(89, 'x'), savedAt: NOW }, NOW);
   store.setState(STATE_QUEUE, JSON.stringify(items), NOW);
   return store;

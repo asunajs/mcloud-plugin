@@ -59,7 +59,7 @@ export async function runLive(ctx: LiveCtx, p: TaskPayload): Promise<void> {
     // 第一段（获取口令）要求停止领取时，后面的账号**一个请求都不发**：
     // 否则没开播也会每个号打一次「领小红花没开」，再给每个号印一句「都成了」。
     let stopAll = false;
-    const runs = await forEachTaskAccount(store, '直播', p, transport, async (deps, _acct, index) => {
+    const runs = await forEachTaskAccount(ctx.hub, '直播', p, transport, async (deps, _acct, index) => {
       // ⓪ 每趟先算一次「下一场几点醒」（**零上游请求**，只读池里那份日程）。
       //
       // 注意：手动、自动两条路**都要**算：它决定的是「下次什么时候自己去看」，

@@ -12,7 +12,7 @@
 // 这不是「多写一个测试」，是那条约定**唯一的执行点** —— 消费方在插件仓库外面。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { STATE_ACCOUNTS, scopeOf } from '../src/store/keys.ts';
 import { saveAccounts, loadAccounts, upsertAccount } from '../src/mcloud/accounts.ts';
 
@@ -25,7 +25,7 @@ test('契约：账号表键名与作用域（跨插件只读）', async () => {
 });
 
 test('契约：账号表是数组，元素字段够消费方用', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   upsertAccount(store, AUTH, NOW, '小号');
   const raw = store.getState(STATE_ACCOUNTS);
@@ -42,7 +42,7 @@ test('契约：账号表是数组，元素字段够消费方用', async () => {
 });
 
 test('契约：auth 是 Basic base64(端别:手机号:token)', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   saveAccounts(store, [{ id: '13800013800', label: '小号', auth: AUTH, disabled: false }] as never, NOW);
   const [one] = loadAccounts(store);

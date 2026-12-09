@@ -19,18 +19,18 @@ import {
   runRevival,
 } from '../src/mcloud/tasks/revival.ts';
 import { parseInfoV3 } from '../src/mcloud/tasks/info.ts';
-import { STATE_AUTH } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY, loadSession } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { HostFetchResult, Transport } from '../src/mcloud/client.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-10-13T08:05:00.000Z';
 const SESSION = { cookie: 'c=1', jwt: 'J', deviceId: 'dev-1', savedAt: NOW };
 const AUTH = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2Vu';
 
 function seeded() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
   return store;
@@ -122,11 +122,11 @@ function authReplayUpstream(action: RegExp, successBody: string): {
   return { transport, sent };
 }
 
-function seededForReplay(): { store: ReturnType<typeof memStore>; nowIso: string } {
+function seededForReplay(): { store: ReturnType<typeof memAccountStore>; nowIso: string } {
   const store = seeded();
   const nowIso = new Date().toISOString();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: 'c=1', jwt: 'OLD', savedAt: nowIso }), nowIso);
-  store.setState(STATE_AUTH, AUTH, nowIso);
+  setTestAuth(store, AUTH, nowIso);
   return { store, nowIso };
 }
 

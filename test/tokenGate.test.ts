@@ -17,11 +17,12 @@ import {
   exchangeOnce,
   withTokenGate,
 } from '../src/mcloud/tokenGate.ts';
-import { STATE_AUTH, STATE_JWT, jwtFresh } from '../src/mcloud/sessionExchange.ts';
+import { jwtFresh, jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Transport } from '../src/mcloud/client.ts';
-import type { Store } from '../src/store/types.ts';
+import type { AccountStore } from '../src/store/scope.ts';
+import { setTestAuth } from './helpers.ts';
 
 const REAL_NOW_ISO = new Date().toISOString();
 // 一条**绝不该被走到**的传输（控制流测试里都注入了 `refreshToken` 桩，真换票不发生）。
@@ -30,14 +31,14 @@ const exploding: Transport = async () => {
 };
 
 /** 往票那一格塞一份记录。`at` 用真实当下 ⇒ `jwtFresh(Date.now())` 为真（跳过主动换）。 */
-function seedJwt(store: Store, atIso: string): void {
-  store.setState(STATE_JWT, JSON.stringify({ at: atIso, jwt: 'X', referer: '', fingerprint: 'f' }), atIso);
+function seedJwt(store: AccountStore, atIso: string): void {
+  store.setState(jwtKey(store), JSON.stringify({ at: atIso, jwt: 'X', referer: '', fingerprint: 'f' }), atIso);
 }
 
 // 控制流（注入 `refreshToken` 桩，不碰真四步）══════════════
 
 test('被动：90001 ⇒ 换票 ⇒ 拿新票重读 ⇒ **返回正确结果**（不是把错误抛出去）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   seedJwt(store, REAL_NOW_ISO);
   let readCalls = 0;
@@ -66,7 +67,7 @@ test('被动：90001 ⇒ 换票 ⇒ 拿新票重读 ⇒ **返回正确结果**�
 test('主动：票过期 ⇒ 读之前先换一轮；票新鲜 ⇒ 一次都不换', async () => {
   // 过期
   {
-    const store = memStore();
+    const store = memAccountStore('test');
     store.ensureSchema();
     seedJwt(store, '2000-01-01T00:00:00.000Z');
     let refreshCalls = 0;
@@ -87,7 +88,7 @@ test('主动：票过期 ⇒ 读之前先换一轮；票新鲜 ⇒ 一次都不�
   }
   // 新鲜
   {
-    const store = memStore();
+    const store = memAccountStore('test');
     store.ensureSchema();
     seedJwt(store, REAL_NOW_ISO);
     let refreshCalls = 0;
@@ -108,7 +109,7 @@ test('主动：票过期 ⇒ 读之前先换一轮；票新鲜 ⇒ 一次都不�
 });
 
 test('连续两次都没救回来 ⇒ 判「账号问题」，且**只重置 2 次**（不无限重试）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   seedJwt(store, REAL_NOW_ISO);
   let readCalls = 0;
@@ -138,7 +139,7 @@ test('连续两次都没救回来 ⇒ 判「账号问题」，且**只重置 2 �
 });
 
 test('非 90001 的失败**不重试**（原样抛，一次换票都不发）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   seedJwt(store, REAL_NOW_ISO);
   let readCalls = 0;
@@ -169,7 +170,7 @@ test('非 90001 的失败**不重试**（原样抛，一次换票都不发）', 
 // 真换票那一支（默认 `exchangeOnce`）══════════════════
 
 test('`exchangeOnce`：没有原生凭据 ⇒ 直接说不成（不硬打一枪）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const r = await exchangeOnce({ store, transport: exploding, nowIso: REAL_NOW_ISO }, 'sign-in');
   assert.equal(r.ok, false);
@@ -183,13 +184,13 @@ test('⚠ 端到端（真 `exchangeOnce`）：第一枪 90001、换完票第二�
   // 验证"请求发出出错、刷新后要得到正确结果而不是显示错误"。
   const { readDayForAccount } = await import('../src/mcloud/beansRead.ts');
 
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const AUTH = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
   // 会话里是一张**坏票**（`STALE`）；票那一格却"看着新鲜" ⇒ 跳过主动换，走被动重试
   store.setState(SESSION_KEY, JSON.stringify({ cookie: 'c=1', jwt: 'STALE', savedAt: REAL_NOW_ISO }), REAL_NOW_ISO);
   seedJwt(store, REAL_NOW_ISO);
-  store.setState(STATE_AUTH, AUTH, REAL_NOW_ISO);
+  setTestAuth(store, AUTH, REAL_NOW_ISO);
 
   let cloudCalls = 0;
   const transport = ((req: { url: string }) => {

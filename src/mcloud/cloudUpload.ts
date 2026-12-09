@@ -143,7 +143,7 @@ export const AUTH_DOMAINS: readonly string[] = [
 
 // 注意：`'yun.139.com'` 这一条**顺带覆盖了 `ai.yun.139.com`**（`endsWith` 判据）——
 // 也就是 aiTools 那 9 件 H5 工具的 REST 接口（`/api/image/*`、`/api/outer/async/*`）。
-// 它们要的 `Authorization` 就是 `mcloud.h5.auth` 那串（`Basic base64("mobile:号:ticket")`），
+// 它们要的 `Authorization` 是**构造时绑定的账号**的 `Account.auth`（`Basic base64("mobile:号:ticket")`），
 // 验证：拿 `jwttoken` / `ssoToken` / `Bearer` 去打全是 `01000002 鉴权失败`，
 // 用 `auth` 直接 `0000`。
 // ⇒ **走仓库的 `Transport` 就已经自动带上了**（`authorizeRequest` 会注入），
@@ -224,10 +224,9 @@ export function skipsAuthCompare(rawUrl: string): boolean {
  * 发送层按主机后缀注入 `Authorization`。已显式带 Authorization 的请求不覆盖；
  * 存储主机的预签名 URL 不注入（与参考实现的 `sends_authorization_to` 同口径）。
  * 注意： **「已有就不覆盖」是一条隐含契约，多账号场景全靠它**：
- * 入口层那个 `transport`（`entries/shared.ts`）绑的是**当前账号**的凭据
- * （`loadAuthRaw` 拿不到 scoped 账号时会退回 `currentAccount()`）。
+ * 入口层那个 `transport` 绑的是**构造时选定的账号**的凭据（`loadAuthRaw(accountStore)`）。
  * 所以凡是"按某个账号读/写"的调用方（比如领奖页选了另一个号），
- * **必须自己把这个号的 `Authorization` 塞进请求头** —— 只要塞了，这一层就不会再补当前账号那条。
+ * **必须自己把这个号的 `Authorization` 塞进请求头** —— 只要塞了，这一层就不会再补另一条。
  * 反例：领奖的 `sendOnce` 只带了 `jwttoken`（选中账号的），
  * 没带 `Authorization` ⇒ 这一层补上"当前账号"的那条 ⇒ **一个请求里混了两个号的凭据**。
  * 上游按 `Authorization` 认人，界面选「账号一」却读回「账号二」的待领取，

@@ -26,14 +26,14 @@ import {
   parsePrize,
 } from '../src/mcloud/tasks/exchangeList.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 
 const NOW = '2026-10-13T08:05:00.000Z';
 const SESSION = { cookie: 'c=1', jwt: 'J', deviceId: 'dev-1', savedAt: NOW };
 
 function seeded() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
   return store;
@@ -245,7 +245,7 @@ test('⚠ 清单读**成功**才建缓存；读**失败**不许把今天那份�
 
 
 test('关注：按 id/名字去重；取消按同一判据移除；坏数据当空', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   assert.deepEqual(readSubscriptions(store), [], '没存过就是空');
   toggleSubscription(store, { id: 1, name: 'A' }, true, NOW);

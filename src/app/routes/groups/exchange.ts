@@ -9,25 +9,27 @@ import { parseCron } from '../../../mcloud/scheduleCron.ts';
 import { STATE_LEAD_SEC, STATE_SCHEDULE_CRON, STATE_SCHEDULE_GEN, STATE_SCHEDULE_MAX_RUNS, STATE_SCHEDULE_PLAN, STATE_SCHEDULE_PLAN_NAME, STATE_SCHEDULE_UNTIL, runExchange, setScheduleEnabled } from '../../../mcloud/tasks/exchangeRun.ts';
 import { MATRIX_MARKETS, readMatrix, runAppTaskMatrix } from '../../../mcloud/tasks/appTaskMatrix.ts';
 import { VERDICT_TEXT, readExchangeList, readPickCache, readSubscriptions, runExchangeList, toggleSubscription } from '../../../mcloud/tasks/exchangeList.ts';
-import { currentAccount, loadAccounts } from '../../../mcloud/accounts.ts';
-import { rawStoreOf, scoped } from '../../../store/scoped.ts';
+import { loadAccounts } from '../../../mcloud/accounts.ts';
 import { resolveTaskAccounts } from '../../../mcloud/taskAccounts.ts';
 import { loadPlans, newPlanId, planViews, resetPlanRuns, savePlans } from '../../../mcloud/exchangePlans.ts';
 import type { ExchangePlan } from '../../../mcloud/exchangePlans.ts';
 import { setTaskPaused, syncExchangeJob } from '../../../mcloud/taskReadiness.ts';
-import { json, readBackupState, readBody, readMatrixLocal } from '../support.ts';
+import { json, readBackupState, readBody, readMatrixLocal, reqAccount } from '../support.ts';
 import type { RouteDeps, RouteEntry } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 
 /** exchange 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
-export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
+export function exchangeRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   void verify;
   return [
 {
       // 兑换清单的读数（只读任务采集，界面展示）—— 含"没有余额读数"那句提醒
       path: `${base}/exchange`,
       method: 'GET',
-      handler: async () => {
-        const reading = readExchangeList(deps.store);
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const reading = readExchangeList(pick.one);
         return json(200, {
           reading,
           // 界面上必须写出来：没有余额读数 ⇒ 标"可兑"的仍可能被余额挡下
@@ -45,14 +47,12 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 点「刷新」会真打移动云盘（两个市场各一发）——必须自己声明预算。
       budget_ms: 60_000,
       handler: async (req) => {
-        // **按账号读本地缓存**，默认当前账号；`?account=<id>` 切到别的号。
-        // 注意：这一条**不发上游请求** —— 只读日常任务已经落下的矩阵读数。
+        // **按账号读本地缓存**：id 必须显式给；不读任何“当前账号”。
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
         const q = parseQuery(req.query ?? '');
-        const wanted = q['account'] ?? '';
-        const accounts = loadAccounts(deps.store);
-        const found = wanted === '' ? currentAccount(deps.store) : accounts.find((a) => a.id === wanted);
-        if (!found) return json(400, { error: `列表里没有这个账号：${wanted || '（没给 id）'}` });
-        const one = scoped(rawStoreOf(deps.store), found.id);
+        const found = loadAccounts(deps.store).find((a) => a.id === pick.id)!;
+        const one = pick.one;
         // 默认只读本地；`refresh=1` 才真去请求（用户点「刷新」）。
         const refresh = q['refresh'] === '1';
         const refreshErrors: string[] = [];
@@ -100,9 +100,11 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 真下单走界面上的「立即兑换」（会二次确认）或定时那一场（时间闸 + 压整点）。
       path: `${base}/exchange/try`,
       method: 'POST',
-      handler: async () => {
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
         const d = {
-          store: deps.store,
+          store: pick.one,
           transport: deps.transport,
           nowIso: deps.now(),
           baseUrl: loadBaseUrl(deps.store),
@@ -124,9 +126,11 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 而这一条只是把清单重新拿一遍（用户点开界面不该惊动整条链）。
       path: `${base}/exchange/picks`,
       method: 'POST',
-      handler: async () => {
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
         const d = {
-          store: deps.store,
+          store: pick.one,
           transport: deps.transport,
           nowIso: deps.now(),
           baseUrl: loadBaseUrl(deps.store),
@@ -141,7 +145,11 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 「关注的奖品」—— 读。
       path: `${base}/exchange/subs`,
       method: 'GET',
-      handler: async () => json(200, { ok: true, subs: readSubscriptions(deps.store) }),
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        return json(200, { ok: true, subs: readSubscriptions(pick.one) });
+      },
     },
 
 {
@@ -150,6 +158,8 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
       method: 'POST',
       handler: async (req) => {
         const b = readBody(req) as { id?: unknown; name?: unknown; on?: unknown };
+        const pick = reqAccount(deps, req, b);
+        if (!pick.ok) return pick.response;
         const name = typeof b.name === 'string' ? b.name.trim() : '';
         if (name === '') return json(400, { error: '要传奖品名字（name）' });
         const id =
@@ -160,7 +170,7 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
               : undefined;
         const on = b.on !== false;
         const subs = toggleSubscription(
-          deps.store,
+          pick.one,
           id === undefined ? { name } : { id, name },
           on,
           deps.now(),
@@ -315,9 +325,18 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
           prizeName?: unknown;
           immediate?: unknown;
         };
-        const d = { store: deps.store, transport: deps.transport, nowIso: deps.now(), baseUrl: loadBaseUrl(deps.store) };
+        const action = typeof b.action === 'string' ? b.action : '';
+        const needAccount = action !== 'schedule-pause' && action !== 'schedule-resume' && action !== 'plan';
+        const pick = needAccount ? reqAccount(deps, req, b) : null;
+        if (pick !== null && !pick.ok) return pick.response;
+        const one = pick !== null && pick.ok ? pick.one : null;
+        const nowIso = deps.now();
+        const accountDeps = () => {
+          if (one === null) throw new Error('这条动作需要账号');
+          return { store: one, transport: deps.transport, nowIso, baseUrl: loadBaseUrl(deps.store) };
+        };
         if (b.action === 'clear') {
-          clearOrder(d);
+          clearOrder(accountDeps());
           return json(200, { ok: true, note: '这一单已清掉' });
         }
         // 只写「手动目标」，不起单。手动区的「保存手动目标」用它；
@@ -325,7 +344,7 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
         if (b.action === 'manual-plan') {
           const query = typeof b.query === 'string' ? b.query.trim() : '';
           if (query === '') return json(400, { ok: false, error: '手动目标不能为空' });
-          deps.store.setState('mcloud.exchange.plan', query, d.nowIso);
+          accountDeps().store.setState('mcloud.exchange.plan', query, nowIso);
           deps.log(`手动目标：${query}`);
           return json(200, { ok: true, note: `手动目标已设为「${query}」` });
         }
@@ -372,14 +391,14 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
             return json(400, { ok: false, error: '提前触发要在 60~300 秒之间' });
           }
           const gen = String(Date.now());
-          deps.store.setState(STATE_SCHEDULE_PLAN, target, d.nowIso);
-          deps.store.setState(STATE_SCHEDULE_PLAN_NAME, prizeName, d.nowIso);
-          deps.store.setState(STATE_SCHEDULE_CRON, cron, d.nowIso);
-          deps.store.setState(STATE_SCHEDULE_UNTIL, until, d.nowIso);
-          deps.store.setState(STATE_SCHEDULE_MAX_RUNS, String(maxRunsRaw), d.nowIso);
-          deps.store.setState(STATE_LEAD_SEC, String(Math.round(leadRaw)), d.nowIso);
+          deps.store.setState(STATE_SCHEDULE_PLAN, target, nowIso);
+          deps.store.setState(STATE_SCHEDULE_PLAN_NAME, prizeName, nowIso);
+          deps.store.setState(STATE_SCHEDULE_CRON, cron, nowIso);
+          deps.store.setState(STATE_SCHEDULE_UNTIL, until, nowIso);
+          deps.store.setState(STATE_SCHEDULE_MAX_RUNS, String(maxRunsRaw), nowIso);
+          deps.store.setState(STATE_LEAD_SEC, String(Math.round(leadRaw)), nowIso);
           // 换一版定时 = 每个账号的已跑次数从头算。
-          deps.store.setState(STATE_SCHEDULE_GEN, gen, d.nowIso);
+          deps.store.setState(STATE_SCHEDULE_GEN, gen, nowIso);
           // 兼容旧客户端：旧版只有“一条全局计划”，按当时选的账号拆成计划表。
           // 新界面直接走 `/exchange/plans`，这里只做兜底。
           const accounts = resolveTaskAccounts(deps.store, '兑换');
@@ -400,8 +419,8 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
             if (idx >= 0) plans[idx] = plan;
             else plans.push(plan);
           }
-          savePlans(deps.store, plans, d.nowIso);
-          setScheduleEnabled(deps.store, true, d.nowIso);
+          savePlans(deps.store, plans, nowIso);
+          setScheduleEnabled(deps.store, true, nowIso);
           syncExchangeJob(deps.store);
           deps.log(
             `定时目标：${prizeName}${prizeId === undefined ? '' : `（prizeId=${prizeId}）`}` +
@@ -416,8 +435,8 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
           // 这个路由是**手动**兑换的推进口（定时那一趟走 `exchangeRun`，不经过 HTTP）。
           // 所以带 `immediate`：点了「立即兑换」就该当场发那一枪，不按整点窗口排。
           // `b.immediate === false` 留给以后的"排队到窗口"场景（默认即手动档）。
-          const r = await runOrderStep({ ...d, immediate: b.immediate !== false });
-          const step = d.store.getState(STATE_STEP) ?? '';
+          const r = await runOrderStep({ ...accountDeps(), immediate: b.immediate !== false });
+          const step = accountDeps().store.getState(STATE_STEP) ?? '';
           // 空转不记日志：链走完后前端会多推一步确认，那一步没有动作，
           // 记下来就是一行「这一单已经走完了」—— 它不是发生的事，只是流程余波。
           if (r.idle !== true || step !== 'done') deps.log(`兑换：${r.note}`);
@@ -430,10 +449,10 @@ export function exchangeRoutes(deps: RouteDeps, base: string, verify: () => Prom
         // 定时目标另存 `mcloud.exchange.schedule.plan`，见上面 `action: 'plan'`；
         // 两条线分开之后，改手动目标不会把定时目标带跑。
         const query = typeof b.query === 'string' ? b.query.trim() : '';
-        if (query !== '') deps.store.setState('mcloud.exchange.plan', query, d.nowIso);
-        const r = startOrder(d, query);
+        if (query !== '') accountDeps().store.setState('mcloud.exchange.plan', query, nowIso);
+        const r = startOrder(accountDeps(), query);
         deps.log(`兑换起单：${r.note}`);
-        return json(200, { ...r, queue: deps.store.getState('mcloud.exchange.order.step') ?? '' });
+        return json(200, { ...r, queue: accountDeps().store.getState('mcloud.exchange.order.step') ?? '' });
       },
     }
   ];

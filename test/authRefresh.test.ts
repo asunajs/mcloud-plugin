@@ -27,12 +27,13 @@ import {
   runAuthRefresh,
   tokenExpireMs,
 } from '../src/mcloud/authRefresh.ts';
-import { STATE_AUTH } from '../src/mcloud/sessionExchange.ts';
-import { loadAccounts, selectAccount, upsertAccount } from '../src/mcloud/accounts.ts';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { loadAccounts, upsertAccount } from '../src/mcloud/accounts.ts';
+import { jwtKey } from '../src/mcloud/sessionExchange.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { fromBase64, fromUtf8, toBase64, utf8 } from '../src/crypto/bytes.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
+import { setTestAuth, testAuth } from './helpers.ts';
 
 const NOW_ISO = '2026-10-14T00:00:00.000Z';
 const NOW_MS = Date.parse(NOW_ISO);
@@ -175,9 +176,9 @@ function okTransport() {
 }
 
 function mkStore(raw: string) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, raw, NOW_ISO);
+  setTestAuth(store, raw, NOW_ISO);
   return store;
 }
 
@@ -253,7 +254,7 @@ test('⚠ 该刷但手里没有用户域 ⇒ **照样刷**（上游不要求它�
 });
 
 test('拿掉凭据：不刷（先贴一份）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const out = await runAuthRefresh({
     store,
@@ -262,7 +263,7 @@ test('拿掉凭据：不刷（先贴一份）', async () => {
     baseUrl: undefined,
   });
   assert.equal(out.skipped, true);
-  assert.match(out.note, /先加/);
+  assert.match(out.note, /先登录/);
 });
 
 test('真刷一枪：请求形状对、新凭据落库、且**拒绝落库**路径有效', async () => {
@@ -272,7 +273,7 @@ test('真刷一枪：请求形状对、新凭据落库、且**拒绝落库**路�
   // 造一枚带 userDomainId 的 jwttoken（`sub` 是 JSON 文本 —— 实际环境的形状）
   const payload = toBase64(utf8(JSON.stringify({ sub: JSON.stringify({ userDomainId: '112233' }) })))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  store.setState('mcloud.h5.jwt', JSON.stringify({ at: NOW_ISO, jwt: `H.${payload}.S` }), NOW_ISO);
+  store.setState(jwtKey(store), JSON.stringify({ at: NOW_ISO, jwt: `H.${payload}.S` }), NOW_ISO);
 
   const sent: BuiltRequest[] = [];
   const out = await runAuthRefresh(
@@ -295,7 +296,7 @@ test('真刷一枪：请求形状对、新凭据落库、且**拒绝落库**路�
   assert.equal(sent.length, 1);
   assert.equal(JSON.parse(sent[0]!.body!).userDomainId, '112233');
   assert.equal(sent[0]!.headers.Authorization, raw, '续期要用**当前**那条证明身份');
-  const neu = store.getState(STATE_AUTH)!;
+  const neu = testAuth(store)!;
   assert.equal(parseAuthorization(neu)!.token, 'BRANDNEW');
   assert.equal(parseAuthorization(neu)!.phone, '13800013800');
   assert.notEqual(neu, raw);
@@ -312,7 +313,7 @@ test('上游回失败 ⇒ 不落库（旧凭据原样留着）', async () => {
   const store = mkStore(raw);
   const payload = toBase64(utf8(JSON.stringify({ sub: '{"userDomainId":"1"}' })))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  store.setState('mcloud.h5.jwt', JSON.stringify({ at: NOW_ISO, jwt: `H.${payload}.S` }), NOW_ISO);
+  store.setState(jwtKey(store), JSON.stringify({ at: NOW_ISO, jwt: `H.${payload}.S` }), NOW_ISO);
   const out = await runAuthRefresh(
     {
       store,
@@ -324,7 +325,7 @@ test('上游回失败 ⇒ 不落库（旧凭据原样留着）', async () => {
   );
   assert.equal(out.ok, false);
   assert.match(out.note, /没戏/);
-  assert.equal(store.getState(STATE_AUTH), raw, '失败了就不该动库里的凭据');
+  assert.equal(testAuth(store), raw, '失败了就不该动库里的凭据');
 });
 
 test('⚠ 有用户域时仍然带上（照实拍形状：`userDomainId` 在前）', async () => {
@@ -332,10 +333,10 @@ test('⚠ 有用户域时仍然带上（照实拍形状：`userDomainId` 在前�
   const store = mkStore(raw);
   // 注意：域现在在**账号**上（登录响应写进去的），不是全局一格 —— 见 F-076
   const up = upsertAccount(store, raw, NOW_ISO, undefined, undefined, '1125330776486986478');
-  selectAccount(store, up.account.id, NOW_ISO);
+  const one = accountStore(rawStoreOf(store), up.account.id);
   const seen: { body?: string | undefined }[] = [];
   const out = await runAuthRefresh({
-    store,
+    store: one,
     transport: ((req: { body?: string | undefined }) => {
       seen.push(req);
       return {
@@ -362,17 +363,17 @@ test('⚠ 有用户域时仍然带上（照实拍形状：`userDomainId` 在前�
 //
 // 验证：「点了没变化啊，然后不要提示黑话啊」。
 // 根因：`loadAuthRaw` 读的是 `Account.auth`（账号列表那一格），而续期把新串写进
-// `STATE_AUTH`（或 `scoped()` 路由到的账号袋）—— 卡片读列表 ⇒ 天数永远不变。
+// `STATE_AUTH`（或 `accountStore()` 路由到的账号袋）—— 卡片读列表 ⇒ 天数永远不变。
 
 test('⚠ 刷完把新串写回**账号记录**（卡片上的天数才会变）', async () => {
   const raw = cred('pc', '13800013800', `a|b|c|${NOW_MS + 1 * DAY}`);
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const up = upsertAccount(store, raw, NOW_ISO, '测试', 'win');
-  selectAccount(store, up.account.id, NOW_ISO);
+  const one = accountStore(rawStoreOf(store), up.account.id);
 
   const out = await runAuthRefresh(
-    { store, transport: okTransport(), nowIso: NOW_ISO, baseUrl: undefined },
+    { store: one, transport: okTransport(), nowIso: NOW_ISO, baseUrl: undefined },
     true,
   );
   assert.equal(out.ok, true, `续期该成功：${out.note}`);
@@ -395,16 +396,16 @@ test('⚠ 刷完把新串写回**账号记录**（卡片上的天数才会变）
 test('⚠ 点哪一条就刷哪一条：**不许**刷成当前账号', async () => {
   const a = cred('pc', '13800013800', `A|1|RCS|${NOW_MS + 1 * DAY}|a`);
   const b = cred('pc', '19900000000', `B|1|RCS|${NOW_MS + 1 * DAY}|b`);
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const ua = upsertAccount(store, a, NOW_ISO, '甲', 'win');
-  const ub = upsertAccount(store, b, NOW_ISO, '乙', 'win');
-  selectAccount(store, ua.account.id, NOW_ISO); // 当前是「甲」
+  const ub = upsertAccount(store, b, NOW_ISO, '乙', 'win'); // 当前是「甲」
 
   const seen: string[] = [];
+  const oneB = accountStore(rawStoreOf(store), ub.account.id);
   const out = await runAuthRefresh(
     {
-      store,
+      store: oneB,
       transport: ((req: { headers?: Record<string, string> }) => {
         seen.push(req.headers?.['Authorization'] ?? '');
         return {
@@ -421,9 +422,6 @@ test('⚠ 点哪一条就刷哪一条：**不许**刷成当前账号', async () 
       baseUrl: undefined,
     },
     true,
-    undefined,
-    // 用户点的是「乙」
-    { auth: ub.account.auth, accountId: ub.account.id },
   );
   assert.equal(out.ok, true);
   assert.equal(seen[0], b, '拿去刷的必须是**被点那条**的凭据');
@@ -436,15 +434,14 @@ test('⚠ 点哪一条就刷哪一条：**不许**刷成当前账号', async () 
 test('⚠ 多账号循环里续期写回本账号，不写全局「当前账号」', async () => {
   const a = cred('pc', '13800013800', `A|1|RCS|${NOW_MS + 1 * DAY}|a`);
   const b = cred('pc', '19900000000', `B|1|RCS|${NOW_MS + 1 * DAY}|b`);
-  const base = memStore();
+  const base = memAccountStore('test');
   base.ensureSchema();
   const ua = upsertAccount(base, a, NOW_ISO, '甲', 'win');
   const ub = upsertAccount(base, b, NOW_ISO, '乙', 'win');
   // 全局「当前账号」故意停在甲：跑乙时必须按 scoped 账号写回。
-  selectAccount(base, ua.account.id, NOW_ISO);
 
   const seen: string[] = [];
-  const one = scoped(rawStoreOf(base), ub.account.id);
+  const one = accountStore(rawStoreOf(base), ub.account.id);
   const out = await runAuthRefresh(
     {
       store: one,
@@ -476,15 +473,15 @@ test('⚠ 刷的那一枪必须带 `Basic ` 前缀（缺了上游回 05050009，
   // 用户从 mcloud 复制过来的那串**没有** `Basic `（288 vs 294 字符），
   // `parseAuth` 容忍缺前缀 ⇒ 账号看着正常，但请求头是坏的。
   const b64 = Buffer.from(`pc:19900000000:C6l6qV71|1|RCS|${NOW_MS + 17 * DAY}|x`, 'utf8').toString('base64');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   // 故意塞"坏形状"：没有前缀
   const up = upsertAccount(store, b64, NOW_ISO, '移动', 'win');
-  selectAccount(store, up.account.id, NOW_ISO);
+  const one = accountStore(rawStoreOf(store), up.account.id);
   const seen: string[] = [];
   const out = await runAuthRefresh(
     {
-      store,
+      store: one,
       transport: ((req: { headers?: Record<string, string> }) => {
         seen.push(req.headers?.['Authorization'] ?? '');
         return {

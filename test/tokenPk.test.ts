@@ -17,12 +17,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 import { tokenPkGate, tokenPkStep, tokenPkSummary } from '../src/mcloud/tasks/tokenPk.ts';
 import { setTokenPkDraw, setTokenPkEnabled } from '../src/mcloud/tokenPkState.ts';
-import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
+import { jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 import type { Transport } from '../src/mcloud/client.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-11-01T12:00:00.000Z';
 const JSON_HDR = { 'content-type': 'application/json' };
@@ -199,14 +200,15 @@ function fakeUpstream(opts: { failBackupCreate?: boolean; remainChance?: number 
 }
 
 function depsFor(transport: Transport, nowIso = NOW): TaskDeps {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
     JSON.stringify({ cookie: 'mockcookie=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: nowIso }),
     nowIso,
   );
-  store.setState(STATE_JWT, JSON.stringify({ at: nowIso, jwt: 'JWT', referer: '', fingerprint: 'f' }), nowIso);
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', nowIso);
+  store.setState(jwtKey(store), JSON.stringify({ at: nowIso, jwt: 'JWT', referer: '', fingerprint: 'f' }), nowIso);
   return { store, transport, nowIso, nowMs: () => Date.parse(nowIso), settleMs: 0, gapMs: [0, 0] };
 }
 

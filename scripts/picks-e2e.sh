@@ -41,9 +41,11 @@ grep -E "❌|AssertionError|面板与 mock 还在跑|要收摊" "$OUT/e2e-picks.
 PANEL_PID=$(lsof -ti -i "tcp:$PORT" | head -1)
 MOCK_PID=$(lsof -ti -i "tcp:$MOCK" | head -1)
 echo "面板 PID=$PANEL_PID mock PID=$MOCK_PID"
+ACC=$(curl -fsS "${H[@]}" "$B/plugins/mcloud/api/accounts" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["accounts"][0]["id"])')
+echo "账号 id：$ACC"
 
 echo "── 探针 ①：今天第一次打开这一屏（缓存该是空的）"
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/readings" -o "$OUT/v0.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/readings?account=$ACC" -o "$OUT/v0.json"
 python3 - "$OUT/v0.json" <<'PY' || FAIL=1
 import json, sys
 d = json.load(open(sys.argv[1])) or {}
@@ -53,7 +55,7 @@ print('   exchange.plan  =', repr(ex.get('plan')))
 PY
 
 echo "── 探针 ②：手动刷新（POST /exchange/picks）"
-wpost "$B/plugins/mcloud/api/exchange/picks" '{}' "$OUT/picks.json"
+wpost "$B/plugins/mcloud/api/exchange/picks?account=$ACC" '{}' "$OUT/picks.json"
 python3 - "$OUT/picks.json" <<'PY' || FAIL=1
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -70,7 +72,7 @@ PY
 
 echo "── 探针 ③：刷新只打「清单」那一枪（mock 侧数请求）"
 curl -fsS -X POST "http://127.0.0.1:$MOCK/_debug/requests/clear" >/dev/null
-wpost "$B/plugins/mcloud/api/exchange/picks" '{}'
+wpost "$B/plugins/mcloud/api/exchange/picks?account=$ACC" '{}'
 curl -fsS "http://127.0.0.1:$MOCK/_debug/requests" -o "$OUT/mock2.json"
 python3 - "$OUT/mock2.json" <<'PY' || FAIL=1
 import json, sys
@@ -86,7 +88,7 @@ PY
 
 echo "── 探针 ④：界面那条视图现在带着缓存（/readings 与 /exchange 都要有）"
 for ep in readings exchange; do
-  curl -fsS "${H[@]}" "$B/plugins/mcloud/api/$ep" -o "$OUT/v1.json"
+  curl -fsS "${H[@]}" "$B/plugins/mcloud/api/$ep?account=$ACC" -o "$OUT/v1.json"
   python3 - "$OUT/v1.json" "$ep" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1])) or {}
@@ -98,10 +100,10 @@ done
 
 echo "── 探针 ⑤：存目标 = 缓存里那一句名字（写那半仍然只写字，不发枪）"
 NAME=$(cat "$OUT/pick-name.txt")
-wpost "$B/plugins/mcloud/api/exchange/order" \
+wpost "$B/plugins/mcloud/api/exchange/order?account=$ACC" \
   "{\"query\": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$NAME")}"
 curl -fsS -X POST "http://127.0.0.1:$MOCK/_debug/requests/clear" >/dev/null
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/readings" -o "$OUT/v2.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/readings?account=$ACC" -o "$OUT/v2.json"
 curl -fsS "http://127.0.0.1:$MOCK/_debug/requests" -o "$OUT/mock3.json"
 python3 - "$OUT/v2.json" "$OUT/mock3.json" "$NAME" <<'PY' || FAIL=1
 import json, sys

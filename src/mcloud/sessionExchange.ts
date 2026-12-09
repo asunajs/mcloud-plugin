@@ -16,7 +16,7 @@
 //
 // 注意：凭据怎么存、怎么显示
 //
-// · 存 `state` 表的 `mcloud.h5.auth`（本机 SQLite，**不进日志、不进接口响应**）；
+// · 存在账号记录的 `Account.auth`（**不进日志、不进接口响应**）；
 // · 接口只回**指纹**（sha256 前 16 hex）与长度 —— 与既有的会话处理同一套纪律。
 // · 注意：它与会话里的 `cookie` **不是一回事**：那份是 H5 的，这份是**原生**的。
 // 合成一份存，就会出现"以为清空了会话，原生凭据还留着"。
@@ -25,8 +25,8 @@
 import { callRawText } from './client.ts';
 import type { TaskDeps } from './tasks/base.ts';
 import { loadSession, saveSession } from '../store/types.ts';
-import { currentAccount, loadAccounts, setAccountDomain } from './accounts.ts';
-import { scopedAccountOf } from '../store/scoped.ts';
+import { accountById, loadAccounts, setAccountDomain } from './accounts.ts';
+import { accountIdOf, type AccountStore } from '../store/scope.ts';
 import type { Store } from '../store/types.ts';
 import { sha256Hex } from '../crypto/index.ts';
 import { fromBase64, fromUtf8 } from '../crypto/bytes.ts';
@@ -52,33 +52,21 @@ import {
   tyrzLoginRequest,
 } from './h5session.ts';
 
-/** 原生凭据（`Authorization` 的值）。注意：别与 `mcloud.session` 合成一份。 */
-export const STATE_AUTH = 'mcloud.h5.auth';
+/** 原生凭据只存在账号记录里；没有单独的 `mcloud.h5.auth` 状态键。 */
 
 /**
- * **所有任务读凭据都走这里**（多账号那一层的唯一入口）。
- * 优先取账号列表里的**当前账号**；列表为空 / 没设当前 ⇒ 回落到 `STATE_AUTH` 那一格
- * （也就是单账号那套照原样工作）。见 `accounts.ts` 模块头。
- * 注意：为什么要有这个间接层：全仓库有十几处 `getState(STATE_AUTH)`，直接改会造成
- * "有的地方多账号、有的地方单账号"这种最难查的状态。收成一个函数之后，
- * "现在是几账号"这件事只有这一个地方知道。
+ * **所有任务读凭据都走这里**。
+ * 只接受构造时绑定了账号的 store；读的是 `Account.auth`。
+ * 不回落任何“当前账号”或单账号旧格子 —— 凭据只有账号记录这一份。
  */
-export function loadAuthRaw(store: Pick<Store, 'getState'>): string {
-  // 注意：先用"这个 store 作用在哪个账号上"（`scoped()` 知道）——
-  // 只读"全局的当前账号"的话，遍历多账号时每个号都会拿到**同一个**凭据，
-  // 于是 B 的换票用的是 A 的身份（F-081 故障现场：给「移动」点连接，
-  // 它回"没有待换票的任务"，因为拿到的其实是「测试」那串）。
-  const scopedId = scopedAccountOf(store);
-  if (scopedId !== undefined) {
-    const one = loadAccounts(store).find((a) => a.id === scopedId);
-    if (one !== undefined) return one.auth;
+export function loadAuthRaw(store: AccountStore): string {
+  const id = accountIdOf(store);
+  if (id === null) {
+    throw new Error('loadAuthRaw 需要 accountStore(raw, id) 出来的 store —— 账号只能在构造时选定');
   }
-  const cur = currentAccount(store);
-  if (cur !== undefined) return cur.auth;
-  // 注意：这一行**不许**写成 `loadAuthRaw(store)`（批量替换就把这里递归了：
-  // `RangeError: Maximum call stack size exceeded`，14 条测试当场红）。
-  // 它是整个函数的地板：单账号那套就靠它。
-  return store.getState(STATE_AUTH) ?? '';
+  // 账号被删/还没落表 ⇒ 没有凭据。返回空串让调用方走“这一族跳过”的正常路径；
+  // 真正“点了不存在的号”由边界（reqAccount / 任务展开）拦，不靠这里猜。
+  return accountById(store, id)?.auth ?? '';
 }
 /** 换票进度。 */
 export const STATE_EXCHANGE = 'mcloud.h5.exchange';
@@ -135,12 +123,13 @@ function parse<T>(raw: string | null | undefined): T | null {
 }
 
 /** 只读的凭据状态 —— **不含凭据本身**，界面与接口都吃这个。 */
-export function authStatus(store: Pick<Store, 'getState'>): {
+export function authStatus(store: AccountStore): {
   present: boolean;
   fingerprint?: string | undefined;
   length?: number | undefined;
 } {
-  const v = store.getState(STATE_AUTH);
+  const id = accountIdOf(store);
+  const v = id === null ? '' : (accountById(store, id)?.auth ?? '');
   if (!v) return { present: false };
   return { present: true, fingerprint: authFingerprint(sha256Hex(v)), length: v.length };
 }
@@ -176,24 +165,20 @@ export function authStatus(store: Pick<Store, 'getState'>): {
  * 分开放之后，"哪一页该用哪张"就是确定的；而**兜底**（见
  * `h5session.ts` 的 `recipeFor`）仍然让不知道配方的页面有票可用。
  * 注意：键的形状：`mcloud.h5.jwt.<配方>`。
- * 账号那一维**不在这里** —— 由 `store/scoped.ts` 的 `scoped()` 统一加
+ * 账号那一维**不在这里** —— 由 `store/scope.ts` 的 `accountStore()` 统一加
  * （`store.getState` 会自动落到当前账号的袋里）。
  * 没有当前账号（单账号那套）且是兜底配方 ⇒ 用**裸键**，老数据照常读得到。
  */
 function scopedKey(
   base: string,
-  store: Pick<Store, 'getState'>,
+  store: AccountStore,
   recipe: SessionRecipe,
 ): string {
-  // 注意：账号 id 必须取**这个 store 作用在哪个账号上**（`scoped()` 包装器知道），
-  // 不能取"全局的当前账号"—— 遍历多账号时后者恒是同一个（通常是最后选中的那个），
-  // 于是 B 的键里嵌着 A 的 id、值却落在 B 的袋里，键与值对不上（F-081）。
-  const acct = scopedAccountOf(store) ?? currentAccount(store)?.id;
-  // 兜底 + 单账号 ⇒ 裸键（不用迁移）
-  if (acct === undefined && recipe === FALLBACK_RECIPE) return base;
-  // 注意：形状与 `accountScopedKey` 保持一致（`<base>.<账号 id>`），
-  // 只是这里多一段配方。两处不一致的表现是"读不到"（像没数据），不报错。
-  return `${base}.${acct ?? 'default'}.${recipe}`;
+  // 账号 id 来自**构造时**的标记；不再读“当前账号”。
+  const acct = accountIdOf(store);
+  if (acct === null) throw new Error('换票键需要 accountStore —— 账号只能在构造时选定');
+  // 形状：`<base>.<账号 id>.<配方>`。两个维度都必要。
+  return `${base}.${acct}.${recipe}`;
 }
 
 /**
@@ -238,17 +223,13 @@ export function jwtUserDomainId(jwt: string): string | null {
  * 而换票**每天都会跑** —— 跑一次自愈一次（见 F-076）。
  */
 export function backfillDomainFromJwt(
-  store: Store,
+  store: AccountStore,
   jwt: string,
   nowIso: string,
 ): string | null {
-  // 优先用 scoped 账号：多账号循环里 currentAccount() 读的是全局「当前账号」，
-  // 会把 B 的域补到 A 上，B 自己永远缺域。
-  const scopedId = scopedAccountOf(store);
-  const cur =
-    scopedId === undefined
-      ? currentAccount(store)
-      : loadAccounts(store).find((a) => a.id === scopedId);
+  const id = accountIdOf(store);
+  if (id === null) return null;
+  const cur = accountById(store, id);
   if (cur === undefined || (cur.userDomainId ?? '') !== '') return null;
   const dom = jwtUserDomainId(jwt);
   if (dom === null) return null;
@@ -258,7 +239,7 @@ export function backfillDomainFromJwt(
 
 /** 票的键（导出是为了让"清掉某一个账号/某一页的票"这类操作能对准）。 */
 export function jwtKey(
-  store: Pick<Store, 'getState'>,
+  store: AccountStore,
   recipe: SessionRecipe = FALLBACK_RECIPE,
 ): string {
   return scopedKey(STATE_JWT, store, recipe);
@@ -266,21 +247,21 @@ export function jwtKey(
 
 /** 换票进度的键。 */
 export function exchangeKey(
-  store: Pick<Store, 'getState'>,
+  store: AccountStore,
   recipe: SessionRecipe = FALLBACK_RECIPE,
 ): string {
   return scopedKey(STATE_EXCHANGE, store, recipe);
 }
 
 export function loadExchange(
-  store: Pick<Store, 'getState'>,
+  store: AccountStore,
   recipe: SessionRecipe = FALLBACK_RECIPE,
 ): ExchangeState | null {
   return parse<ExchangeState>(store.getState(exchangeKey(store, recipe)));
 }
 
 export function loadJwt(
-  store: Pick<Store, 'getState'>,
+  store: AccountStore,
   recipe: SessionRecipe = FALLBACK_RECIPE,
 ): JwtRecord | null {
   return parse<JwtRecord>(store.getState(jwtKey(store, recipe)));
@@ -288,7 +269,7 @@ export function loadJwt(
 
 /** 票还新吗。`nowMs` 显式传入 —— 时间在该链路上是判据，不能藏在 `Date.now()` 里。 */
 export function jwtFresh(
-  store: Pick<Store, 'getState'>,
+  store: AccountStore,
   nowMs: number,
   recipe: SessionRecipe = FALLBACK_RECIPE,
 ): boolean {
@@ -304,7 +285,7 @@ export function jwtFresh(
  * 这样"贴凭据"这个动作在任何调用预算下都是常数时间。
  */
 export function startExchange(
-  store: Store,
+  store: AccountStore,
   raw: string,
   nowIso: string,
   recipe: SessionRecipe = FALLBACK_RECIPE,
@@ -313,7 +294,7 @@ export function startExchange(
   if (!norm.ok || norm.value === undefined) return { ok: false, error: norm.error };
 
   const fingerprint = authFingerprint(sha256Hex(norm.value));
-  store.setState(STATE_AUTH, norm.value, nowIso);
+  // 凭据本身写在 `Account.auth`（调用方 `setAccountAuth`）；这里只起换票进度。
   store.setState(exchangeKey(store, recipe), JSON.stringify({
       step: 'spec-token',
       recipe,
@@ -323,10 +304,8 @@ export function startExchange(
   return { ok: true, fingerprint };
 }
 
-export function clearAuth(store: Store, nowIso: string): void {
-  store.setState(STATE_AUTH, '', nowIso);
-  // 注意：只清**当前账号**那两格 —— 全清的话会同时把别的账号的票也删了，
-  // 表现是"清了一个账号，其余账号全部要重换一遍"。
+export function clearAuth(store: AccountStore, nowIso: string): void {
+  // 只清**这个账号**那两格 —— 别的账号的票不碰。
   store.setState(exchangeKey(store), '', nowIso);
   store.setState(jwtKey(store), '', nowIso);
 }
@@ -431,7 +410,18 @@ export async function runExchangeStep(
   );
   if (!res.ok) return failStep(deps, st, `③ 换 jwttoken 失败：${res.error ?? '未知失败'}`);
   const p = parseJwtToken(res.text);
-  if (!p.ok || p.value === undefined) return failStep(deps, st, `③ ${p.error}`);
+  if (!p.ok || p.value === undefined) {
+    // `401 / 重复请求`：上游说"这张 SSO 刚换过"。不是凭据坏了，也不是没换成 ——
+    // 手上既然还有一张没到期的 `jwttoken`，就用它。只有**手上没票**才算真失败。
+    // 判成失败会让整趟染红，而那一刻签到、领豆还在用旧票正常跑。
+    if (isDuplicateExchange(res.text)) {
+      const held = loadJwt(deps.store, recipe);
+      if (held !== null && held.jwt !== '') {
+        return finish(st, true, `③ 换票被拒（重复请求），沿用手上那张（${held.jwt.length} 字符）`);
+      }
+    }
+    return failStep(deps, st, `③ ${p.error}`);
+  }
 
   const rec: JwtRecord = {
     at: deps.nowIso,
@@ -547,11 +537,11 @@ export const RETRY_AFTER_MS = 30 * 60 * 1000;
 
 /** 该不该起一轮换票（给续票 cron 用）。**纯判据，不发请求。** */
 export function needExchange(
-  store: Pick<Store, 'getState'>,
+  store: AccountStore,
   nowMs: number,
   recipe: SessionRecipe = FALLBACK_RECIPE,
 ): boolean {
-  if (loadAuthRaw(store) === '') return false; // 没凭据 —— 换不了，也别报错（多账号下也照这条）
+  if (loadAuthRaw(store) === '') return false; // 没凭据 —— 换不了，也别报错
   if (jwtFresh(store, nowMs, recipe)) return false; // 这一页的票还新
   const st = loadExchange(store, recipe);
   if (!st) return true; // 从来没换过
@@ -571,6 +561,27 @@ export function needExchange(
  * 字段里到底装什么**没有样本**（只见过这一种值），所以这里只做"截断展示"，
  * 不对它的语义做任何假设。
  */
+/**
+ * 上游是不是在说"这张 SSO 刚换过"（`{code:401, msg:"重复请求"}`）。
+ *
+ * 它**不是**"凭据错了"：换 SSO 那一步对两个页面是同一枪（同口、同 `Authorization`、
+ * 同 `toSourceId`），连打两次就会回这个。它也不是"没换成" —— 手上那张 `jwttoken`
+ * 还在有效期内，能继续用。
+ *
+ * 只认 `401` + `重复请求` 这个组合：真正的凭据失效也叫 401，那种必须如实失败
+ * （否则整趟会在"以为还有票"里跑空）。
+ */
+export function isDuplicateExchange(body: string): boolean {
+  try {
+    const v = JSON.parse(body) as { code?: unknown; msg?: unknown; message?: unknown };
+    if (String(v.code ?? '') !== '401') return false;
+    const msg = typeof v.msg === 'string' ? v.msg : typeof v.message === 'string' ? v.message : '';
+    return msg.includes('重复请求');
+  } catch {
+    return false;
+  }
+}
+
 export function maskMobile(m: string): string {
   return m.length >= 7 ? `${m.slice(0, 3)}****${m.slice(-4)}` : '***';
 }

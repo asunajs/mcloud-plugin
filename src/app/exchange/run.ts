@@ -67,7 +67,7 @@ export async function runExchangeTask(ctx: ExchangeCtx, p: TaskPayload): Promise
       }
 
       // 每个账号一个 store：按账号的票、进度、小时闸都落到自己的袋里。
-      const deps = depsForAccount(store, plan.accountId, p, transport);
+      const deps = depsForAccount(ctx.hub, plan.accountId, p, transport);
       // 小时闸：这一小时已经发过单了 ⇒ 零请求秒返回。
       if (deps.store.getState(STATE_ORDERED_HOUR) === thisHour) {
         skipped += 1;

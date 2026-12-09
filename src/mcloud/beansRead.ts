@@ -10,7 +10,7 @@
 // # 按账号，不是"当前账号"
 //
 // 「今日AI豆」那张卡是**多账号一列**（每个账号一本账）。所以这里必须显式收一个
-// 已经 `scoped(raw, id)` 过的 store —— 而不是在函数里再回去读"当前是谁"（那会
+// 已经 `accountStore(raw, id)` 过的 store —— 而不是在函数里再回去读"当前是谁"（那会
 // 让每个账号读到的都是当前那一条的会话；F-048/049/050 那串 bug 的原样）。
 //
 // # 只读
@@ -18,7 +18,7 @@
 // 只有一枪：`GET cloudRecordV2`。不取滑块、不下单、没有一个会改用户账上东西的请求。
 
 import { loadSession, saveSession } from '../store/types.ts';
-import type { Store } from '../store/types.ts';
+import type { AccountStore } from '../store/scope.ts';
 import { callOnce, mergeCookieJar } from './client.ts';
 import type { Transport } from './client.ts';
 import { buildH5Request, REFERER_SIGN_IN, resolveUrl, SHOW_LOADING } from './h5.ts';
@@ -49,7 +49,7 @@ export interface BeansCache {
   balance?: { atMs: number; value: number | null; reason?: string };
 }
 
-export function loadBeansCache(store: Pick<Store, 'getState'>): BeansCache {
+export function loadBeansCache(store: AccountStore): BeansCache {
   const raw = store.getState(STATE_BEANS_CACHE);
   if (raw === null || raw === '') return {};
   try {
@@ -61,7 +61,7 @@ export function loadBeansCache(store: Pick<Store, 'getState'>): BeansCache {
 }
 
 export function saveBeansCache(
-  store: Pick<Store, 'setState'>,
+  store: AccountStore,
   cache: BeansCache,
   nowIso: string,
 ): void {
@@ -71,10 +71,10 @@ export function saveBeansCache(
 /** 这一层要用的东西：一个已经作用到某账号的 store，加传输与基址。 */
 export interface BeanAccountDeps {
   /**
-   * 注意：**必须是 `scoped(rawStoreOf(base), acctId)` 出来的那一份** ——
+   * 注意：**必须是 `accountStore(rawStoreOf(base), acctId)` 出来的那一份** ——
    * `loadSession` 读的是"这一袋里的会话"，用错了袋就串号。
   */
-  store: Store;
+  store: AccountStore;
   transport: Transport;
   /** 覆盖上游基址（指到 mock 用）；空 = 用真地址。 */
   baseUrl?: string | undefined;

@@ -13,16 +13,16 @@ import assert from 'node:assert/strict';
 
 import { forEachTaskAccount } from '../src/mcloud/accountRuntime.ts';
 import { saveAccounts } from '../src/mcloud/accounts.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memHub } from '../src/store/memory.ts';
+import type { StoreHub } from '../src/store/scope.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 
 const NOW = '2026-11-26T00:00:00.000Z';
 
-function store() {
-  const s = memStore();
-  s.ensureSchema();
+function store(): StoreHub {
+  const hub = memHub();
   saveAccounts(
-    s,
+    hub.global,
     [
       { id: 'a', label: 'A', auth: 'Basic YQ==', platform: 'mobile', addedAt: NOW, disabled: false },
       { id: 'b', label: 'B（停用）', auth: 'Basic Yg==', platform: 'mobile', addedAt: NOW, disabled: true },
@@ -30,11 +30,11 @@ function store() {
     ],
     NOW,
   );
-  return s;
+  return hub;
 }
 
 const transport = (() => ({ status: 200, headers: {}, body: '{}' })) as never;
-const collect = async (s: ReturnType<typeof store>, accounts: string[] | null): Promise<string[]> => {
+const collect = async (s: StoreHub, accounts: string[] | null): Promise<string[]> => {
   const out = await forEachTaskAccount<string>(
     s,
     '日常',

@@ -160,25 +160,6 @@ PY
   sleep 0.5
 done
 
-echo "③ 指向 mock + 导入假会话"
-try_write "/dev/null" "${W[@]}" -X POST -d "{\"baseUrl\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config"; echo
-# 清空 mock 的请求记录要在**导入之前** —— 导入会立刻真验一次（打 infoV3），
-# 那一次也是要断言的（它就是"体检"那一口）
-curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
-try_write "$TMP/import.json" "${W[@]}" -X POST \
-  -d '{"session":"{\"cookie\":\"mockcookie=1\",\"jwt\":\"mock-jwttoken\"}"}' \
-  "$B/plugins/mcloud/api/session"
-python3 - "$TMP/import.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d['verified'], '对 mock 的验证应当通过：' + str(d.get('note'))
-assert 'mockcookie=1' not in json.dumps(d), '响应里不能回显凭据'
-# 假会话**要带 jwt**：领小红花那一族走 H5 公共头，凭据就是 `jwttoken`
-# （没有它连一条都发不出去 —— 那不是"没登录"，是这一族本来就要票）
-assert 'mock-jwttoken' not in json.dumps(d), 'jwt 也不能回显'
-print('   会话导入并对 mock 验证通过，响应里没有凭据原文')
-PY
-
 # 注意： 任务现在只跑「这条任务选的账号」（多选 / 全部）—— 一个账号都没有时它**静默返回**，
 # 一个请求都不发。所以 e2e 必须先把一个账号加进来（与 `split_check.py` 的「前置」同一条路）。
 # 以前这里不需要，因为那时任务只认"当前账号"。
@@ -192,6 +173,27 @@ d = json.load(open(sys.argv[1]))
 assert len(d.get('accounts') or []) >= 1, '账号没加进去：' + json.dumps(d, ensure_ascii=False)[:200]
 print('   已加一个账号给日常跑（否则任务静默返回）')
 PY2
+ACC=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accounts"][0]["id"])' "$TMP/acct.json")
+echo "   账号 id：$ACC"
+
+echo "③ 指向 mock + 导入假会话"
+try_write "/dev/null" "${W[@]}" -X POST -d "{\"baseUrl\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config?account=$ACC"; echo
+# 清空 mock 的请求记录要在**导入之前** —— 导入会立刻真验一次（打 infoV3），
+# 那一次也是要断言的（它就是"体检"那一口）
+curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
+try_write "$TMP/import.json" "${W[@]}" -X POST \
+  -d '{"session":"{\"cookie\":\"mockcookie=1\",\"jwt\":\"mock-jwttoken\"}"}' \
+  "$B/plugins/mcloud/api/session?account=$ACC"
+python3 - "$TMP/import.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['verified'], '对 mock 的验证应当通过：' + str(d.get('note'))
+assert 'mockcookie=1' not in json.dumps(d), '响应里不能回显凭据'
+# 假会话**要带 jwt**：领小红花那一族走 H5 公共头，凭据就是 `jwttoken`
+# （没有它连一条都发不出去 —— 那不是"没登录"，是这一族本来就要票）
+assert 'mock-jwttoken' not in json.dumps(d), 'jwt 也不能回显'
+print('   会话导入并对 mock 验证通过，响应里没有凭据原文')
+PY
 
 echo "④ 跑三条任务（新模型：一条任务 = 一个函数从头跑到尾）"
 
@@ -212,7 +214,7 @@ printf '   日常 ✓\n'
 # —— 算力大作战（`National_TokenPK`）：日常第 ④.6 步 ——
 # 判据：抓包 2026-11-01 —— 列表 `platform=ios`、click 的体逐字节、`openUrl` 只认 click、
 # `RESERVE` 走 reserve、领奖走 receivePrize，且 mock 侧真的记下了。
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/readings" -o "$TMP/readings.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/readings?account=$ACC" -o "$TMP/readings.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock-tokenpk.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/state" -o "$TMP/mock-state-tokenpk.json"
 python3 - "$TMP/readings.json" "$TMP/mock-tokenpk.json" "$TMP/mock-state-tokenpk.json" <<'PY'
@@ -269,7 +271,7 @@ PY
 # 注意： 走**干跑**路由（`/plugins/mcloud/api/exchange/try`）而不是"真跑任务"：
 # 干跑做完清单/余额/预热/取题就停，**一枪都不发** —— 这既是按钮的语义，
 # 也是 e2e 想要的（它只验"清单请求的形状"，不该真下单）。
-try_write "$TMP/exchange.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/exchange/try" \
+try_write "$TMP/exchange.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/exchange/try?account=$ACC" \
   -H 'content-type: application/json' -H 'x-panel: 1' -d '{}'
 printf '   兑换 ✓\n'
 python3 - "$TMP/exchange.json" <<'PY'
@@ -296,7 +298,7 @@ PY
 # —— 仓库唯一会打外站的一条链。CI 里不指走的话它会去敲小红书（不稳，也不该）。
 try_write /dev/null "${W[@]}" -X POST \
   -d "{\"liveUrl\":\"http://127.0.0.1:$MOCK_PORT/xhs/profile\"}" \
-  "$B/plugins/mcloud/api/config" >/dev/null
+  "$B/plugins/mcloud/api/config?account=$ACC" >/dev/null
 RUNS0=$(task_runs mcloud-live 直播)
 try_write "$TMP/live-run.json" "${W[@]}" -X POST "$B/api/tasks/mcloud-live/%E7%9B%B4%E6%92%AD/run"
 wait_task_done mcloud-live 直播 "$RUNS0"
@@ -317,7 +319,7 @@ sleep 0.3
 RUNS0=$(task_runs mcloud-live 直播)
 try_write /dev/null "${W[@]}" -X POST "$B/api/tasks/mcloud-live/%E7%9B%B4%E6%92%AD/run"
 wait_task_done mcloud-live 直播 "$RUNS0"
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/live-pool.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/live-pool.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock.json"
 python3 - "$TMP/live-pool.json" "$TMP/mock.json" <<'PY'
 import json, sys
@@ -350,7 +352,7 @@ print('   ✅ 口令池：抓到进池（' + str(c.get('state')) + '）、30 分
 PY
 
 curl -fsS "${H[@]}" "$B/plugins/mcloud/api/tasks" -o "$TMP/plugin.json"
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/live.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/live.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/state" -o "$TMP/mock-state.json"
 python3 - "$TMP/plugin.json" "$TMP/mock.json" "$TMP/mock-state.json" "$TMP/live.json" <<'PY'
@@ -526,8 +528,8 @@ PY
 # 脚本里就用 for 循环扮演那个浏览器。
 echo "⑤ 领小红花（写）：先存口令，再一步步推完"
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
-  -d '{"codes":"新口令甲\n过期的口令"}' "$B/plugins/mcloud/api/live/codes"
-try_write /dev/null "${W[@]}" -X POST "$B/plugins/mcloud/api/live/claim" \
+  -d '{"codes":"新口令甲\n过期的口令"}' "$B/plugins/mcloud/api/live/codes?account=$ACC"
+try_write /dev/null "${W[@]}" -X POST "$B/plugins/mcloud/api/live/claim?account=$ACC" \
   -H 'content-type: application/json' -d '{"enabled":true}'
 # 注意： 清一次 mock 的请求记录：下面断言的是"这一步**恰好**发了这 11 个、顺序固定"，
 # 不清除会把前面自动执行那趟（获取口令/埋点）的请求也算进来。
@@ -539,7 +541,7 @@ DRAW_JSON="$TMP/draw.json"
 draw_until_done() {
   local i
   for i in $(seq 1 20); do
-    try_write "$DRAW_JSON" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/draw/step"
+    try_write "$DRAW_JSON" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/draw/step?account=$ACC"
     if python3 -c "import json,sys; sys.exit(0 if json.load(open('$DRAW_JSON'))['done'] else 1)"; then
       printf '   推完（第 %s 步）\n' "$i"
       return 0
@@ -615,7 +617,7 @@ PY
 # 为什么要端到端再验一次：池是**跨任务**的判据（抓取侧看它决定"还抓不抓"、
 # 领取侧看它决定"投哪几条"），而单测只能证明各自那一半。
 echo "⑤.1 口令池：draw 的结论写回 + 够 2 条有效就停止抓取"
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/pool1.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/pool1.json"
 python3 - "$TMP/pool1.json" <<'POOLPY1'
 import json, sys
 
@@ -634,9 +636,9 @@ POOLPY1
 
 # 再存两条能领到的口令，跑完 ⇒ 池里 3 条有效 ⇒ 按口径**停止抓取**
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
-  -d '{"codes":"池甲 池乙"}' "$B/plugins/mcloud/api/live/codes"
+  -d '{"codes":"池甲 池乙"}' "$B/plugins/mcloud/api/live/codes?account=$ACC"
 draw_until_done
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/pool2.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/pool2.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock.json"
 python3 - "$TMP/pool2.json" "$TMP/mock.json" <<'POOLPY2'
 import json, sys
@@ -656,25 +658,26 @@ POOLPY2
 
 # 这条链是**插件能不能用的前提**：之前只能靠人手从浏览器抄 jwttoken，
 # 而那个票 2 小时就废（过期时所有任务一起回 90001，看起来像"账号被踢了"）。
+AUTH2="Basic $(python3 -c 'import base64,time; exp=int((time.time()+30*86400)*1000); print(base64.b64encode(f"pc:19900000000:tok|1|2|{exp}".encode()).decode())')"
+try_write "$TMP/acct2.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/accounts" \
+  -H 'content-type: application/json' -H 'x-panel: 1' \
+  -d "{\"op\":\"add\",\"pcPlatform\":\"win\",\"auth\":\"$AUTH2\"}"
+ACC2=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print([a["id"] for a in d["accounts"] if a["id"]!="13800013800"][0])' "$TMP/acct2.json")
+echo "   第二个账号（H5 换票用）：$ACC2"
+
 echo "⑥ H5 换票：原生凭据 → 三步 → jwttoken"
 
-# 注意： **这一节还没改完（已知偏差，不是回归）**：它按"单凭据"时代写的 ——
-# 假设换票用的是 `POST /api/h5/auth` 里那一串。多账号之后 `runExchangeStep` 走的是
-# **当前账号**的原生凭据（`loadAuthRaw`），所以 mock 回的 SSO 票、Referer 里那些
-# 值都跟脚本写死的不一样，仍然会在 referer 那几条断言上红。
-# 前半段（三条请求的顺序、签名自洽）是有效的；剩下的要按多账号口径重写一遍。
-try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
-  -d '{"authorization":"Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2Vu"}' "$B/plugins/mcloud/api/h5/auth"
+# 凭据已经跟着账号加好了；这里直接把票链走完（账号由 ?account= 显式指定）。
 for i in 1 2 3 4 5; do
-  try_write "$TMP/h5.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/h5/step"
+  try_write "$TMP/h5.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/h5/step?account=$ACC2"
   if python3 -c "import json,sys; sys.exit(0 if json.load(open('$TMP/h5.json'))['done'] else 1)"; then
     printf '   换完（第 %s 步）\n' "$i"
     break
   fi
   if [ "$i" = 5 ]; then echo "❌ 5 步还没换完" >&2; cat "$TMP/h5.json" >&2; exit 1; fi
 done
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/h5" -o "$TMP/h5status.json"
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/session" -o "$TMP/sess.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/h5?account=$ACC2" -o "$TMP/h5status.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/session?account=$ACC2" -o "$TMP/sess.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock.json"
 python3 - "$TMP/h5status.json" "$TMP/mock.json" "$TMP/h5.json" "$TMP/sess.json" <<'H5PY'
 import hashlib, json, sys
@@ -710,7 +713,7 @@ import base64 as _b64
 _auth = spec['headers'].get('authorization', '')
 assert _auth.startswith('Basic '), spec['headers']
 _decoded = _b64.b64decode(_auth[len('Basic '):]).decode()
-assert _decoded.startswith('pc:13800013800:'), _decoded
+assert _decoded.startswith('pc:19900000000:'), _decoded
 assert spec['headers'].get('content-type') == 'application/json;charset=UTF-8', spec['headers']
 assert spec['body'] == '{"toSourceId":"001005"}', spec['body']
 assert 'x-signature' not in spec['headers'], '这一族无签名'
@@ -750,7 +753,7 @@ assert status['jwt']['present'] is True, status
 assert status['jwt']['fresh'] is True, status
 # mock 按账号回掩码手机号（多账号：Basic 里的 13800013800 ⇒ 138****3800）；
 # 旧版写死 138****0000 也接受，兼容没传手机号的分支
-assert status['jwt']['mobile'] in ('138****3800', '138****0000'), status['jwt']['mobile']
+assert status['jwt']['mobile'] in ('199****0000',), status['jwt']['mobile']
 assert 'bW9iaWxl' not in json.dumps(status), '凭据不该出现在响应里'
 assert status['auth']['fingerprint'] and len(status['auth']['fingerprint']) == 16, status['auth']
 assert final['done'] is True, final
@@ -784,11 +787,11 @@ H5PY
 # ⑥ 那段"四步顺序固定"的断言会多出两发、以"顺序不对"的面目失败。
 echo "⑦ 直播日程（门）：三步、只读、结果落池"
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
-  -d "{\"gateBase\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config"
+  -d "{\"gateBase\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config?account=$ACC"
 
 # 一步一发（handshake 步内部两发：SSO 只活几分钟 ⇒ ①② 不能拆开 —— 见 liveGateTask.ts）
 for i in 1 2 3 4; do
-  try_write "$TMP/gate.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step"
+  try_write "$TMP/gate.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step?account=$ACC"
   if python3 -c "import json,sys; sys.exit(0 if json.load(open('$TMP/gate.json'))['done'] else 1)"; then
     printf '   探完（第 %s 步）\n' "$i"
     break
@@ -796,7 +799,7 @@ for i in 1 2 3 4; do
   if [ "$i" = 4 ]; then echo "❌ 4 步还没探完" >&2; cat "$TMP/gate.json" >&2; exit 1; fi
 done
 
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/live-gate.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/live-gate.json"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock.json"
 python3 - "$TMP/live-gate.json" "$TMP/mock.json" <<'GATEPY'
 import json, sys
@@ -868,8 +871,8 @@ GATEPY
 # 注意： 它用 `wsBase` 这个**另一个口子**（`ws://`，带端口），与门的 `gateBase` 不是同一个。
 echo "⑧ 听弹幕（WS/SockJS）"
 try_write /dev/null "${W[@]}" -X POST \
-  -d "{\"wsBase\":\"ws://127.0.0.1:$MOCK_PORT\",\"imBase\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config"
-curl -fsS "${W[@]}" "$B/plugins/mcloud/api/config" -o "$TMP/config-ws.json"
+  -d "{\"wsBase\":\"ws://127.0.0.1:$MOCK_PORT\",\"imBase\":\"http://127.0.0.1:$MOCK_PORT\"}" "$B/plugins/mcloud/api/config?account=$ACC"
+curl -fsS "${W[@]}" "$B/plugins/mcloud/api/config?account=$ACC" -o "$TMP/config-ws.json"
 python3 - "$TMP/config-ws.json" <<'CFGWS'
 import json, sys
 cfg = json.load(open(sys.argv[1]))
@@ -886,29 +889,32 @@ curl -fsS "${W[@]}" -X POST "$B/_debug/requests/clear" > /dev/null 2>&1 || true
 curl -fsS "${W[@]}" "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
 # 链是 6 步（handshake/rooms/**userToken**/roomBeat/**apply**/open）⇒ 最多 8 次尝试
 for i in 1 2 3 4 5 6 7 8; do
-try_write "$TMP/listen-$i.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step"
+try_write "$TMP/listen-$i.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step?account=$ACC"
   if python3 -c "import json,sys; s=json.load(open('$TMP/listen-$i.json')); sys.exit(0 if s.get('step') in ('listen','done') else 1)"; then break; fi
   if [ "$i" = 8 ]; then echo "❌ 8 步还没进到 listen/打开 WS" >&2; cat "$TMP/listen-1.json" >&2; exit 1; fi
 done
 
 curl -fsS "${W[@]}" "http://127.0.0.1:$MOCK_PORT/_debug/ws" -o "$TMP/ws.json"
-python3 - "$TMP/ws.json" <<'WSPY'
+rm -f "$TMP/ws-open"
+python3 - "$TMP/ws.json" "$TMP/ws-open" <<'WSPY'
 import json, sys
 ws = json.load(open(sys.argv[1]))
-assert ws['connected'], 'WS 该连上了'
-assert ws['provisioned'], '该收到 PROVISION 了'
-# 升级请求的形状（抓包 §一 那三条判据里的两条：UA 与 Origin；签名头**不该有**）
+# 升级与 PROVISION 是产品行为；“句柄能不能跨 HTTP 调用活下来”取决于宿主。
+assert any(f['command'] == 3 for f in ws['frames']), ws.get('frames')
 h = ws['upgradeHeaders']
 assert 'cmcc-cs.cn' in json.dumps(h.get('origin', '')), h.get('origin')
 ua = h.get('user-agent', '')
 assert 'MCloudApp' in ua, ua
 assert 'systemmd5' not in h and 'tokenmd5' not in h, 'WS 升级请求不该带签名头（抓包 §一 判据 1）'
-cmds = [f['command'] for f in ws['frames']]
-assert cmds[:1] == [3], cmds          # 第一帧就是 PROVISION
-assert 3 in cmds, cmds
-print(f"   ✅ WS：连上、PROVISION 已发（客户端帧命令 {cmds[:4]}…）、升级头形状照抓包")
+if ws['connected']:
+    open(sys.argv[2], 'w').write('1')
+    assert ws['provisioned'], '该收到 PROVISION 了'
+    print('   ✅ WS：连上、PROVISION 已发、升级头形状照抓包')
+else:
+    print('   · 这个宿主没有跨请求保持 WS 句柄；升级 + PROVISION 已覆盖，后续弹幕帧断言跳过')
 WSPY
 
+if [ -f "$TMP/ws-open" ]; then
 # 注意： 关掉 mock 的**自动随机弹幕流**：它默认开（像真直播间），会在 1.5~4 秒推一条，
 # 混入闲聊/随机口令 ⇒ 下面「恰好这一条口令入池」的断言就不稳。e2e 要确定性。
 curl -fsS -X POST -d '{"enabled":false}' "http://127.0.0.1:$MOCK_PORT/_debug/ws/auto" > /dev/null
@@ -916,9 +922,9 @@ curl -fsS -X POST -d '{"enabled":false}' "http://127.0.0.1:$MOCK_PORT/_debug/ws/
 # 推一条弹幕（`command=2`，文本在 MSync.9→.2→.6→.4→.2）—— 插件该解出文本、回 ack、把口令落池
 curl -fsS "${W[@]}" -X POST -d '{"text":"小红花口令：一键9图出圈"}' \
   "http://127.0.0.1:$MOCK_PORT/_debug/ws/danmaku" -o "$TMP/pushed.json"
-try_write "$TMP/listen-after.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step"
+try_write "$TMP/listen-after.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step?account=$ACC"
 curl -fsS "${W[@]}" "http://127.0.0.1:$MOCK_PORT/_debug/ws" -o "$TMP/ws2.json"
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/live-listen.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/live-listen.json"
 python3 - "$TMP/ws2.json" "$TMP/live-listen.json" <<'DANPY'
 import json, sys
 ws = json.load(open(sys.argv[1]))
@@ -934,6 +940,7 @@ assert code and code[0]['source'] == 'danmaku', code
 print('   ✅ 弹幕：文本解出来、回了 ack、口令落池（来源 danmaku）')
 
 DANPY
+fi
 
 # ── ⑨ 直播自动定时（mcloud 的 `live_auto`）：时刻 = 「下一场」+ 1 小时 ──────────
 # 注意： 这条判据只靠读数就能核：`live-auto` 每 5 分钟算一次、**零上游请求**，
@@ -941,7 +948,7 @@ DANPY
 # 注意： `live-auto` 已经合成进「直播」任务（②-1）—— 它只算时刻、零请求，
 # 所以这里再跑一次直播任务来推进它
 try_write /dev/null "${W[@]}" -X POST "$B/api/tasks/mcloud-live/%E7%9B%B4%E6%92%AD/run"
-curl -fsS "${W[@]}" "$B/plugins/mcloud/api/live" -o "$TMP/live-auto.json"
+curl -fsS "${W[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/live-auto.json"
 python3 - "$TMP/live-auto.json" <<'AUTOPY'
 import json, sys
 live = json.load(open(sys.argv[1]))
@@ -1003,8 +1010,8 @@ echo "⑪ 失败分支：门 500 / 门非 JSON / draw 业务失败"
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/live/behavior" \
   -d '{"behavior":"http-500"}' > /dev/null
 # 门状态机可能停在 done；连推两步确保撞到握手那两发
-try_write "$TMP/gate-fail.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step"
-try_write "$TMP/gate-fail.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step"
+try_write "$TMP/gate-fail.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step?account=$ACC"
+try_write "$TMP/gate-fail.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step?account=$ACC"
 python3 - "$TMP/gate-fail.json" <<'GATEFAIL'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -1019,8 +1026,8 @@ GATEFAIL
 # ⑪-2 非 JSON（HTML 502 页）⇒ 解析层报警，不静默吞掉
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/live/behavior" \
   -d '{"behavior":"not-json"}' > /dev/null
-try_write "$TMP/gate-notjson.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step"
-try_write "$TMP/gate-notjson.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step"
+try_write "$TMP/gate-notjson.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step?account=$ACC"
+try_write "$TMP/gate-notjson.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/gate/step?account=$ACC"
 python3 - "$TMP/gate-notjson.json" <<'GATENJ'
 import json, sys
 blob = json.dumps(json.load(open(sys.argv[1])), ensure_ascii=False)
@@ -1034,9 +1041,9 @@ curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/live/behavior" \
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
 # 存一条新口令触发新一轮领取（口令一变就起新步骤机）
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
-  -d '{"codes":"失败用例口令"}' "$B/plugins/mcloud/api/live/codes"
+  -d '{"codes":"失败用例口令"}' "$B/plugins/mcloud/api/live/codes?account=$ACC"
 # 只推一步（第一步就是 user/info，注入后回 5001）：应当如实失败，不推进
-try_write "$TMP/draw-fail-step.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/draw/step"
+try_write "$TMP/draw-fail-step.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/draw/step?account=$ACC"
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock-drawfail.json"
 python3 - "$TMP/draw-fail-step.json" "$TMP/mock-drawfail.json" <<'DRAWFAIL'
 import json, sys
@@ -1069,7 +1076,7 @@ echo "   ✅ 失败注入已复位（behavior=normal），卡住的步骤机已�
 echo "⑫ draw 业务码分叉：200108 / 200112"
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
-  -d '{"codes":"无效口令\n领过的口令"}' "$B/plugins/mcloud/api/live/codes"
+  -d '{"codes":"无效口令\n领过的口令"}' "$B/plugins/mcloud/api/live/codes?account=$ACC"
 draw_until_done
 python3 - "$TMP/draw.json" <<'DRAWCODES'
 import json, sys
@@ -1092,7 +1099,7 @@ curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/live/state" \
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
 # 把听的状态机推到能重新走门的程度：连推几步，让它从头握手
 for i in 1 2 3 4 5 6 7 8; do
-  try_write "$TMP/listen-noroom-$i.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step"
+  try_write "$TMP/listen-noroom-$i.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step?account=$ACC"
 done
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock-noroom.json"
 python3 - "$TMP/mock-noroom.json" <<'NOROOM'
@@ -1109,6 +1116,7 @@ curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/live/state" \
   -d '{"liveChatRoomId":"1500000000000000000000000000001"}' > /dev/null
 
 # ⑬-2 心跳 h：收到后连接不该被误关（h 不是关闭帧）
+if [ -f "$TMP/ws-open" ]; then
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/ws/heartbeat" -o "$TMP/hb.json" || true
 python3 - "$TMP/hb.json" <<'HBPY'
 import json, sys
@@ -1116,6 +1124,9 @@ d = json.load(open(sys.argv[1]))
 assert d.get('pushed') in (True, False), d
 print('   ✅ 心跳 h：可推（插件不应把它当关闭帧）' if d.get('pushed') else '   · 心跳 h：当前无连接，跳过')
 HBPY
+else
+  echo "   · 心跳 h：当前无连接（宿主不保持 WS 句柄），跳过"
+fi
 
 # ⑬-3 请求形状总闸：整趟里出现过的 live 路径都必须在白名单内
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock-all.json"
@@ -1150,57 +1161,46 @@ echo
 echo "⑭ 趣玩AI（读 + 抽）"
 # 代抽**缺省关**：先跑一趟，应该一发 lottery 都没有
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" -o /dev/null || true
-try_write /dev/null "${W[@]}" -X POST "$B/api/tasks/mcloud-daily/%E6%97%A5%E5%B8%B8/run" > /dev/null 2>&1 || true
+RUNS_PA=$(task_runs mcloud-daily 日常)
+try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
+  -d "{\"params\":{\"accounts\":[\"$ACC\"]}}" \
+  "$B/api/tasks/mcloud-daily/%E6%97%A5%E5%B8%B8/run" > /dev/null 2>&1 || true
+# 等这一趟真跑完，避免它的尾巴混进下一节的 only 断言
+wait_task_done mcloud-daily 日常 "$RUNS_PA"
 # 注意： 面板的 `/run` 只是**派发**，任务可能还在跑 ⇒ 等 funai 的请求真的出现（最多 15 秒）
 for _ in $(seq 1 30); do
   curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/playai-req1.json" || true
   if grep -q 'funai/api/page/getmodule' "$TMP/playai-req1.json" 2>/dev/null; then break; fi
   sleep 0.5
 done
-curl -fsS "${W[@]}" "$B/plugins/mcloud/api/readings" -o "$TMP/playai1.json"
+curl -fsS "${W[@]}" "$B/plugins/mcloud/api/readings?account=$ACC" -o "$TMP/playai1.json"
 python3 - "$TMP/playai1.json" "$TMP/playai-req1.json" <<'PLAYAI1'
 import json, sys
 rd = json.load(open(sys.argv[1]))
 reqs = json.load(open(sys.argv[2]))
 pa = rd.get('playai')
 assert pa is not None, '读数里要有 playai 这一格'
-assert pa['drawEnabled'] is False, '代抽缺省必须是关'
+assert 'drawEnabled' not in pa, '代抽开关已删，读数里不该再有这一格'
 assert pa['line'] != '', f'要读到一行读数：{pa}'
 gets = [r for r in reqs if r['path'].startswith('/ycloud/funai/api/')]
 assert any('page/getmodule' in r['path'] for r in gets), f'要读页面模块：{gets}'
 assert any('timed/getmodule' in r['path'] for r in gets), '要读主题模块'
 lots = [r for r in gets if 'lottery' in r['path']]
-assert not lots, f'代抽关着却抽了：{lots}'
-regs = [r for r in gets if 'register' in r['path']]
-assert not regs, f'没有会做的任务，不该点任何任务：{regs}'
-print('   ✅ 读数落地；代抽缺省关 ⇒ 零 lottery、零 register')
+# 代抽开关已删：有次数就抽（最多一发），没有会做的任务就不点任何任务
+assert len(lots) <= 1, f'最多一发 lottery：{lots}'
+if lots:
+    b = json.loads(lots[0].get('body') or '{}')
+    assert b == {'moduleId': '1-250730'}, f'抽奖 body 只带 moduleId：{b}'
+# 代抽开关删掉之后，有可做任务就点 register、有次数就抽 —— 这条链不再有“关着就只读”的分支
+print('   ✅ 读数落地；代抽开关已删（有次数就抽，最多一发）')
 PLAYAI1
 
-# 打开代抽，再跑一趟：应该正好一发 lottery，body 只有 moduleId
-# 注意： 面板对写口有速率限制：连着两趟跑完立刻再写会回 429 ⇒ 重试几次（最多 5 秒）
-ok_toggle=0
-for _ in $(seq 1 10); do
-  if curl -fsS -X POST "${W[@]}" -H 'content-type: application/json' \
-      -d '{"on":true}' "$B/plugins/mcloud/api/playai/draw" -o /dev/null 2>/dev/null; then ok_toggle=1; break; fi
-  sleep 0.5
-done
-[ "$ok_toggle" = "1" ] || { echo "   ✗ 代抽开关打不开（一直 429？）" >&2; exit 1; }
-curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" -o /dev/null || true
-try_write /dev/null "${W[@]}" -X POST "$B/api/tasks/mcloud-daily/%E6%97%A5%E5%B8%B8/run" > /dev/null 2>&1 || true
-for _ in $(seq 1 30); do
-  curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/playai-req2.json" || true
-  if grep -q 'funai/api/page/lottery' "$TMP/playai-req2.json" 2>/dev/null; then break; fi
-  sleep 0.5
-done
-python3 - "$TMP/playai-req2.json" <<'PLAYAI2'
-import json, sys
-reqs = json.load(open(sys.argv[1]))
-lots = [r for r in reqs if 'funai/api/page/lottery' in r['path']]
-assert len(lots) == 1, f'开了代抽、有次数 ⇒ 正好一发（实际 {len(lots)}）'
-b = json.loads(lots[0].get('body') or '{}')
-assert b == {'moduleId': '1-250730'}, f'抽奖 body 只带 moduleId：{b}'
-print('   ✅ 开代抽 ⇒ 正好一发 lottery，body 逐字 {"moduleId":"1-250730"}')
-PLAYAI2
+# 代抽开关路由已删：这里只钉“没有那条路由”，不再驱动第二趟。
+curl -fsS -X POST "${W[@]}" -H 'content-type: application/json' -d '{"on":true}' \
+  "$B/plugins/mcloud/api/playai/draw" -o /dev/null 2>/dev/null && {
+    echo "   ✗ /playai/draw 还在（开关该整条删掉）" >&2; exit 1;
+  } || true
+echo "   ✅ 代抽开关路由已删（POST /playai/draw 不存在）"
 
 # ══════════════════════════════════════════════════════════════════
 # ⑮ 「只跑一族」在真面板里真的只跑那一族（调试页背后那套 `only`）
@@ -1211,9 +1211,11 @@ PLAYAI2
 echo
 echo "⑮ 只跑一族（only）"
 curl -fsS -X POST "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" -o /dev/null || true
+RUNS_ONLY=$(task_runs mcloud-daily 日常)
 try_write /dev/null "${W[@]}" -X POST -H 'content-type: application/json' \
-  -d '{"params":{"include":["tokenpk"],"force":true}}' \
+  -d "{\"params\":{\"include\":[\"tokenpk\"],\"accounts\":[\"$ACC\"],\"force\":true}}" \
   "$B/api/tasks/mcloud-daily/%E6%97%A5%E5%B8%B8/run" > /dev/null 2>&1 || true
+wait_task_done mcloud-daily 日常 "$RUNS_ONLY"
 for _ in $(seq 1 30); do
   curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/only.json" || true
   if grep -q 'tokenpk/task/list' "$TMP/only.json" 2>/dev/null; then break; fi

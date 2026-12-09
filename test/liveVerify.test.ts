@@ -4,7 +4,7 @@
 // ② 结论和「谁验的」要落进池子（已使用也算有效 + 记录操作者账号）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
 import { emptyPool, loadPoolFrom, note, savePoolTo } from '../src/mcloud/koulingPool.ts';
 import { verifyCode } from '../src/mcloud/tasks/liveVerify.ts';
@@ -38,7 +38,7 @@ function fakeUpstream(drawCode = 0) {
 }
 
 function seeded(code: string) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
   const pool = emptyPool();

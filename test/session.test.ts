@@ -19,11 +19,12 @@ import {
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { testDeps } from './helpers.ts';
 import { SESSION_KEY, loadSession, saveSession } from '../src/store/types.ts';
-import { idOf, selectAccount, upsertAccount } from '../src/mcloud/accounts.ts';
+import { idOf, upsertAccount } from '../src/mcloud/accounts.ts';
 import { DAILY_DONE_KEY, DAILY_LAST_KEY, readDailyRun } from '../src/mcloud/dailyState.ts';
 import { STATE_LAST_TASKLIST } from '../src/mcloud/tasks/taskList.ts';
 import { SHOW_LOADING } from '../src/mcloud/h5.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore, memGlobalStore } from '../src/store/memory.ts';
+import { accountStore, rawStoreOf } from '../src/store/scope.ts';
 import { generateSignature } from '../src/mcloud/sign.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 
@@ -92,7 +93,7 @@ test('脱敏：短凭据也不能吐内容，长凭据只给前 4 位', async ()
 });
 
 test('安全断言：状态里没有凭据原文', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   importSession(
     store,
@@ -113,7 +114,7 @@ test('安全断言：状态里没有凭据原文', async () => {
 });
 
 test('体检：没有会话时一个请求都不发', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   let called = 0;
   const r = await verifySession({
@@ -130,7 +131,7 @@ test('体检：没有会话时一个请求都不发', async () => {
 });
 
 test('体检：发出去的请求形状正确，成功与失败都记录在案', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   importSession(store, { cookie: COOKIE, jwt: 'J', deviceId: 'D', savedAt: NOW }, NOW);
 
@@ -181,15 +182,16 @@ test('体检：发出去的请求形状正确，成功与失败都记录在案',
 });
 
 test('路由：状态不回显凭据、导入后立刻真验、坏输入 400、能清空', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  const { account } = upsertAccount(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW, 'A');
   const routes = mcloudRoutes(
     testDeps(store, { transport: okTransport, now: NOW, log: logNothing }),
   );
   const call = async (method: string, path: string, body?: string) => {
     const r = routes.find((x) => x.method === method && x.path === path);
     assert.ok(r, `没有这条路由：${method} ${path}`);
-    return await r.handler({ method, path, body });
+    return await r.handler({ method, path, query: `account=${account.id}`, body });
   };
 
   // GET 状态：空的时候也 200，且不泄漏
@@ -246,7 +248,7 @@ test('路由：状态不回显凭据、导入后立刻真验、坏输入 400、�
       log: logNothing,
     }));
     const h = routes2.find((x) => x.method === 'POST' && x.path.endsWith('/session'))!;
-    await h.handler({ method: 'POST', body: JSON.stringify({ session: COOKIE }) });
+    await h.handler({ method: 'POST', query: `account=${account.id}`, body: JSON.stringify({ session: COOKIE }) });
     assert.equal(url, 'http://127.0.0.1:9/ycloud/signin/page/infoV3?client=app');
   } finally {
     await call('POST', '/plugins/mcloud/api/config', JSON.stringify({ baseUrl: '' }));
@@ -261,158 +263,72 @@ test('路由：状态不回显凭据、导入后立刻真验、坏输入 400、�
   // 注意：这条是**真断言**：先写一条失败原因，接口必须把它读出来 ——
   // 如果接口不返回这个字段（早期实现曾因此出错），上面那句 deepEqual({}) 会**永远通过**，
   // 等于没测。负向验证：往 state 里塞一条，必须出现在结果里。
-  store.setState('mcloud.last_error.prizes', 'code=90001 未登录 @ ' + NOW, NOW);
+  accountStore(rawStoreOf(store), account.id).setState('mcloud.last_error.prizes', 'code=90001 未登录 @ ' + NOW, NOW);
   const t2 = JSON.parse((await call('GET', '/plugins/mcloud/api/tasks')).body);
   assert.match(t2.lastErrorByTask.prizes ?? '', /90001/);
 });
 
 // 会话按账号分（F-049）══════════════════
 
-test('⚠ 多账号：会话不能串（A 的任务不能读到 B 的票）', async () => {
-  // # 这是 F-048 的**上一层**
-  //
-  // F-048 修的是「票」（`mcloud.h5.jwt.<账号>.<配方>`）。但**任务读票的唯一入口**
-  // 是 `loadSession`，而它原来读的是 `SESSION_KEY = 'mcloud.session'` ——
-  // **一个全局槽位**。所以：
-  //
-  // 账号 A 换票 → saveSession({jwt: A 的票})
-  // 账号 B 换票 → saveSession({jwt: B 的票}) ← **A 那张被覆盖**
-  // 账号 A 的任务 → 读会话 ⇒ 带的是 **B 的票**
-  //
-  // 注意：这一层的症状比 F-048 **更难查**：F-048 是"B 根本不换票"（看得出来）；
-  // 这一层是"两个账号都换了、票都对、但请求以对方的身份发出去"，
-  // 而且**只在"一趟跑两个账号"时才出现** —— 单账号测不出来。
-  const store = memStore();
-  store.ensureSchema();
+test('⚠ 多账号：会话不能串（A 的 store 不能读到 B 的票）', () => {
+  const store = memAccountStore('test');
   const A = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2VuQQ==';
   const B = 'Basic bW9iaWxlOjEzOTAwMDAwMDAwOnRva2VuQg==';
   upsertAccount(store, A, NOW, 'A 号');
   upsertAccount(store, B, NOW, 'B 号');
+  const raw = rawStoreOf(store);
+  const oneA = accountStore(raw, idOf(A));
+  const oneB = accountStore(raw, idOf(B));
 
-  selectAccount(store, idOf(A), NOW);
-  saveSession(store, { cookie: '', jwt: 'JWT-A', savedAt: '' }, NOW);
-  selectAccount(store, idOf(B), NOW);
-  saveSession(store, { cookie: '', jwt: 'JWT-B', savedAt: '' }, NOW);
-
-  assert.equal(loadSession(store)?.jwt, 'JWT-B', 'B 读到自己那张');
-
-  // 注意：切回 A —— A 那张**必须还在**
-  selectAccount(store, idOf(A), NOW);
-  assert.equal(
-    loadSession(store)?.jwt,
-    'JWT-A',
-    '⚠ A 的会话被 B 覆盖了 ⇒ A 会以 B 的身份发请求',
-  );
-
-  // 注意：两边的**键名是同一个**（都是 `SESSION_KEY`）—— 分账号靠的是
-  // `scoped()` 把袋名加进去，而不是靠调用方拼不同的键。
-  // 所以这里断言的是**效果**不同，而不是键名不同。
-  // （曾经这里有 `sessionKey(store)`，它按账号拼键 —— 那要求每个调用点都记得用，
-  // 而"记得"是纪律不是结构；现在删掉了。）
-  selectAccount(store, idOf(A), NOW);
-  const va = loadSession(store)?.jwt;
-  selectAccount(store, idOf(B), NOW);
-  const vb = loadSession(store)?.jwt;
-  assert.equal(va, 'JWT-A');
-  assert.equal(vb, 'JWT-B');
-  assert.notEqual(va, vb, '两个账号必须读到不同的会话');
+  saveSession(oneA, { cookie: '', jwt: 'JWT-A', savedAt: '' }, NOW);
+  saveSession(oneB, { cookie: '', jwt: 'JWT-B', savedAt: '' }, NOW);
+  assert.equal(loadSession(oneA)?.jwt, 'JWT-A');
+  assert.equal(loadSession(oneB)?.jwt, 'JWT-B');
+  assert.notEqual(loadSession(oneA)?.jwt, loadSession(oneB)?.jwt, '两个账号必须读到不同的会话');
 });
 
-test('单账号那套（没有账号列表）仍然用**裸键**，老数据照常读得到', async () => {
-  const store = memStore();
-  store.ensureSchema();
-  // 直接往裸键里塞一份会话 —— 模拟升级前的老数据
-  // 没有当前账号 ⇒ 落在 `default` 那个袋里；老数据由加载时的 `migrateFlatKeys` 搬进去。
-  store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'OLD', savedAt: NOW }), NOW);
-  assert.equal(loadSession(store)?.jwt, 'OLD', '没有账号时也读得到（走 default 袋）');
+test('没有“裸键回落”：global store 读会话直接抛', () => {
+  const g = memGlobalStore();
+  assert.throws(() => g.getState(SESSION_KEY), /属于账号作用域/);
 });
 
-test('⚠ 切账号**不会**把会话漏到新账号名下', async () => {
-  // 反方向的错：如果实现成"读不到就回落到裸键"，那么切到一个新账号时
-  // 会读到**上一个账号**的会话 —— 同样是串身份，而且更隐蔽
-  const store = memStore();
-  store.ensureSchema();
-  const A = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2VuQQ==';
-  const B = 'Basic bW9iaWxlOjEzOTAwMDAwMDAwOnRva2VuQg==';
-  // 裸键里放一份"老会话"
-  store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'LEGACY', savedAt: NOW }), NOW);
-
-  upsertAccount(store, A, NOW, 'A');
-  selectAccount(store, idOf(A), NOW);
-  assert.equal(loadSession(store), null, '⚠ 有当前账号时**不许**回落到裸键里的老会话');
-
-  // 没有当前账号时才回落到裸键
-  selectAccount(store, '', NOW);
-  assert.equal(loadSession(store)?.jwt, 'LEGACY', '清掉当前账号 ⇒ 才回落');
-});
-
-// 其它按账号的状态键（F-050）══════════════
-
-test('⚠ 多账号：「今天跑完了」的标记不能是全局的（否则第二个账号被整个跳过）', async () => {
-  // 这是 F-049 的**同一个类**，但后果更直接：
-  //
-  // 账号 A 跑完日常 → 落 `done_date = 今天`
-  // 账号 B 的日常 → 看到"今天跑过了" ⇒ **整个被跳过**
-  //
-  // 也就是**第二个账号的日常一次都不跑**，而界面显示"今天已完成"（看着是对的）。
-  const store = memStore();
-  store.ensureSchema();
+test('⚠ 多账号：「今天跑完了」的标记不能是全局的（否则第二个账号被整个跳过）', () => {
+  const store = memAccountStore('test');
   const A = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2VuQQ==';
   const B = 'Basic bW9iaWxlOjEzOTAwMDAwMDAwOnRva2VuQg==';
   upsertAccount(store, A, NOW, 'A');
   upsertAccount(store, B, NOW, 'B');
+  const raw = rawStoreOf(store);
+  const oneA = accountStore(raw, idOf(A));
+  const oneB = accountStore(raw, idOf(B));
 
   const today = NOW.slice(0, 10);
-  selectAccount(store, idOf(A), NOW);
-  store.setState(DAILY_DONE_KEY, today, NOW);
-
-  assert.equal(store.getState(DAILY_DONE_KEY), today, 'A 落下了标记');
-  selectAccount(store, idOf(B), NOW);
-  assert.notEqual(
-    store.getState(DAILY_DONE_KEY),
-    today,
-    '⚠ B 读到了 A 的标记 ⇒ B 的日常会被整个跳过',
-  );
-  selectAccount(store, idOf(A), NOW);
-  assert.equal(store.getState(DAILY_DONE_KEY), today, 'A 的标记还在');
+  oneA.setState(DAILY_DONE_KEY, today, NOW);
+  assert.equal(oneA.getState(DAILY_DONE_KEY), today, 'A 落下了标记');
+  assert.notEqual(oneB.getState(DAILY_DONE_KEY), today, '⚠ B 读到了 A 的标记');
 });
 
-test('⚠ 多账号：「上次跑成什么样」也不能是全局的（否则界面显示别人的结果）', async () => {
-  const store = memStore();
-  store.ensureSchema();
+test('⚠ 多账号：「上次跑成什么样」也不能是全局的', () => {
+  const store = memAccountStore('test');
   const A = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2VuQQ==';
   const B = 'Basic bW9iaWxlOjEzOTAwMDAwMDAwOnRva2VuQg==';
   upsertAccount(store, A, NOW, 'A');
   upsertAccount(store, B, NOW, 'B');
+  const raw = rawStoreOf(store);
+  const oneA = accountStore(raw, idOf(A));
+  const oneB = accountStore(raw, idOf(B));
 
-  selectAccount(store, idOf(A), NOW);
-  store.setState(
-    DAILY_LAST_KEY,
-    JSON.stringify({ at: NOW, ok: true, note: 'A 的结果', steps: [] }),
-    NOW,
-  );
-  selectAccount(store, idOf(B), NOW);
-  assert.equal(
-    readDailyRun(store),
-    null,
-    '⚠ B 读到了 A 的"上次结果" ⇒ 界面会显示另一个账号跑成什么样',
-  );
+  oneA.setState(DAILY_LAST_KEY, JSON.stringify({ at: NOW, ok: true, note: 'A 的结果', steps: [] }), NOW);
+  assert.equal(readDailyRun(oneB), null, '⚠ B 读到了 A 的“上次结果”');
 });
 
-test('配置类的键**不**按账号分（分了反而错）', async () => {
-  // 判据是问一句：账号 A 写进去之后，账号 B 读到它会不会做出**错的**决定？
-  // 「几点抢兑」不会 —— 它是配置，跟账号无关。分了的话表现是
-  // "在 A 名下设的时间，切到 B 就不生效了"。
-  const store = memStore();
-  store.ensureSchema();
+test('配置类的键**不**按账号分（分了反而错）', () => {
+  const store = memAccountStore('test');
   const A = 'Basic bW9iaWxlOjEzODAwMDAwMDAwOnRva2VuQQ==';
   upsertAccount(store, A, NOW, 'A');
-  selectAccount(store, idOf(A), NOW);
-  store.setState('mcloud.exchange.target_hour', '10', NOW);
-  selectAccount(store, '', NOW);
-  assert.equal(
-    store.getState('mcloud.exchange.target_hour'),
-    '10',
-    '配置不按账号分 ⇒ 切账号后仍然生效',
-  );
+  const raw = rawStoreOf(store);
+  const oneA = accountStore(raw, idOf(A));
+  const oneB = accountStore(raw, idOf('19900000000'));
+  oneA.setState('mcloud.exchange.target_hour', '10', NOW);
+  assert.equal(oneB.getState('mcloud.exchange.target_hour'), '10', '配置不按账号分 ⇒ 两个 store 都生效');
 });

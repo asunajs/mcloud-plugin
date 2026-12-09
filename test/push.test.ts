@@ -311,7 +311,7 @@ function fakeDeps(failOn: string[] = []) {
         }
         return { ok: true, status: 200, body: '{"errcode":0}', error: undefined };
       },
-      smtp: (o: Record<string, unknown>) => {
+      smtp: async (o: Record<string, unknown>) => {
         smtps.push(o);
         return { ok: true, response: '250 message accepted' };
       },
@@ -382,7 +382,7 @@ test('⚠ 企业微信拿不到 `access_token` ⇒ 失败并说清，**不拿假
       // 200 但没有 access_token（上游回了 errcode）
       return { ok: true, status: 200, body: '{"errcode":40013,"errmsg":"invalid corpid"}', error: undefined };
     },
-    smtp: () => ({ ok: true, response: '' }),
+    smtp: async () => ({ ok: true, response: '' }),
     nowMs: () => 0,
     log: () => {},
   };
@@ -404,7 +404,7 @@ test('跳过**不是失败**（没配全不算错）', async () => {
 test('邮件失败要带上服务器那句原话（`535 bad credentials` 这种）', async () => {
   const deps = {
     http: async () => ({ ok: true, status: 200, body: '{}', error: undefined }),
-    smtp: () => {
+    smtp: async () => {
       throw new Error('535 bad credentials');
     },
     nowMs: () => 0,
@@ -425,7 +425,7 @@ test('邮件缺 host / from ⇒ 跳过，不去连一个空地址', async () => 
 test('HTTP 非 2xx 算失败（**不看响应体里的 `errcode`**）', async () => {
   const deps = {
     http: async () => ({ ok: true, status: 502, body: 'bad gateway', error: undefined }),
-    smtp: () => ({ ok: true, response: '' }),
+    smtp: async () => ({ ok: true, response: '' }),
     nowMs: () => 0,
     log: () => {},
   };

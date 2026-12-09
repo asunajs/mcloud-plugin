@@ -4,8 +4,8 @@
 // 读必然超时，界面就整页写「读不到」—— 而 10 分钟前刚读过 18 件。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { upsertAccount } from '../src/mcloud/accounts.ts';
 import { saveSession } from '../src/store/types.ts';
@@ -29,11 +29,11 @@ function listBody(): string {
 }
 
 test('领奖清单：刷新失败时退回上一次的清单，并说清是哪一次的', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const auth = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
   const { account } = upsertAccount(store, auth, NOW, 'A');
-  const one = scoped(rawStoreOf(store), account.id);
+  const one = accountStore(rawStoreOf(store), account.id);
   saveSession(one, { cookie: 'c=1', jwt: 'JWT', savedAt: NOW }, NOW);
   one.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
 
@@ -49,7 +49,7 @@ test('领奖清单：刷新失败时退回上一次的清单，并说清是哪�
   )!;
 
   // ① 第一次读成功 → 清单进缓存
-  const first = JSON.parse((await route.handler({ query: '' })).body) as {
+  const first = JSON.parse((await route.handler({ query: `account=${account.id}` })).body) as {
     items: { oid: string }[];
     pending: number;
     stale?: boolean;
@@ -64,7 +64,7 @@ test('领奖清单：刷新失败时退回上一次的清单，并说清是哪�
   const route2 = mcloudRoutes(deps).find(
     (x) => x.path === '/plugins/mcloud/api/prizes' && x.method === 'GET',
   )!;
-  const second = JSON.parse((await route2.handler({ query: 'refresh=1' })).body) as {
+  const second = JSON.parse((await route2.handler({ query: 'refresh=1&account=' + account.id })).body) as {
     items: { oid: string }[];
     pending: number;
     stale?: boolean;
@@ -81,11 +81,11 @@ test('领奖清单：刷新失败时退回上一次的清单，并说清是哪�
 });
 
 test('领奖清单：没有旧清单时，读失败还是老实说读不到', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const auth = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
   const { account } = upsertAccount(store, auth, NOW, 'A');
-  const one = scoped(rawStoreOf(store), account.id);
+  const one = accountStore(rawStoreOf(store), account.id);
   saveSession(one, { cookie: 'c=1', jwt: 'JWT', savedAt: NOW }, NOW);
   one.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
 
@@ -95,7 +95,7 @@ test('领奖清单：没有旧清单时，读失败还是老实说读不到', as
   const route = mcloudRoutes(testDeps(store, { transport, now: NOW })).find(
     (x) => x.path === '/plugins/mcloud/api/prizes' && x.method === 'GET',
   )!;
-  const out = JSON.parse((await route.handler({ query: '' })).body) as {
+  const out = JSON.parse((await route.handler({ query: `account=${account.id}` })).body) as {
     pending: number;
     items: unknown[];
     stale?: boolean;

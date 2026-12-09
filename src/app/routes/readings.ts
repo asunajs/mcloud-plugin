@@ -16,28 +16,29 @@ import { claimEnabled, drawReport, loadDrawState } from '../../mcloud/tasks/live
 import { MATRIX_MARKETS, readMatrix } from '../../mcloud/tasks/appTaskMatrix.ts';
 import { DAILY_DONE_KEY, readDailyRun } from '../../mcloud/dailyState.ts';
 import { VERDICT_TEXT, readExchangeList, readPickCache, readSubscriptions } from '../../mcloud/tasks/exchangeList.ts';
-import { loadLiveCodes, loadLiveUrl, readLiveReading, readPoolSummary } from '../../mcloud/tasks/liveRoom.ts';
+import { EMPTY_SHELL_HINT_CHARS, loadLiveCodes, loadLiveUrl, readLiveReading, readPoolSummary } from '../../mcloud/tasks/liveRoom.ts';
 import { XIAOHONGSHU_KOULING_PROFILE_URL } from '../../mcloud/liveKouling.ts';
 import { accountKey, loadFreshPool, localStamp } from '../../mcloud/koulingPool.ts';
 import { loadGateBase, readGateReading } from '../../mcloud/tasks/liveGateTask.ts';
-import { currentAccountDomain, loadAccounts } from '../../mcloud/accounts.ts';
+import { accountDomainOf, loadAccounts } from '../../mcloud/accounts.ts';
 import { listenReadingLine, loadImBase, loadListenRoom, loadListenSeconds, loadListenState, loadWsBase, loadWsHeartbeat } from '../../mcloud/tasks/liveListen.ts';
 import { loadWakePlan } from '../../mcloud/tasks/liveAutoTask.ts';
 import { qrSvg } from '../../crypto/qr.ts';
 import { pcClient, qrPayload } from '../../mcloud/login.ts';
 import { loginReading } from '../../mcloud/loginSession.ts';
-import { rawStoreOf, scoped } from '../../store/scoped.ts';
-import { resolveTaskAccounts, taskAccountsView } from '../../mcloud/taskAccounts.ts';
+
+import { resourceAccountId, taskAccountsView } from '../../mcloud/taskAccounts.ts';
 import { planViews } from '../../mcloud/exchangePlans.ts';
 import { accountsView, loadLoginBase, loginPlatform, readBackupState, readMatrixLocal, sessionPlatform } from './support.ts';
 import type { RouteDeps } from './support.ts';
 import { loadPlayAiSnapshot } from '../../mcloud/playAiState.ts';
 import { PLAYAI_ACTION_KEYS } from '../../mcloud/tasks/playAi.ts';
 
-export function buildReadings(deps: RouteDeps): Record<string, unknown> {
+export function buildReadings(deps: RouteDeps, accountId: string): Record<string, unknown> {
   const nowMs = Date.parse(deps.now());
   const nowIso = deps.now();
-  const view = accountsView(deps.store);
+  const one = deps.account(accountId);
+  const view = accountsView(deps);
 
   return {
     at: nowIso,
@@ -45,18 +46,18 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
     version: PLUGIN_VERSION,
     account: {
       loggedIn: view.accounts.length > 0,
-      current: view.current,
+      id: accountId,
       accounts: view.accounts,
       // 子任务开关的**公共默认**（所有号共用的那一层）：界面「公共默认」弹窗读它
       taskCommon: view.taskCommon,
-      session: sessionStatus(deps.store, nowIso),
+      session: sessionStatus(one, nowIso),
     },
 
     // 趣玩AI 的**最后一份读数**（`list` 那一步落下的）。
     // 注意：这是"上次读到的"，不是"现在去读一次" —— 界面只显示，不替用户发请求。
     // 要新的就点「现在跑一次」（或调试页只跑该协议族）。
     playai: (() => {
-      const snap = loadPlayAiSnapshot(deps.store);
+      const snap = loadPlayAiSnapshot(one);
       // 「插件会做哪几件」由后端给（唯一出处是 `PLAYAI_ACTION_KEYS`）——
       // 界面别自己硬编一份 id 清单，那样两边迟早对不上
       const autoTaskIds = Object.keys(PLAYAI_ACTION_KEYS);
@@ -77,7 +78,7 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
     //
     // 注意：与 `playai` 同一口径：读数由那一趟跑完写进 state，界面只读。
     wish: (() => {
-      const snap = loadWishSnapshot(deps.store);
+      const snap = loadWishSnapshot(one);
       return {
         at: snap?.at ?? '',
         ok: snap?.ok ?? false,
@@ -113,9 +114,9 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
       // 因为它们回答的是不同的问题（用户真正会问的是后面那个）。
       // 注意：用常量，**不要**写键名字面量 —— 那处原来是硬编码的
       // `'mcloud.daily.done_date'`；改名/改分法时字面量不会跟着动。
-      // 按账号那一层由 `scoped()` 负责（store 自己路由）。
-      doneToday: (deps.store.getState(DAILY_DONE_KEY) ?? '') === nowIso.slice(0, 10),
-      last: readDailyRun(deps.store),
+      // 按账号那一层由 `deps.account(id)` 在入口构造。
+      doneToday: (one.getState(DAILY_DONE_KEY) ?? '') === nowIso.slice(0, 10),
+      last: readDailyRun(one),
       // 最近几次的**摘要**（只有一行一句）。步骤要按需再取 ——
       // 20 条 × 40 步全塞进来，首屏就是几百 KB 的 JSON。
       // 注意：上限给到 20：一次触发**每个账号各一条**记录（共用 `at`），默认 5 条
@@ -132,12 +133,12 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
       toTargetMs: Math.max(0, (scheduleNextTargetMs(deps.store, nowMs) ?? nowMs) - nowMs),
       // 这一小时已经发过单了吗（那道防重复花豆的闸）
       orderedThisHour:
-        deps.store.getState(STATE_ORDERED_HOUR) ===
+        one.getState(STATE_ORDERED_HOUR) ===
         hourKey(scheduleNextTargetMs(deps.store, nowMs) ?? nowMs),
       // 目标时刻（几点抢）。`null` = 每小时都试。
       targetHour: targetHourOf(deps.store),
       leadMs: exchangeLeadMs(deps.store),
-      plan: deps.store.getState('mcloud.exchange.plan') ?? '',
+      plan: one.getState('mcloud.exchange.plan') ?? '',
       // 定时目标与手动目标分开存：页面上的「手动兑换」和「定时抢兑」不再互相改。
       // `schedulePlan` 是**显示名**（界面一直用它）；目标是 prizeId 或旧库的名字。
       schedulePlan: deps.store.getState(STATE_SCHEDULE_PLAN_NAME) ?? deps.store.getState(STATE_SCHEDULE_PLAN) ?? '',
@@ -150,20 +151,17 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
       scheduleUntil: deps.store.getState(STATE_SCHEDULE_UNTIL) ?? '',
       scheduleOnceDate: deps.store.getState(STATE_SCHEDULE_ONCE_DATE) ?? '',
       scheduleMaxRuns: scheduleMaxRuns(deps.store),
-      scheduleRuns: scheduleRuns(deps.store),
+      scheduleRuns: scheduleRuns(one),
       leadSec: scheduleLeadSec(deps.store),
-      reading: readExchangeList(deps.store),
+      reading: readExchangeList(one),
       // 「选一件」那份缓存。**过期即清**发生在读的时候（本地写一格，不打上游）——
-      picks: readPickCache(deps.store, nowIso),
-      subs: readSubscriptions(deps.store),
+      picks: readPickCache(one, nowIso),
+      subs: readSubscriptions(one),
       verdictText: VERDICT_TEXT,
     },
     live: (() => {
-      // 注意：直播的「获取口令」只使用**第一个选中账号**（口令共享），因此界面也必须
-      // 读那个号的袋。读当前账号会把「移动」10 月 17 日的旧读数印到今天的卡片上
-      // —— 实际直播正在 小号 的袋里 active=true，界面却报「没有目标主播的房间」。
-      const first = resolveTaskAccounts(deps.store, '直播', 'auto')[0] ?? '';
-      const liveOne = first === '' ? deps.store : scoped(rawStoreOf(deps.store), first);
+      // 直播页看的是**界面选中的那个号**；共享口令/池仍是全局键。
+      const liveOne = one;
       const liveGate = readGateReading(liveOne);
       const liveListen = loadListenState(liveOne);
       return {
@@ -236,7 +234,7 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
       url: loadLiveUrl(liveOne),
       pool: readPoolSummary(deps.store, localStamp(nowMs), nowMs),
       gate: liveGate,
-      listenSeconds: loadListenSeconds(deps.store),
+      listenSeconds: loadListenSeconds(one),
       listen: {
         reading: liveListen,
         line: listenReadingLine(liveListen),
@@ -251,7 +249,7 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
       })(),
       // 写那半的本地闸门（默认关）。界面要能看见并打开它，否则永远只会说
       // 「领小红花没开」，而用户找不到开关。
-      claim: { enabled: claimEnabled(deps.store) },
+      claim: { enabled: claimEnabled(one) },
       // 领小红花的**结论**（四栏 + 进账）。界面第一行显示的就是 `line`。
       // 注意：「本场已结束」与「口令无效」分栏的理由见 liveDraw.drawReport 的注释 ——
       // 分错的后果是用户去重抄一条本来就对的口令。
@@ -262,7 +260,7 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
         const st = loadDrawState(liveOne);
         const r = drawReport(st);
         return {
-          enabled: claimEnabled(deps.store),
+          enabled: claimEnabled(one),
           step: st?.step ?? '',
           report: r,
           // 注意：此前是**什么时候**的（「说此前，也没人知道此前
@@ -271,7 +269,7 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
           // 这个开关只是"允许插件去领"；功能本身要服务端那边开（）
           line:
             r === null
-              ? claimEnabled(deps.store)
+              ? claimEnabled(one)
                 ? '还没领过'
                 : '领小红花没开 —— 要先在服务端那边开启（这里的开关只是允许插件去领）'
               : r.line,
@@ -284,7 +282,6 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
       // 注意：矩阵读数按账号存在各自的袋里；`deps.store` 是**默认袋**，
       // 直接 `readMatrix(deps.store)` 会让数据页永远显示另一个号的状态。
       matrix: (() => {
-        const one = view.current === '' ? deps.store : scoped(rawStoreOf(deps.store), view.current);
         const rows = readMatrix(one);
         return {
           groups: rows.map((r, i) => ({ group: MATRIX_MARKETS[i], reading: r })),
@@ -307,20 +304,129 @@ export function buildReadings(deps: RouteDeps): Record<string, unknown> {
     push: pushReading(deps.store),
     settings: {
       baseUrl: loadBaseUrl(deps.store),
-      liveUrl: loadLiveUrl(deps.store),
+      liveUrl: loadLiveUrl(one),
       liveUrlDefault: XIAOHONGSHU_KOULING_PROFILE_URL,
-      gateBase: loadGateBase(deps.store),
-      wsBase: loadWsBase(deps.store),
-      wsHeartbeat: loadWsHeartbeat(deps.store),
-      listenRoom: loadListenRoom(deps.store) ?? 0,
-      imBase: loadImBase(deps.store),
-      listenSeconds: loadListenSeconds(deps.store),
+      gateBase: loadGateBase(one),
+      wsBase: loadWsBase(one),
+      wsHeartbeat: loadWsHeartbeat(one),
+      listenRoom: loadListenRoom(one) ?? 0,
+      imBase: loadImBase(one),
+      listenSeconds: loadListenSeconds(one),
       // 登录主机是**另一个口子**：登录那一族接口在 `user-njs.yun.139.com`，
       // 与云盘业务主机不是同一台。混用的话指到 mock 之后登录仍然打真上游。
       loginBase: loadLoginBase(deps.store),
       loginPlatform: loginPlatform(deps.store),
       // 注意：现在是**当前账号**的域（账号级那一格），不是全局那格 —— 见 F-075
-      loginDomain: currentAccountDomain(deps.store) ?? '',
+      loginDomain: accountDomainOf(one, accountId) ?? '',
+    },
+  };
+}
+
+/**
+ * 没选账号时的首屏：只给全局块。
+ * 账号相关的块给 `null` —— 界面显示“先选一个账号”，不偷偷读第一个号。
+ */
+export function buildGlobalReadings(deps: RouteDeps): Record<string, unknown> {
+  const nowMs = Date.parse(deps.now());
+  const nowIso = deps.now();
+  const view = accountsView(deps);
+  const global = deps.store;
+  return {
+    at: nowIso,
+    version: PLUGIN_VERSION,
+    account: {
+      loggedIn: view.accounts.length > 0,
+      id: null,
+      accounts: view.accounts,
+      taskCommon: view.taskCommon,
+      session: null,
+    },
+    playai: {
+      at: '',
+      ok: false,
+      line: '',
+      error: '',
+      reading: null,
+      autoTaskIds: Object.keys(PLAYAI_ACTION_KEYS),
+    },
+    wish: { at: '', ok: false, line: '' },
+    taskAccounts: {
+      日常: taskAccountsView(global, '日常'),
+      兑换: taskAccountsView(global, '兑换'),
+      直播: taskAccountsView(global, '直播'),
+    },
+    login: (() => {
+      const r = loginReading(global, nowMs, (sid, did) =>
+        qrPayload(pcClient(sessionPlatform(global), did), sid),
+      );
+      return { ...r, qr: r.qr === null ? null : { ...r.qr, svg: qrSvg(r.qr.payload) } };
+    })(),
+    daily: {
+      doneToday: false,
+      last: null,
+      recent: recentRuns(global, 'daily', 20),
+    },
+    exchange: {
+      recent: recentRuns(global, 'exchange'),
+      timing: timingReading(nowMs, exchangeLeadMs(global)),
+      toTargetMs: Math.max(0, (scheduleNextTargetMs(global, nowMs) ?? nowMs) - nowMs),
+      orderedThisHour: false,
+      targetHour: targetHourOf(global),
+      leadMs: exchangeLeadMs(global),
+      plan: '',
+      schedulePlan: global.getState(STATE_SCHEDULE_PLAN_NAME) ?? global.getState(STATE_SCHEDULE_PLAN) ?? '',
+      schedulePlanTarget: global.getState(STATE_SCHEDULE_PLAN) ?? '',
+      plans: planViews(global),
+      scheduleEnabled: scheduleEnabled(global),
+      scheduleCron: global.getState(STATE_SCHEDULE_CRON) ?? '',
+      scheduleMode: global.getState(STATE_SCHEDULE_MODE) ?? 'daily',
+      scheduleUntil: global.getState(STATE_SCHEDULE_UNTIL) ?? '',
+      scheduleOnceDate: global.getState(STATE_SCHEDULE_ONCE_DATE) ?? '',
+      scheduleMaxRuns: scheduleMaxRuns(global),
+      scheduleRuns: 0,
+      leadSec: scheduleLeadSec(global),
+      reading: null,
+      picks: null,
+      subs: [],
+      verdictText: VERDICT_TEXT,
+    },
+    live: (() => {
+      // 直播的共享资源账号由任务选择决定；读数页跟着它走，而不是“当前查看的号”。
+      const liveId = resourceAccountId(global, '直播') ?? '';
+      if (liveId === '') {
+        return {
+          account: null,
+          resourceAccount: null,
+          reading: null,
+          codes: loadLiveCodes(global),
+          url: null,
+          emptyShellHintChars: EMPTY_SHELL_HINT_CHARS,
+          pool: readPoolSummary(global, localStamp(nowMs), nowMs),
+          gate: null,
+          listen: null,
+          auto: null,
+          claim: null,
+          note: '先选一个账号，才能看这个号的直播读数。',
+        };
+      }
+      const full = buildReadings(deps, liveId);
+      return { ...(full['live'] as Record<string, unknown>), resourceAccount: liveId };
+    })(),
+    data: { hasBigInt: hasBigInt(), matrix: null },
+    push: pushReading(global),
+    settings: {
+      baseUrl: loadBaseUrl(global),
+      liveUrl: '',
+      liveUrlDefault: XIAOHONGSHU_KOULING_PROFILE_URL,
+      gateBase: '',
+      wsBase: '',
+      wsHeartbeat: '',
+      listenRoom: 0,
+      imBase: '',
+      listenSeconds: 0,
+      loginBase: loadLoginBase(global),
+      loginPlatform: loginPlatform(global),
+      loginDomain: '',
     },
   };
 }

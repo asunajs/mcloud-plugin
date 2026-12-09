@@ -45,7 +45,7 @@
 9. **本地证据按任务分槽，不许共用一格游标。**
   上传状态机原来只有一个 `mcloud.upload.state`，`task-expansion` 与 `app-task`
   都往里写 ⇒ 两条任务互相把对方的文件当成"自己传完了"。现在任务拓展用
-  `mcloud.upload.state.expansion`（账号那一维仍由 `scoped()` 管）。
+  `mcloud.upload.state.expansion`（账号那一维仍由 `accountStore()` 管）。
 10. **读数按天：跨天的 `step` 不许摆到今天。**
   `readBackupState()` 只在 `day` 是今天时给 `step`，否则只给月份那一格；
   界面上那行是「本月备份：未开启（任务拓展：没成 —— 快照没建上：…）」，

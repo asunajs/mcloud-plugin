@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import {
   DEFAULT_LISTEN_SECONDS,
   STATE_LISTEN_SECONDS,
@@ -12,10 +12,10 @@ import {
 const NOW = '2026-10-22T01:00:00.000Z';
 
 test('听弹幕时长：默认值、账号旧设置、任务级覆盖', async () => {
-  const s = memStore();
+  const s = memAccountStore('test');
   assert.equal(loadListenSeconds(s), DEFAULT_LISTEN_SECONDS);
 
-  const a = scoped(rawStoreOf(s), 'a');
+  const a = accountStore(rawStoreOf(s), 'a');
   a.setState(STATE_LISTEN_SECONDS, '120', NOW);
   assert.equal(loadListenSeconds(a), 120, '没设任务级时用账号设置');
 
@@ -26,7 +26,7 @@ test('听弹幕时长：默认值、账号旧设置、任务级覆盖', async ()
 });
 
 test('听弹幕时长：夹在 5–1800 秒（照 Rust 的 ParamSpec）', async () => {
-  const s = memStore();
+  const s = memAccountStore('test');
   assert.equal(saveTaskListenSeconds(s, 2, NOW), 5);
   assert.equal(loadListenSeconds(s), 5);
   assert.equal(saveTaskListenSeconds(s, 9999, NOW), 1800);

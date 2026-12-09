@@ -6,10 +6,10 @@
 // 只走第 ① 步（querySpecTokenV2），**不碰**插件的换票状态机。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
-import { selectAccount, upsertAccount } from '../src/mcloud/accounts.ts';
+import { upsertAccount } from '../src/mcloud/accounts.ts';
 import { loadExchange } from '../src/mcloud/sessionExchange.ts';
 import { testDeps } from './helpers.ts';
 import type { Transport } from '../src/mcloud/client.ts';
@@ -20,7 +20,7 @@ const AUTH_A = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
 const AUTH_B = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2VuMg==';
 const SSO = 'YZsidssolg' + 'a'.repeat(32);
 
-function routesWith(store: ReturnType<typeof memStore>, seen: { authorization: string }) {
+function routesWith(store: ReturnType<typeof memAccountStore>, seen: { authorization: string }) {
   const transport = ((req: { url: string; headers: Record<string, string> }) => {
     if (req.url.includes('querySpecTokenV2')) {
       seen.authorization = req.headers.Authorization ?? '';
@@ -49,15 +49,14 @@ interface PageReply {
   note?: string;
 }
 
-test('换到口令并拼好 URL；URL 形状与实拍一致（默认当前账号）', async () => {
-  const store = memStore();
+test('换到口令并拼好 URL；URL 形状与实拍一致（显式账号）', async () => {
+  const store = memAccountStore('test');
   store.ensureSchema();
   const a = upsertAccount(store, AUTH_A, NOW, 'A');
-  assert.equal(selectAccount(store, a.account.id, NOW), true, '不选当前的话，`{}` 会正确地 400');
   const seen: { authorization: string } = { authorization: '' };
   const route = routesWith(store, seen);
   const r = JSON.parse(
-    (await route.handler({ body: JSON.stringify({}) })).body,
+    (await route.handler({ body: JSON.stringify({ id: a.account.id }) })).body,
   ) as PageReply;
   assert.equal(r.ok, true);
   assert.equal(r.ssoToken, SSO);
@@ -72,7 +71,7 @@ test('换到口令并拼好 URL；URL 形状与实拍一致（默认当前账号
 });
 
 test('指定账号时用**那个号**的凭据去换（多账号隔离）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const a = upsertAccount(store, AUTH_A, NOW, 'A');
   const b = upsertAccount(store, AUTH_B, NOW, 'B');
@@ -86,11 +85,11 @@ test('指定账号时用**那个号**的凭据去换（多账号隔离）', asyn
   assert.equal(seen.authorization, AUTH_B, 'Authorization 必须是指定那号的凭据');
   assert.notEqual(seen.authorization, a.account.auth);
   // 状态机全程没被碰：换票进度一格都没有，插件的票链不受这口令影响
-  assert.equal(loadExchange(scoped(rawStoreOf(store), b.account.id)), null);
+  assert.equal(loadExchange(accountStore(rawStoreOf(store), b.account.id)), null);
 });
 
 test('列表里没有的账号回 400，不发上游请求', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const seen: { authorization: string } = { authorization: '' };
   const route = routesWith(store, seen);

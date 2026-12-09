@@ -11,12 +11,12 @@ import { runDaily } from '../src/mcloud/dailyRun.ts';
 import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
 import { matrixKey } from '../src/mcloud/tasks/appTaskMatrix.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
 test('runDaily.detail 带「清理临时文件」和「今日云朵」', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const sent: BuiltRequest[] = [];
   // 所有请求都回“未登录”：这不是要跑成，而是让整趟快速走到尾部。
@@ -61,7 +61,7 @@ test('runDaily.detail 带「清理临时文件」和「今日云朵」', async (
 });
 
 test('runDaily 带「App 任务状态」那几行；旧的三条任务**不再出现**', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const nowIso = '2026-11-01T07:00:00.000Z';
   const transport = (() => ({ status: 200, headers: {}, body: JSON.stringify({ code: 90001, msg: '未登录' }) })) as never;

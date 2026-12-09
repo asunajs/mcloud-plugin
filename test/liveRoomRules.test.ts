@@ -27,8 +27,8 @@ import {
 import type { GateRoom } from '../src/mcloud/tasks/liveRoomRules.ts';
 import { emptyPool, note, noteClaim, pickFor } from '../src/mcloud/koulingPool.ts';
 import { toBase64, utf8 } from '../src/crypto/bytes.ts';
-import { STATE_AUTH } from '../src/mcloud/sessionExchange.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { setTestAuth } from './helpers.ts';
 
 const T0 = 1_790_000_000_000;
 
@@ -155,23 +155,23 @@ test('投哪些：人给的那份**也过同一道筛**（插件里它可能还�
 // 账号键
 
 test('账号键：从原生凭据里取手机号段（token 会被换掉，手机号不会）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   assert.equal(accountOf(store), 'default', '还没贴凭据 ⇒ 退化成常量键');
 
   const auth = `Basic ${toBase64(utf8('mobile:13800013800:TOKEN-A'))}`;
-  store.setState(STATE_AUTH, auth, '2026-10-14T00:00:00.000Z');
+  setTestAuth(store, auth, '2026-10-14T00:00:00.000Z');
   const a = accountOf(store);
 
   // 换票之后（token 变了、手机号没变）⇒ **同一个键**
-  store.setState(STATE_AUTH, `Basic ${toBase64(utf8('mobile:13800013800:TOKEN-B'))}`, '2026-10-14T01:00:00.000Z');
+  setTestAuth(store, `Basic ${toBase64(utf8('mobile:13800013800:TOKEN-B'))}`, '2026-10-14T01:00:00.000Z');
   assert.equal(accountOf(store), a, '换票不能让池把同一个账号当成两个人');
 
   // 换个号 ⇒ 另一个键
-  store.setState(STATE_AUTH, `Basic ${toBase64(utf8('mobile:19900000000:TOKEN-B'))}`, '2026-10-14T01:00:00.000Z');
+  setTestAuth(store, `Basic ${toBase64(utf8('mobile:19900000000:TOKEN-B'))}`, '2026-10-14T01:00:00.000Z');
   assert.notEqual(accountOf(store), a);
 
   // 两段式凭据（没有手机号）⇒ 也退化成常量键（拿不到就是拿不到，不编）
-  store.setState(STATE_AUTH, `Basic ${toBase64(utf8('pc:TOKEN-C'))}`, '2026-10-14T01:00:00.000Z');
+  setTestAuth(store, `Basic ${toBase64(utf8('pc:TOKEN-C'))}`, '2026-10-14T01:00:00.000Z');
   assert.equal(accountOf(store), 'default');
 });

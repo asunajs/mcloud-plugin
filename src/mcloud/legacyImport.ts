@@ -21,7 +21,7 @@
 // 注意：幂等：账号按手机号 / auth / 配置顺序对齐，已有的更新、缺的补上；开关同值不重写。
 
 import { loadAccounts, phoneOf, upsertAccount, type Account } from './accounts.ts';
-import { rawStoreOf, scoped } from '../store/scoped.ts';
+import { accountStore, rawStoreOf } from '../store/scope.ts';
 import type { Store } from '../store/types.ts';
 import { setTaskOn } from './tasks/taskSwitches.ts';
 import { setTokenPkDraw, type PkDrawConfig } from './tokenPkState.ts';
@@ -50,7 +50,7 @@ export interface SeedableConfig {
 /**
  * 把旧配置里的账号并进账号表（**纯 store 写入**，不碰文件）。
  * 三层合并照参照实现：账号那层赢，其次 `common`，**都没写就不写这一格**。
- * 注意：这一格是 `account` 作用域 ⇒ 必须经 `scoped(raw, acctId)` 写。
+ * 注意：这一格是 `account` 作用域 ⇒ 必须经 `accountStore(raw, acctId)` 写。
  */
 export function seedAccounts(raw: Store, config: SeedableConfig): void {
   const nowIso = new Date().toISOString();
@@ -100,14 +100,10 @@ export function seedAccounts(raw: Store, config: SeedableConfig): void {
   // 保留配置里没提到的账号（别把用户的号删了）
   for (const a of existing) if (!used.has(a.id)) next.push(a);
   raw.setState('mcloud.accounts', JSON.stringify(next), nowIso);
-  if (next.length > 0 && (raw.getState('mcloud.account.current') ?? '') === '') {
-    raw.setState('mcloud.account.current', next[0]!.id, nowIso);
-  }
-  // 注意：调用方可能传进来的是**已经 scoped 过**的 store（面板路由就是）——
-  // 直接 `scoped()` 会双重包装然后抛。统一先取裸 store。
+  // 调用方可能传进来的是已经路由过的 store；统一先取裸 store 再逐号构造。
   const bare = rawStoreOf(raw);
-  for (const one of switches) setTaskOn(scoped(bare, one.id), one.switchId, one.on, nowIso);
-  for (const one of draws) setTokenPkDraw(scoped(bare, one.id), one.cfg, nowIso);
+  for (const one of switches) setTaskOn(accountStore(bare, one.id), one.switchId, one.on, nowIso);
+  for (const one of draws) setTokenPkDraw(accountStore(bare, one.id), one.cfg, nowIso);
 }
 
 /** 从旧 `asign.json` 的对象里抽出"要搬什么"。**不写任何东西**（`--dry-run` 就靠它）。 */
@@ -295,7 +291,7 @@ export function applyLegacyImport(
       (a) => (phone !== undefined && phoneOf(a.auth) === phone) || a.auth === seed.auth,
     );
     if (hit === undefined) continue;
-    const one = scoped(rawStoreOf(store), hit.id);
+    const one = accountStore(rawStoreOf(store), hit.id);
     if (seed.redpackEnabled !== undefined) {
       setTaskOn(one, 'redpack', seed.redpackEnabled, nowIso);
       switches.push(`${hit.label}:redpack=${seed.redpackEnabled ? '开' : '关'}`);

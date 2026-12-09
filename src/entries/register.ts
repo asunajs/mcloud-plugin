@@ -12,6 +12,7 @@
 
 import { defineTask } from '../host/panel/index.ts';
 import type { Store } from '../store/types.ts';
+import type { GlobalStore, StoreHub } from '../store/scope.ts';
 import type { Transport } from '../mcloud/client.ts';
 import type { TaskKey } from '../mcloud/pushConfig.ts';
 import { SCHEDULED_TASKS } from '../mcloud/taskAccounts.ts';
@@ -24,8 +25,10 @@ export type TaskName = (typeof SCHEDULED_TASKS)[number];
 
 /** 交给编排层（`src/app/<任务>/run.ts`）的"整趟全局件"。 */
 export interface TaskRunCtx {
-  /** 全局 store（不是 scoped 到某个账号的那个） */
-  store: Store;
+  /** 目录：全局 store + 按账号构造器 */
+  hub: StoreHub;
+  /** 全局 store（不是某个账号的） */
+  store: GlobalStore;
   /** 长预算 transport（20 秒） */
   transport: Transport;
   /** 这条任务声明的预算（毫秒） */
@@ -60,7 +63,8 @@ function resolve<T>(v: T | ((store: Store) => T), store: Store): T {
 
 /** 建 store、并配置、注册任务、写完卡片。返回 `TaskRunCtx`（入口后面还要用它读数）。 */
 export async function registerTask(spec: TaskRegistration): Promise<TaskRunCtx> {
-  const store = await makeStore(spec.plugin);
+  const hub = await makeStore(spec.plugin);
+  const store = hub.global;
   const transport = makeTransport(LONG_REQUEST_TIMEOUT_MS);
   // 注意：必须在算预算**之前**：面板「插件配置」里那几格就是在这一步并进 state 的。
   // 用户配置在 `makeStore` 里已经统一好了（`ensureUnifiedConfig`），这里不用再做一次。
@@ -68,6 +72,7 @@ export async function registerTask(spec: TaskRegistration): Promise<TaskRunCtx> 
   const budgetMs = resolve(spec.budgetMs, store);
   const leadMs = spec.leadMs === undefined ? undefined : resolve(spec.leadMs, store);
   const ctx: TaskRunCtx = {
+    hub,
     store,
     transport,
     budgetMs,

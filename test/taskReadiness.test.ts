@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { configureLogger, type LogLevel } from '../src/ports/log.ts';
 import { installPanel, type PanelHost } from '../src/ports/panel.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { syncOwnTask, syncExchangeJob, syncTaskReadiness } from '../src/mcloud/taskReadiness.ts';
 
 const NOW = '2026-10-20T00:00:00.000Z';
@@ -42,7 +42,7 @@ function captureLogs() {
 }
 
 test('syncOwnTask：写的是**带插件前缀**的任务名（面板按 plugin/task 寻址）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const calls = fakePanel();
   try {
     syncOwnTask(store, '日常');
@@ -55,7 +55,7 @@ test('syncOwnTask：写的是**带插件前缀**的任务名（面板按 plugin/
 });
 
 test('⚠ 对方插件还没加载 ⇒ **debug**，不是 warn（否则每次启动 6 条假警报）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const logs = captureLogs();
   fakePanel(() => '没有这个任务: mcloud-daily/日常');
   try {
@@ -71,7 +71,7 @@ test('⚠ 对方插件还没加载 ⇒ **debug**，不是 warn（否则每次启
 });
 
 test('其它失败（不能改别人的任务 / 面板内部错）**必须留痕**', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const logs = captureLogs();
   fakePanel(() => '不能改别的插件的任务：x/y');
   try {
@@ -85,7 +85,7 @@ test('其它失败（不能改别人的任务 / 面板内部错）**必须留痕
 });
 
 test('syncExchangeJob：没计划 ⇒ 暂停 + 未就绪；有计划 ⇒ 按整点并集排', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const calls = fakePanel();
   try {
     syncExchangeJob(store);

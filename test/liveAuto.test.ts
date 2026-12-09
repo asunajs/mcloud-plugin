@@ -36,7 +36,7 @@ import {
   type WakePlan,
 } from '../src/mcloud/liveAuto.ts';
 import { emptyPool, noteProbe, savePoolTo, loadPoolFrom } from '../src/mcloud/koulingPool.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 
 const NOW = '2026-10-14T08:00:00.000Z'; // = 东八区 16:00
@@ -110,8 +110,8 @@ test('凌晨 3 点前不打扰上游：下一次检查推到 3 点', async () =>
 
 // 与池子/任务的集成
 
-function storeWithSchedule(opts: { expectStartTime: string; seenAtMs: number }): ReturnType<typeof memStore> {
-  const store = memStore();
+function storeWithSchedule(opts: { expectStartTime: string; seenAtMs: number }): ReturnType<typeof memAccountStore> {
+  const store = memAccountStore('test');
   store.ensureSchema();
   const pool = emptyPool();
   noteProbe(
@@ -136,7 +136,7 @@ function storeWithSchedule(opts: { expectStartTime: string; seenAtMs: number }):
 const KOULING_ANCHOR_OF_TEST = '中国移动云盘';
 
 test('池里有「下一场」⇒ 排出"那一刻 + 1 小时"；日程太旧 ⇒ 不排', async () => {
-  const depsOf = (store: ReturnType<typeof memStore>): Parameters<typeof refreshWakePlan>[0] => ({
+  const depsOf = (store: ReturnType<typeof memAccountStore>): Parameters<typeof refreshWakePlan>[0] => ({
     store,
     transport: (async () => ({ status: 200, headers: {}, body: '{}' })) as Transport,
     nowIso: NOW,
@@ -191,7 +191,7 @@ test('听弹幕那条链的冷却：有计划就睡到那一刻，没计划才�
   assert.equal(wakeSleepMs(store, NOW_MS, 600_000), undefined);
 
   // 没有计划 ⇒ 默认
-  assert.equal(wakeSleepMs(memStore(), NOW_MS, 600_000), undefined);
+  assert.equal(wakeSleepMs(memAccountStore('test'), NOW_MS, 600_000), undefined);
   assert.ok(MAX_IDLE_RECHECK_MS > IDLE_RECHECK_MS, '上限要比默认大（否则"睡到那时"没意义）');
 });
 

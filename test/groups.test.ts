@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GROUPS, TASK_META, groupView } from '../src/mcloud/groups.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { accountStore, rawStoreOf } from '../src/store/scope.ts';
 
 test('分组：每条任务的组都存在，且每组都有任务', async () => {
   const ids = new Set(GROUPS.map((g) => g.id));
@@ -46,9 +47,9 @@ test('分组：路线图那两列 —— implemented 说做完了没，evidence 
 });
 
 test('分组视图：带上运行时状态，且不编造面板才知道的东西', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.setState('mcloud.last_error.sign', '上游 500', '2026-10-13T20:00:00Z');
-  const v = groupView(store);
+  const v = groupView(store, accountStore(rawStoreOf(store), 'test'));
   const sign = v.groups.flatMap((g) => g.tasks).find((t) => t.name === 'sign')!;
   assert.equal(sign.lastError, '上游 500');
   // 只有插件自己知道的东西才是字段；next_run 之类面板才知道，不该出现在这里

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { saveAccounts } from '../src/mcloud/accounts.ts';
 import {
   legacyTaskAccountsKey,
@@ -13,7 +13,7 @@ import {
 
 const NOW = '2026-10-21T01:00:00.000Z';
 function store() {
-  const s = memStore();
+  const s = memAccountStore('test');
   s.ensureSchema();
   saveAccounts(
     s,

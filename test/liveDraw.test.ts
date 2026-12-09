@@ -33,13 +33,13 @@ import {
   validCount,
 } from '../src/mcloud/koulingPool.ts';
 import { accountOf, claimVerdictOf } from '../src/mcloud/tasks/liveRoomRules.ts';
-import { STATE_AUTH as STATE_AUTH_KEY } from '../src/mcloud/sessionExchange.ts';
 import { classifyDraw, rejectedKouling } from '../src/mcloud/liveFlower.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { SignInEnvelope } from '../src/mcloud/envelope.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-10-13T14:00:00.000Z';
 const SESSION = { cookie: 'c=1', jwt: 'JWT-1', deviceId: 'dev-1', savedAt: NOW };
@@ -48,7 +48,7 @@ const envOf = (code: number, result?: unknown): SignInEnvelope =>
   ({ code, message: '', result, ok: code === 0 }) as SignInEnvelope;
 
 function seeded(opts: { session?: boolean; codes?: string[]; enabled?: boolean } = {}) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   if (opts.session !== false) store.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
   if (opts.codes) {
@@ -454,7 +454,7 @@ test('**换账号**之后，同一批口令必须重新领 —— 判据不能�
   // **换账号**再跑：必须重新起一轮（否则第二个账号永远领不到）
   // 换一个账号：`accountOf` 是从 `Authorization` 里解手机号的（同一副凭据形状）
   const other = 'Basic ' + Buffer.from('mobile:13800013800:tok', 'utf8').toString('base64');
-  store.setState(STATE_AUTH_KEY, other, NOW);
+  setTestAuth(store, other, NOW);
   assert.notEqual(accountOf(store), first?.account, '换了账号之后 accountOf 必须变（否则这条测试没意义）');
   const third = await runLiveDraw(deps);
   assert.notEqual(third.idle, true, `换账号之后不该被跳过；实际 note=${third.note}`);

@@ -6,9 +6,9 @@
 // 注意：这一层**不知道宿主存在**：不 import host，也不 import panel:host（见 check-layers R3）。
 
 import { readBag } from '../../store/keys.ts';
-import { rawStoreOf, scoped } from '../../store/scoped.ts';
+import { rawStoreOf, type AccountStore, type GlobalStore } from '../../store/scope.ts';
 import type { Store } from '../../store/types.ts';
-import { currentAccount, loadAccounts, maskAuth, selectAccount, upsertAccount } from '../../mcloud/accounts.ts';
+import { accountById, loadAccounts, maskAuth, upsertAccount } from '../../mcloud/accounts.ts';
 import { parseAuth } from '../../mcloud/auth.ts';
 import { callOnce } from '../../mcloud/client.ts';
 import type { Transport } from '../../mcloud/client.ts';
@@ -20,11 +20,10 @@ import type { PushDeps } from '../../mcloud/push.ts';
 import { parseQuery } from '../../mcloud/query.ts';
 import { uuidV4 } from '../../mcloud/rand.ts';
 import { jwtExpiryOf } from '../../mcloud/session.ts';
-import { resolveTaskAccounts } from '../../mcloud/taskAccounts.ts';
 import { syncTaskReadiness } from '../../mcloud/taskReadiness.ts';
 import type { HostWs } from '../../mcloud/tasks/base.ts';
 import { STATE_EXPAND, STATE_MONTH_BACKUP } from '../../mcloud/tasks/taskExpansion.ts';
-import { TASK_SWITCHES, taskOn, taskSource } from '../../mcloud/tasks/taskSwitches.ts';
+import { TASK_SWITCHES, taskCommonOn, taskOn, taskSource } from '../../mcloud/tasks/taskSwitches.ts';
 export const PLUGIN = 'mcloud';
 
 export interface RouteRequest {
@@ -67,7 +66,10 @@ export interface RouteEntry {
 }
 
 export interface RouteDeps {
-  store: Store;
+  /** 全局作用域：读账号键会抛。账号相关的路由必须显式 `account(id)`。 */
+  store: GlobalStore;
+  /** 构造绑定到该账号的 store。id 必须非空；是否存在于账号表由 `reqAccount` 校验。 */
+  account(id: string): AccountStore;
   transport: Transport;
   now(): string;
   /** 注入日志：本文件不能 import host-api（见文件头） */
@@ -96,25 +98,68 @@ export function parseJson(body: unknown): unknown {
 
 export const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
 
-/**
- * 直播那一族读写的袋：`mcloud.live.*` 是 **account 键**，任务写在**第一个启用账号**
- * 的袋里（口令是共享的，只用第一个号的凭据去拿）。
- * 注意：路由必须读**同一个**袋。读默认袋的实拍（2026-11-16 e2e ⑨）：任务把那趟的
- * 「下一场几点醒」写进了 135 那个号的袋，`/api/live` 却在默认袋里找 ⇒ 页面永远
- * 显示「日程太旧」，而 `/api/readings` 是好的 —— 两个页面对不上，最难查的那类。
- */
-export function liveStore(deps: RouteDeps): Store {
-  const first = resolveTaskAccounts(deps.store, '直播', 'auto')[0] ?? '';
-  return first === '' ? deps.store : scoped(rawStoreOf(deps.store), first);
+export type AccountPick =
+  | { ok: true; id: string; one: AccountStore }
+  | { ok: false; response: RouteResponse };
+
+function accountIdFrom(req: RouteRequest, body?: Record<string, unknown> | null): string {
+  const q = parseQuery(req.query ?? '');
+  const fromQuery = (q['account'] ?? '').trim();
+  if (fromQuery !== '') return fromQuery;
+  const b = body ?? null;
+  const fromBody = typeof b?.['account'] === 'string' ? (b['account'] as string).trim() : '';
+  if (fromBody !== '') return fromBody;
+  return typeof b?.['id'] === 'string' ? (b['id'] as string).trim() : '';
 }
 
-export function accountsView(store: Store): {
-  current: string;
+/**
+ * 显式取号：`?account=` → body `account` → body `id`。
+ * 缺号 ⇒ 400；id 不在账号表 ⇒ 400。**绝不回落到“当前账号/第一个号”。**
+ */
+export function reqAccount(
+  deps: RouteDeps,
+  req: RouteRequest,
+  body?: Record<string, unknown> | null,
+): AccountPick {
+  const id = accountIdFrom(req, body);
+  if (id === '') {
+    return {
+      ok: false,
+      response: json(400, {
+        error: '需要账号 id（?account=<id> 或 body.account）',
+        code: 'AccountRequired',
+      }),
+    };
+  }
+  if (accountById(deps.store, id) === undefined) {
+    return {
+      ok: false,
+      response: json(400, { error: `列表里没有这个账号：${id}`, code: 'AccountNotFound' }),
+    };
+  }
+  return { ok: true, id, one: deps.account(id) };
+}
+
+/** 可选取号：没给 ⇒ `null`；给了但不存在 ⇒ 400（不能静默换成别的号）。 */
+export function optionalAccount(
+  deps: RouteDeps,
+  req: RouteRequest,
+  body?: Record<string, unknown> | null,
+): AccountPick | null {
+  if (accountIdFrom(req, body) === '') return null;
+  return reqAccount(deps, req, body);
+}
+
+/**
+ * 账号列表视图（全局数据）。
+ * 注意：**没有“当前账号”** —— 选哪个号是界面自己的状态，服务端只按 id 逐个回报。
+ * 每条账号的状态都按 id 读自己的袋（`readBag(raw, id)`），不经过任何隐式当前号。
+ */
+export function accountsView(deps: RouteDeps): {
   accounts: {
     id: string;
     label: string;
     masked: string;
-    current: boolean;
     addedAt: string;
     /** `pc` / `mobile` / `''`（认不出）。界面要说清"这条是哪一端"。 */
     platform: string;
@@ -128,16 +173,13 @@ export function accountsView(store: Store): {
     expireDays: number | null;
     /**
      * 手机端凭据（JWT）什么时候到期 —— `''` = 这一格没有 JWT（只看得到 PC 端凭据）。
-     * 注意：它与 `expireDays` **不是同一个凭据**：那个来自 PC 端 token 的第 4 段（29 天），
-     * 这个来自手机端 JWT（通常只有 2 小时）。只看前者会漏掉"手机端今天就过期了"——
-     * 而那正是所有 App 侧任务一起回「未登录」的原因。
     */
     jwtExpiresAt: string;
     /** 手机端凭据已经过期了（按现在算）。 */
     jwtExpired: boolean;
     /** 这个账号自己的设备号（`B…`/`…-ENDIN` 那种）。没上报过 ⇒ `''`。 */
     deviceId: string;
-    /** 停用。注意：与"删掉"不是一回事：停用**保留**状态（见 accounts.ts）。 */
+    /** 停用。注意：与"删掉"不是一回事：停用**保留**状态。 */
     disabled: boolean;
     /** 听窗口长度（秒）。**按账号**。`NaN` = 还没设过（用缺省值）。 */
     listenSeconds: number;
@@ -151,24 +193,20 @@ export function accountsView(store: Store): {
   /** 公共默认（所有号共用的那一层，写的是 `config.json`）。 */
   taskCommon: { id: string; label: string; on: boolean }[];
 } {
-  const cur = currentAccount(store);
+  const global = deps.store;
   const nowMs = Date.now();
-  // 注意：袋是**按账号**存的，所以"每一条自己的设备号"要**按 id 逐个读**
-  // （不能用当前账号那一格 —— 那只会读到当前这个的）。
-  const raw = rawStoreOf(store);
+  const raw = rawStoreOf(global);
   return {
-    current: cur?.id ?? '',
-    // 公共层：读的是**当前 store** 的 config 作用域（所有账号共用一份）
-    taskCommon: TASK_SWITCHES.map((t) => ({ id: t.id, label: t.label, on: taskOn(store, t.id) })),
-    accounts: loadAccounts(store).map((a) => {
-      const one = scoped(raw, a.id);
+    // 公共层：读全局 config 作用域（所有账号共用一份）
+    taskCommon: TASK_SWITCHES.map((t) => ({ id: t.id, label: t.label, on: taskCommonOn(global, t.id) })),
+    accounts: loadAccounts(global).map((a) => {
+      const one = deps.account(a.id);
       const info = parseAuth(a.auth);
       const exp = info?.expire ?? 0;
       return {
         id: a.id,
         label: a.label,
         masked: maskAuth(a.auth),
-        current: cur?.id === a.id,
         addedAt: a.addedAt,
         platform: a.platform,
         pcPlatform: a.pcPlatform ?? '',
@@ -186,14 +224,9 @@ export function accountsView(store: Store): {
         })(),
         deviceId: readBag(raw, a.id)['mcloud.smid.deviceId'] ?? '',
         disabled: a.disabled === true,
-        // 注意：这两个键**是按账号的**（`KEY_SCOPE` 里登记成 `account`）。
-        // 所以"哪一条的设置"必须**按 id 读那一条的袋** —— 用当前账号那一格
-        // 会把 A 的设置显示在 B 的弹窗里。
         listenSeconds: Number.parseInt(readBag(raw, a.id)['mcloud.live.listen_seconds'] ?? '', 10),
         listenRoom: Number.parseInt(readBag(raw, a.id)['mcloud.live.listen_room'] ?? '', 10),
         wsHeartbeat: readBag(raw, a.id)['mcloud.live.ws_heartbeat_reply'] ?? '',
-        // 注意：同样**按 id 读那一条**（`scoped(raw, a.id)`）：用当前账号那一格会把 A 的开关
-        // 显示在 B 的弹窗里，而用户改完才发现改错了号。
         tasks: TASK_SWITCHES.map((t) => ({
           id: t.id,
           label: t.label,
@@ -440,9 +473,7 @@ export function adoptLoginResult(
     pcPlatform === undefined ? undefined : accountForm(pcPlatform),
     domain === '' ? undefined : domain,
   );
-  // 新登录的账号一律**启用**，并且**切成当前账号** —— 用户刚扫码进来，
-  // 想的就是"用这个号"，还要他再去列表里点一次是把动作做两遍。
-  selectAccount(deps.store, up.account.id, deps.now());
+  // 新登录的账号不设“当前” —— 选中哪个号是界面自己的状态；这里只返回 id。
   // 全局那格已经不用了 —— 同时清掉（老库里可能还留着上一版写进去的值，
   // 而"两个地方都能读到域"正是这个结构问题本身）
   deps.store.setState(STATE_LOGIN_DOMAIN, '', deps.now());

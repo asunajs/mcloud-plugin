@@ -5,11 +5,13 @@
 // 长连接都必须是**整趟一份**的全局件 —— 混用会写出"拿 A 的袋记 B 的事"。
 import type { HostWs } from '../../mcloud/tasks/base.ts';
 import type { Transport } from '../../mcloud/client.ts';
-import type { Store } from '../../store/types.ts';
+import type { GlobalStore, StoreHub } from '../../store/scope.ts';
 
 export interface LiveCtx {
-  /** 全局 store（不是 scoped 的那个） */
-  store: Store;
+  /** 目录：全局 store + 按账号构造器 */
+  hub: StoreHub;
+  /** 全局 store（不是某个账号的） */
+  store: GlobalStore;
   /** 长预算 transport（20 秒） */
   transport: Transport;
   /** 长连接那一族（ws_*） */

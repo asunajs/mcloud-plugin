@@ -26,7 +26,7 @@
 // 是个口子：默认真换，测试里注入桩，只管"这次换成功了吗"。
 
 import { drain } from '../drain.ts';
-import type { Store } from '../store/types.ts';
+import type { AccountStore } from '../store/scope.ts';
 import type { Transport } from './client.ts';
 import type { TaskDeps } from './tasks/base.ts';
 import { jwtFresh, loadAuthRaw, runExchangeStep, startExchange } from './sessionExchange.ts';
@@ -52,7 +52,7 @@ export const MAX_RESETS = 2;
  * 与 `BeanAccountDeps` 同形状 —— 这一层不认识"账本"，只认识"发一枪之前把票弄新"。
  */
 export interface TokenGateDeps {
-  store: Store;
+  store: AccountStore;
   transport: Transport;
   nowIso: string;
   baseUrl?: string | undefined;

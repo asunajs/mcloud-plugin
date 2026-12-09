@@ -9,8 +9,8 @@
 // 所以驱动搬到这里（普通模块），入口只留"注册任务"那一小段。
 
 
-import { loadAccounts, maskAuth, selectAccount } from '../accounts.ts';
-import { scopedAccountOf } from '../../store/scoped.ts';
+import { loadAccounts, maskAuth } from '../accounts.ts';
+import { accountIdOf } from '../../store/scope.ts';
 import { jwtFresh, loadAuthRaw } from '../sessionExchange.ts';
 import { type RunStep } from '../runLog.ts';
 import { drain } from '../../drain.ts';
@@ -213,6 +213,11 @@ export async function runExchange(
   const started = Date.now();
   const steps: RunStep[] = [];
 
+  // 没有凭据 = 没有可跑的账号 ⇒ 正常 idle（不是失败，也不会消耗计划次数）。
+  if (loadAuthRaw(deps.store) === '') {
+    return { ok: true, idle: true, note: '没有账号（先在账号页加一个）', detail: [], steps: [] };
+  }
+
   // 记一步（`detail` 最后从 `steps` 推出来 —— 两份会走岔）
   const add = (name: string, ok: boolean, note: string, idle = false): void => {
     steps.push({ name, ok, note, idle });
@@ -364,12 +369,12 @@ export async function runExchange(
   // 这样整点那一刻每个账号的代价从"整条链"（约 1.5 秒）降到"一枪"（约 0.15 秒）。
   // 8 个账号的最后一枪约晚 1.2 秒 —— 比串行走完整条链的 12 秒好一个数量级，
   // 而且**如实告诉用户每个账号差了多少**（见下面的 `offsets`）。
-  // 注意：入口是**按账号**调进来的（`deps.store` 已经被 `scoped()` 包过）：
+  // 注意：入口是**按账号**调进来的（`deps.store` 已经是 `accountStore()` 出来的）：
   // 这里只能跑那一个账号。不筛的话 `loadAccounts` 读到的是全局列表，
   // 每条计划都会把所有账号再跑一遍（N×N 真下单）。
-  const scopedId = scopedAccountOf(deps.store);
+  const scopedId = accountIdOf(deps.store);
   const allAccounts = loadAccounts(deps.store);
-  const accounts = scopedId === undefined ? allAccounts : allAccounts.filter((a) => a.id === scopedId);
+  const accounts = scopedId === null ? allAccounts : allAccounts.filter((a) => a.id === scopedId);
   const multi = accounts.length > 1;
   const snaps = new Map<string, OrderSnapshot>();
   const offsets: string[] = [];
@@ -378,7 +383,6 @@ export async function runExchange(
   if (multi) {
     // 阶段 A：每个账号各自推到"只差下单" ──
     for (const acc of accounts) {
-      selectAccount(deps.store, acc.id, deps.nowIso);
       if (!await ensureToken()) {
         add(`准备 ${maskAuth(loadAuthRaw(deps.store) ?? '')}`, false, '网页会话续期失败');
         continue;
@@ -410,7 +414,6 @@ export async function runExchange(
     if (multi) {
       const snap = snaps.get(acc.id);
       if (snap === undefined) continue;
-      selectAccount(deps.store, acc.id, deps.nowIso);
       restoreOrder(deps.store, snap, deps.nowIso);
     }
     const one = await drain(runOrderStep, { ...deps, waitBudgetMs }, {

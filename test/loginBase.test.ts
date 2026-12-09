@@ -18,7 +18,7 @@ import { loadWsBase } from '../src/mcloud/tasks/liveListen.ts';
 import { loadImBase } from '../src/mcloud/tasks/liveListen.ts';
 import { loadLiveUrl } from '../src/mcloud/tasks/liveRoom.ts';
 import { XIAOHONGSHU_KOULING_PROFILE_URL } from '../src/mcloud/liveKouling.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Store } from '../src/store/types.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { testDeps } from './helpers.ts';
@@ -51,7 +51,7 @@ test('登录基址有覆盖时用它，且尾斜杠不许拼成双斜杠', async
 });
 
 test('⚠ 另外五个口子清空之后也各回各的真主机（六个一起看，别只修一个）', async () => {
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
 
   // 云盘业务基址：`resolveUrl` 用的是真值判断（这个坑它在 h5.ts 那轮就修过了）
   assert.equal(
@@ -105,7 +105,7 @@ async function callPost(
 
 /** 出码一次，返回 store（后续轮询都打这份会话）。 */
 async function startedStore(transport: Transport): Promise<Store> {
-  const store = memStore();
+  const store = memAccountStore('test');
   const rs = mcloudRoutes(testDeps(store, { transport, now: NOW }));
   const started = await callPost(rs, '/login/qr/start', { pcPlatform: 'win' });
   assert.equal(started.status, 200);

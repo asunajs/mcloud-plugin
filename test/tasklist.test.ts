@@ -29,7 +29,7 @@ import {
 import { generateSignature } from '../src/mcloud/sign.ts';
 import { STATE_LAST_ERROR, STATE_LAST_TASKLIST, runTaskList } from '../src/mcloud/tasks/taskList.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { startMock } from '../mock/upstream.mjs';
 import type { Transport } from '../src/mcloud/client.ts';
 
@@ -42,7 +42,7 @@ const SESSION = {
 };
 
 function seededStore() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify(SESSION), SESSION.savedAt);
   return store;
@@ -165,7 +165,7 @@ test('② 逻辑层：业务失败 / HTTP 失败 / 非 JSON 都不抛异常，�
 });
 
 test('② 逻辑层：没有会话时**一个请求都不发**', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   let called = 0;
   const out = await runTaskList({

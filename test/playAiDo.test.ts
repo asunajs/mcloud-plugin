@@ -19,9 +19,10 @@ import {
 import { loadPlayAi } from '../src/mcloud/playAiState.ts';
 import { STATE_JWT, jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
+import { setTestAuth } from './helpers.ts';
 
 /** 测试自己的循环护栏（产品侧没有步数上限，见 R15）。撞上它就是状态机没收敛。 */
 const TEST_LOOP_GUARD = 400;
@@ -78,7 +79,7 @@ function harness(
     exhausted?: boolean;
   } = {},
 ) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -480,7 +481,7 @@ test('调试运行只点一族时，收尾那几步（领取AI豆 / 待领取奖
 
 test('整条动作链：换票 → 邮箱登录 → 拿 AI 鉴权 → 聊一句 ⇒ 回读翻位算做完', async () => {
   const { desEncryptBase64 } = await import('../src/crypto/des.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -589,7 +590,7 @@ test('`PLAYAI_ACTION_KEYS` 里的钥匙必须是动作层真认识的（写错�
 // 三件会做的任务：偏好"不写云盘"的先做
 
 test('会做的有三件（AI助手 / AI相机 / 扫描文档）；一趟先挑**不落盘**的 AI 助手', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -654,7 +655,7 @@ test('会做的有三件（AI助手 / AI相机 / 扫描文档）；一趟先挑*
 test('挑到 AI 相机那件时：整条链走完、文件登记、回读翻位才算做完', async () => {
   const { desEncryptBase64 } = await import('../src/crypto/des.ts');
   const { ownedFileIds } = await import('../src/mcloud/tasks/ownedFiles.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -742,7 +743,7 @@ test('挑到 AI 相机那件时：整条链走完、文件登记、回读翻位�
 test('相机链被打断时，那张图要算"还在用"—— 清理不能把它删了（否则下一趟没得用）', async () => {
   const { activePlayAiFileId } = await import('../src/mcloud/tasks/playAi.ts');
   const { savePlayAi } = await import('../src/mcloud/playAiState.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   let fake = Date.parse(NOW);
   const deps = {
@@ -831,7 +832,7 @@ test('动作没成 ⇒ 不等那 3 秒、也不多读一次（服务端不会因
 });
 
 test('同一件任务出现在两个模块里：任一模块完成/点过，就整件跳过（规则：相同任务只算 1 次）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -908,7 +909,7 @@ test('同一件任务出现在两个模块里：任一模块完成/点过，就�
 });
 
 test('活动已结束 ⇒ 不点、不抽，只留一句「已结束」', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -975,7 +976,7 @@ test('⚠ 失败时那一步的 note 必须是**失败原因**，不能是读数
   // 读数是**成功**读到的，可它被当成了失败原因写出来 —— 真正的失败（上报被拒 / 动作链断在哪）
   // 被 `snap.line` 盖掉了。
   const { runDaily } = await import('../src/mcloud/dailyRun.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -1026,7 +1027,7 @@ test('⚠ 调试只跑趣玩AI 时，**必须**去换票（它读模块与点任
   // 用的是残留的过期票；读口拿过期票也回数据，写口直接 `90001 未登录`。
   // 表现极容易带偏：看着像"写口要另一套鉴权"或"灵犀对话不算"。
   const { runDaily } = await import('../src/mcloud/dailyRun.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   // 只给会话与**原生凭据**、不给 H5 票 —— 换票该自己去换一张回来。
   // 注意：原生凭据不能少：`needExchange()` 第一条就是"没凭据 ⇒ 换不了，也别报错"。
@@ -1035,7 +1036,7 @@ test('⚠ 调试只跑趣玩AI 时，**必须**去换票（它读模块与点任
     JSON.stringify({ cookie: 'c=1', jwt: '', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
-  store.setState('mcloud.h5.auth', 'Basic ZmFrZS1hdXRo', NOW);
+  setTestAuth(store, 'Basic ZmFrZS1hdXRo', NOW);
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {
     sent.push(req);

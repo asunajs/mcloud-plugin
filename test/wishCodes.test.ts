@@ -16,23 +16,25 @@ import {
   taskListRequest,
   WISH_QUERY,
 } from '../src/mcloud/tasks/wishCodes.ts';
-import { memStore } from '../src/store/memory.ts';
-import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { jwtKey } from '../src/mcloud/sessionExchange.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-11-27T00:30:00.000Z';
 const SESSION_KEY = 'mcloud.session';
 
 function harness(handler: (url: string) => unknown) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
     JSON.stringify({ cookie: 'c=1', jwt: 'JWT', deviceId: 'D1', userAgent: 'UA', savedAt: NOW }),
     NOW,
   );
-  store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
+  store.setState(jwtKey(store), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {
     sent.push(req);
@@ -189,7 +191,7 @@ test('上游拒绝时如实说（不假装领到）', async () => {
 });
 
 test('没有会话 ⇒ 明说"票没换成"，不发请求', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const sent: BuiltRequest[] = [];
   const deps = {
@@ -233,7 +235,7 @@ test('豆换码那一路已删：**任何情况下都不发** `cloud-exchange` �
 
 test('快照：每趟都要落一份（界面读它，不发请求）', async () => {
   const { loadWishSnapshot, saveWishSnapshot } = await import('../src/mcloud/tasks/wishCodes.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   assert.equal(loadWishSnapshot(store), null, '没跑过就是 null（不是一份空壳）');
   saveWishSnapshot(store, { at: NOW, ok: true, line: '领到 1 张' }, NOW);

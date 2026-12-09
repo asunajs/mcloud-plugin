@@ -15,7 +15,7 @@ import {
 } from '../src/mcloud/tasks/appTaskStatus.ts';
 import { matrixKey } from '../src/mcloud/tasks/appTaskMatrix.ts';
 import type { MatrixItem } from '../src/mcloud/tasks/appTaskMatrix.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 
 const NOW = '2026-11-01T07:00:00.000Z';
 
@@ -64,7 +64,7 @@ test('⚠ `process` 每条都有（其它任务是 0）⇒ 不许画成「已累
 test('⚠ 上游没写按钮文案 ⇒ 不出现（不猜"待办"）', async () => {
   const bare: MatrixItem = { taskId: 549, name: '备份文件领好礼', state: 'WAIT' };
   assert.equal(describeStatus(bare), undefined);
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(matrixKey('sign_in_3'), JSON.stringify({ group: 'sign_in_3', at: NOW, done: 0, todo: 1, skip: 0, todoNames: [], items: [bare] }), NOW);
   assert.deepEqual(appTaskStatusLines(store), [], '一条都读不出来 ⇒ 整个状态步不出现');
@@ -76,7 +76,7 @@ test('认不出来的按钮文案**照抄**（别自己造状态词）', async (
 });
 
 test('两个市场同一条：去重，优先"有进度"的那份', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const mk = (g: string, items: MatrixItem[]) =>
     store.setState(matrixKey(g), JSON.stringify({ group: g, at: NOW, done: 0, todo: items.length, skip: 0, todoNames: [], items }), NOW);
@@ -88,7 +88,7 @@ test('两个市场同一条：去重，优先"有进度"的那份', async () => 
 });
 
 test('备份开关没开时，549 那行补一句', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(matrixKey('sign_in_3'), JSON.stringify({ group: 'sign_in_3', at: NOW, done: 0, todo: 1, skip: 0, todoNames: [], items: [real549()] }), NOW);
   const lines = appTaskStatusLines(store, { backupOn: false });
@@ -97,7 +97,7 @@ test('备份开关没开时，549 那行补一句', async () => {
 });
 
 test('434：今天已经分享过 ⇒ 明说"每天只算一次"（不然看着像没动）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(matrixKey('sign_in_3'), JSON.stringify({ group: 'sign_in_3', at: NOW, done: 0, todo: 1, skip: 0, todoNames: [], items: [real434()] }), NOW);
   // 今天动过 434
@@ -110,7 +110,7 @@ test('434：今天已经分享过 ⇒ 明说"每天只算一次"（不然看着�
 });
 
 test('按 STATUS_TASKS 的顺序输出，且只播报表里的 id', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const items = [real434(), real1021(), real551(), real549(), real522(), { taskId: 607, name: '别的', buttonOutText: '立即预定' }];
   store.setState(matrixKey('newsign_139mail'), JSON.stringify({ group: 'newsign_139mail', at: NOW, done: 0, todo: items.length, skip: 0, todoNames: [], items }), NOW);

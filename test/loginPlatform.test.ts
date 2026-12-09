@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { testDeps } from './helpers.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { loadAccounts } from '../src/mcloud/accounts.ts';
 import { aesEcbPkcs7EncryptHex } from '../src/crypto/aes.ts';
 import {
@@ -87,8 +87,15 @@ async function get(rs: Entry[], path: string): Promise<any> {
   return JSON.parse(res.body);
 }
 
-async function readings(rs: Entry[]): Promise<any> {
-  return await get(rs, '/readings');
+async function readings(rs: Entry[], account = ''): Promise<any> {
+  const r = entryOf(rs, '/readings', 'GET');
+  const res = await r.handler({
+    method: 'GET',
+    path: r.path,
+    query: account === '' ? '' : `account=${account}`,
+  });
+  assert.equal(res.status, 200);
+  return JSON.parse(res.body);
 }
 
 /** 设备头里那个 14 段串的第 2 段就是版本号 —— 一眼能看出这一枪冒充的是谁。 */
@@ -128,7 +135,7 @@ test('会话默认形态是 Windows（版本号更"主流"），显式给的那�
 // ② 形态进码、且冻住
 
 test('出码带形态：`pcPlatform: mac` ⇒ 码里的 `ver` 是 macOS 那一套', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const { transport } = recorder();
   const rs = mcloudRoutes(testDeps(store, { transport, now: NOW }));
 
@@ -143,7 +150,7 @@ test('出码带形态：`pcPlatform: mac` ⇒ 码里的 `ver` 是 macOS 那一�
 });
 
 test('⚠ 形态**冻在会话里**：出码之后改偏好，动不到这张码', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const { transport } = recorder();
   const rs = mcloudRoutes(testDeps(store, { transport, now: NOW }));
 
@@ -162,7 +169,7 @@ test('⚠ 形态**冻在会话里**：出码之后改偏好，动不到这张码
 });
 
 test('⚠ 轮询按**会话**的形态发（不是现读全局偏好）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const rec = recorder();
   const rs = mcloudRoutes(testDeps(store, { transport: rec.transport, now: NOW }));
 
@@ -178,7 +185,7 @@ test('⚠ 轮询按**会话**的形态发（不是现读全局偏好）', async 
 });
 
 test('没带形态时用"上次那种"（记忆只当预填值用）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const { transport } = recorder();
   const rs = mcloudRoutes(testDeps(store, { transport, now: NOW }));
 
@@ -192,7 +199,7 @@ test('没带形态时用"上次那种"（记忆只当预填值用）', async () 
 // ③ 形态进请求头（短信 / 账密这两条也真的用它）────────────────────
 
 test('短信：形态冻进会话，发码那一枪按它发', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const rec = recorder();
   const rs = mcloudRoutes(testDeps(store, { transport: rec.transport, now: NOW }));
 
@@ -209,7 +216,7 @@ test('短信：形态冻进会话，发码那一枪按它发', async () => {
 });
 
 test('⚠ 账密：后端原来**没读** `pcPlatform`（界面一直在发它）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   const userInfo = { account: '13800013800', authToken: 'TOK', userDomainId: 'DOM' };
   const rs = mcloudRoutes(
@@ -229,7 +236,7 @@ test('⚠ 账密：后端原来**没读** `pcPlatform`（界面一直在发它�
 // ④ 形态跟着凭据落盘
 
 test('⚠ 登录成功后账号记下这一趟的形态（原来恒标 Windows）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   const userInfo = { account: '19900000000', authToken: 'TOK2', userDomainId: 'DOM2' };
   const rs = mcloudRoutes(
@@ -244,7 +251,7 @@ test('⚠ 登录成功后账号记下这一趟的形态（原来恒标 Windows�
 });
 
 test('⚠ 扫码登录成功也落盘（原来是"没传 ⇒ 恒 win"）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   const userInfo = { account: '13800013800', authToken: 'TOK3', userDomainId: 'DOM3' };
   const rs = mcloudRoutes(
@@ -261,7 +268,7 @@ test('⚠ 扫码登录成功也落盘（原来是"没传 ⇒ 恒 win"）', async
 });
 
 test('老会话（没有 platform 那一格）不许被判死', async () => {
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   // 模拟"面板升级前存下的会话"：直接写库，缺 platform
   store.setState(
     'mcloud.login.qr',
@@ -279,7 +286,7 @@ test('⚠ 扫码的三种结论各记一条，且带上游的原话（`code`）'
   // 实际环境排"扫了没用"时，日志里**只有出码与超时**：手机扫到过这件事
   // 一个字都没留下（原来只在 `stop` 时记），于是只能靠猜。
   // 判据改成"结论变了"之后：未扫 → 已扫 → 回退成未扫，三步都在。
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const logs: string[] = [];
   const codes = [200_059_541, 200_059_548, 200_059_541];
   let i = 0;
@@ -312,7 +319,7 @@ test('⚠ 给用户看的那句话里不许出现「上游」/解析器原话（
   // 另一处：移动云盘偶尔回空体，`Unexpected end of JSON input` 被原样贴到二维码下面。
   const banned = ['上游', 'JSON', 'mock', '表达式'];
   const notes: string[] = [];
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const bodies = [
     JSON.stringify({ code: 200_059_548 }), // 已扫、等确认
     JSON.stringify({ code: 200_059_541 }), // 回退成"没扫到"
@@ -351,7 +358,7 @@ test('⚠ 扫码轮询整趟复用同一个 `x-yun-tid`（参考实现的会话�
   // 实际环境故障现场：`200059548 已扫码` 之后紧接着一次空响应、然后 `200059541 未找到设备`，
   // 成功那一枪永远抓不到。参考实现（`mcloud`）的会话表存 `(qr, tid, owner)`、
   // CLI 也是 `let tid = new_tid()` 之后每轮复用 —— 这一侧原来**每轮新生成一个**。
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const { seen, transport } = recorder();
   const rs = mcloudRoutes(testDeps(store, { transport, now: NOW }));
   await post(rs, '/login/qr/start', { pcPlatform: 'win' });
@@ -373,7 +380,7 @@ test('⚠ 扫码轮询整趟复用同一个 `x-yun-tid`（参考实现的会话�
 });
 
 test('⚠ 老会话（没有 tid 那一格）补一个并固定下来，不许判死', async () => {
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   store.setState(
     'mcloud.login.qr',
     JSON.stringify({
@@ -397,7 +404,7 @@ test('⚠ 老会话（没有 tid 那一格）补一个并固定下来，不许�
 test('⚠ 扫码成功的载荷有 1–2 KB：也要落成账号（F-072 的真实形状）', async () => {
   // 实际环境 `userInfo` 的形状（`mcloud-capture` 记的字段名）：密文 hex 一段就有 ~1 KB，
   // 整个响应必然超过 `callOnce` 那个 500 字符的日志截断 ⇒ 曾经一律解析失败。
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   const userInfo = {
     account: '13800013800',
@@ -422,7 +429,7 @@ test('⚠ 登录响应里的用户域要落到**这个账号**上，全局那格
   // 它回答"**这个账号**属于哪个用户域"，是账号级事实。原来存全局一格
   // `mcloud.login.userDomainId` —— 换账号登录一次就把上一号的域盖掉，
   // 而它决定业务请求里的 `x-yun-uni`。
-  const store: Store = memStore();
+  const store: Store = memAccountStore('test');
   const seen: BuiltRequest[] = [];
   const userInfo = { account: '19900000000', authToken: 'AT9', token: 'TOK9', userDomainId: '1125330776486986478' };
   // 先塞一份"上一版写进全局那格"的脏值：登录之后必须被清掉
@@ -440,8 +447,9 @@ test('⚠ 登录响应里的用户域要落到**这个账号**上，全局那格
     '',
     '全局那格要清掉（两个地方都能读到域，正是这个结构问题本身）',
   );
-  // 读数里那一格现在说的是"当前账号的域"
-  const r = await readings(rs);
+  // 读数里那一格现在说的是**绑定的那个账号**的域
+  const accounts = await get(rs, '/accounts');
+  const r = await readings(rs, accounts.accounts[0].id);
   const hit = JSON.stringify(r).match(/"loginDomain":"(\d+)"/);
   assert.ok(hit, `读数里没有 loginDomain：${Object.keys(r).join(',')}`);
   assert.equal(hit![1], '1125330776486986478');

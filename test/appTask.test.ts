@@ -28,10 +28,11 @@ import {
   registerOwnedFile,
 } from '../src/mcloud/tasks/ownedFiles.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 import { desEncryptBase64 } from '../src/crypto/des.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-10-14T01:00:00.000Z';
 
@@ -56,11 +57,11 @@ function clicks(sent: BuiltRequest[]): number {
 
 /** 造一份矩阵读数（写进 store，供动作层消费）。 */
 function mkDeps(groups: Record<string, unknown[]>) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'J', savedAt: NOW }), NOW);
   // 107 / 1004 要 authToken / phone；`pc:13800013800:tok` 的 base64
-  store.setState('mcloud.h5.auth', 'Basic cGM6MTM4MDAxMzgwMDA6dG9r', NOW);
+  setTestAuth(store, 'Basic cGM6MTM4MDAxMzgwMDA6dG9r', NOW);
   for (const [g, items] of Object.entries(groups)) {
     store.setState(
       matrixKey(g),

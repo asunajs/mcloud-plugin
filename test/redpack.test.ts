@@ -26,11 +26,11 @@ import {
   setRedpackEnabled,
   takeRedpackLines,
 } from '../src/mcloud/tasks/redpackState.ts';
-import { STATE_AUTH } from '../src/mcloud/sessionExchange.ts';
-import { memStore } from '../src/store/memory.ts';
-import type { Store } from '../src/store/types.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import type { AccountStore } from '../src/store/scope.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 import type { TaskDeps, TaskOutcome } from '../src/mcloud/tasks/base.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-10-23T02:00:00.000Z'; // 东八区 10:00
 const AUTH = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
@@ -189,7 +189,7 @@ function makeSite(opts: SiteOpts, clock: () => number): { transport: Transport; 
 }
 
 interface Harness {
-  store: Store;
+  store: AccountStore;
   deps: TaskDeps;
   sent: Sent[];
   t: { ms: number };
@@ -199,9 +199,9 @@ interface Harness {
 function harness(opts: SiteOpts = {}): Harness {
   const t = { ms: Date.parse(NOW) };
   const { transport, sent } = makeSite(opts, () => t.ms);
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const deps: TaskDeps = {
     store,
     transport,
@@ -469,7 +469,7 @@ test('换不到票 ⇒ 如实说登录失败、整趟收尾，后面一条都不
 
   // 没有原生凭据 ⇒ 连换票那一枪都不发（别拿空 Authorization 去撞上游）
   const bare = harness();
-  bare.store.setState(STATE_AUTH, '', NOW);
+  setTestAuth(bare.store, '', NOW);
   const out = await runLeg(bare.deps);
   assert.ok(out.lines.some((l) => l.startsWith('红包派对登录失败: 这个号还没有原生凭据')), out.lines.join('\n'));
   assert.equal(bare.sent.length, 0, '空凭据不该拿去撞上游');

@@ -7,7 +7,7 @@ import { createRuntime } from '../src/standalone/runtime.ts';
 import { loadAccounts } from '../src/mcloud/accounts.ts';
 import { redpackEnabled, setRedpackEnabled } from '../src/mcloud/tasks/redpackState.ts';
 import { tokenPkDraw } from '../src/mcloud/tokenPkState.ts';
-import { scoped } from '../src/store/scoped.ts';
+import { accountStore } from '../src/store/scope.ts';
 
 function cfg(d: string, extra: Record<string, unknown> = {}): string {
   const p = join(d, 'asign.json');
@@ -72,11 +72,11 @@ test('独立运行时：配置里写了「红包派对.开启」才落到账号�
   const p = cfg(d, { common: { 红包派对: { 开启: false } } });
   const a = await createRuntime({ configPath: p });
   const idA = loadAccounts(a.rawStore)[0]!.id;
-  assert.equal(redpackEnabled(scoped(a.rawStore, idA)), false);
+  assert.equal(redpackEnabled(accountStore(a.rawStore, idA)), false);
   a.close();
   // 重启还是关的（读的是状态里那一格，不是每次现算）
   const b = await createRuntime({ configPath: p });
-  assert.equal(redpackEnabled(scoped(b.rawStore, loadAccounts(b.rawStore)[0]!.id)), false);
+  assert.equal(redpackEnabled(accountStore(b.rawStore, loadAccounts(b.rawStore)[0]!.id)), false);
   b.close();
   // ② 账号那层赢过 common
   const p2 = cfg(d, {
@@ -84,7 +84,7 @@ test('独立运行时：配置里写了「红包派对.开启」才落到账号�
     caiyun: [{ auth: 'Basic dGVzdDoxMjM=', nickname: '小号', 红包派对: { 开启: true } }],
   });
   const c = await createRuntime({ configPath: p2 });
-  assert.equal(redpackEnabled(scoped(c.rawStore, loadAccounts(c.rawStore)[0]!.id)), true);
+  assert.equal(redpackEnabled(accountStore(c.rawStore, loadAccounts(c.rawStore)[0]!.id)), true);
   c.close();
 });
 
@@ -93,13 +93,13 @@ test('独立运行时：配置没写这一格 ⇒ 不碰面板设过的值（缺
   const p = cfg(d);
   const a = await createRuntime({ configPath: p });
   const id = loadAccounts(a.rawStore)[0]!.id;
-  assert.equal(redpackEnabled(scoped(a.rawStore, id)), false, '没写过 = 缺省关（2026-11-25 口径）');
+  assert.equal(redpackEnabled(accountStore(a.rawStore, id)), false, '没写过 = 缺省关（2026-11-25 口径）');
   // 用户在面板上关掉它
-  setRedpackEnabled(scoped(a.rawStore, id), false, '2026-10-23T02:00:00.000Z');
+  setRedpackEnabled(accountStore(a.rawStore, id), false, '2026-10-23T02:00:00.000Z');
   a.close();
   // 重启：配置里没这句话 ⇒ 关掉的那个决定还在
   const b = await createRuntime({ configPath: p });
-  assert.equal(redpackEnabled(scoped(b.rawStore, loadAccounts(b.rawStore)[0]!.id)), false);
+  assert.equal(redpackEnabled(accountStore(b.rawStore, loadAccounts(b.rawStore)[0]!.id)), false);
   b.close();
 });
 
@@ -109,7 +109,7 @@ test('独立运行时：代抽只在配置写了才落状态（账号 > common�
   const p = cfg(d, { common: { 算力大作战: { 代抽: { 开启: true, 每日上限: 2 } } } });
   const a = await createRuntime({ configPath: p });
   const idA = loadAccounts(a.rawStore)[0]!.id;
-  assert.deepEqual(tokenPkDraw(scoped(a.rawStore, idA)), { enabled: true, max: 2 });
+  assert.deepEqual(tokenPkDraw(accountStore(a.rawStore, idA)), { enabled: true, max: 2 });
   a.close();
   // ② 账号那层赢过 common（显式关）
   const p2 = cfg(d, {
@@ -117,12 +117,12 @@ test('独立运行时：代抽只在配置写了才落状态（账号 > common�
     caiyun: [{ auth: 'Basic dGVzdDoxMjM=', nickname: '小号', 算力大作战: { 代抽: { 开启: false } } }],
   });
   const b = await createRuntime({ configPath: p2 });
-  assert.deepEqual(tokenPkDraw(scoped(b.rawStore, loadAccounts(b.rawStore)[0]!.id)), { enabled: false, max: 10 });
+  assert.deepEqual(tokenPkDraw(accountStore(b.rawStore, loadAccounts(b.rawStore)[0]!.id)), { enabled: false, max: 10 });
   b.close();
   // ③ 都没写 ⇒ 不抽（这是唯一"缺省关"的格）
   const p3 = cfg(d);
   const c = await createRuntime({ configPath: p3 });
-  assert.deepEqual(tokenPkDraw(scoped(c.rawStore, loadAccounts(c.rawStore)[0]!.id)), { enabled: false, max: 10 });
+  assert.deepEqual(tokenPkDraw(accountStore(c.rawStore, loadAccounts(c.rawStore)[0]!.id)), { enabled: false, max: 10 });
   c.close();
 });
 

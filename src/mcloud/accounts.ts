@@ -1,19 +1,14 @@
-// 多账号：账号列表 + "当前用哪一个"。
+// 多账号：账号表（`mcloud.accounts`，global）。
 //
-// # 为什么要有这一层
-//
-// mcloud 是**账号列表**（一条定时带着它要跑的账号），而这个插件到现在都是**单账号**：
-// 一份凭据放在 `mcloud.h5.auth` 那一格里，所有任务直接读它。
-//
-// ⇒ 这一层补"列表 + 当前账号"，并且保证**旧的单凭据照原样工作**：
-// `loadAuthRaw`（在 sessionExchange.ts，见那里的注释）优先取列表里的当前账号，
-// 列表为空就回落到那一格。这样**任何调用点都不用知道现在是单账号还是多账号** ——
-// 迁移是一格一格来的，不是一次性翻掉。
+// 账号**在构造 store 时选定**：`accountStore(base, id)` 之后，这个 store 只能读写
+// 那个账号的袋；没有“当前账号”指针，也没有旧单凭据回落。
+// 凭据唯一来源是 `Account.auth`（`loadAuthRaw` 读它）。
 //
 // 注意：凭据是**秘密**：这个模块只负责存取，**不许**把它写进日志/读数/界面
 // （要给界面看的一律走 `maskAuth`）。
 
-import { STATE_ACCOUNTS, STATE_CURRENT_ACCOUNT, clearBag } from '../store/keys.ts';
+import { STATE_ACCOUNTS, clearBag } from '../store/keys.ts';
+import { rawStoreOf } from '../store/scope.ts';
 import { CONFIG_BINDINGS, bindingPath, isAccountBinding } from '../store/userConfigKeys.ts';
 
 import { PC_AUTH_PREFIX, hardenAuthorization, parseAuth, type PcPlatform } from './auth.ts';
@@ -23,8 +18,7 @@ import type { Store } from '../store/types.ts';
 // 注意：键名**定义在** `store/keys.ts`（键名归键登记表所有，见那里的说明），
 // 这里只是转出给老的调用方。所以是 import + export，不是纯 re-export ——
 // 纯转出的话名字不进本地作用域，本文件自己那几处用不了。
-export { STATE_ACCOUNTS, STATE_CURRENT_ACCOUNT };
-/** 当前用哪一个（存 `id`）。没设过 = 用 `mcloud.h5.auth` 那一格（单账号那套）。 */
+export { STATE_ACCOUNTS };
 
 
 export type Account = {
@@ -260,22 +254,15 @@ export function setAccountLabel(
   return list[idx];
 }
 
-/** 这个账号现在能不能跑（没被停用）。 */
-export function isAccountEnabled(store: Pick<Store, 'getState'>): boolean {
-  return currentAccount(store)?.disabled !== true;
-}
-
 export function removeAccount(store: Store, id: string, nowIso: string): Account[] {
   const list = loadAccounts(store).filter((a) => a.id !== id);
   saveAccounts(store, list, nowIso);
-  // 注意：删掉的正好是"当前"那一格 ⇒ 把当前也清掉，否则会留一个指向空气的 id
-  if (store.getState(STATE_CURRENT_ACCOUNT) === id) store.setState(STATE_CURRENT_ACCOUNT, '', nowIso);
   // 注意：**连它的状态袋一起清**。不清的话会留下一袋孤儿数据 —— 而且
   // "看不出是孤儿"：下次有人用同一个手机号再加账号时 id 相同，
   // 于是**新账号会继承旧账号的状态**（票、进度、`ordered_hour`…）。
   // 那比"留着垃圾"严重得多。
-  clearBag(store, id, nowIso);
-  // 注意：还有一处**不在袋里**： 起，按账号的用户设置（听弹幕时长 / 房间号 /
+  clearBag(rawStoreOf(store), id, nowIso);
+  // 注意：还有一处**不在袋里**：按账号的用户设置（听弹幕时长 / 房间号 /
   // 几个 base）落在唯一配置文件的 `accounts.<id>.*`。不清就是同一类孤儿 ——
   // 而且下次同号重加会**继承旧设置**（表现是「插件没有设过这个时长，它自己变成 120」）。
   for (const b of CONFIG_BINDINGS) {
@@ -285,17 +272,16 @@ export function removeAccount(store: Store, id: string, nowIso: string): Account
   return list;
 }
 
-export function selectAccount(store: Store, id: string, nowIso: string): boolean {
-  if (id !== '' && !loadAccounts(store).some((a) => a.id === id)) return false;
-  store.setState(STATE_CURRENT_ACCOUNT, id, nowIso);
-  return true;
+/** 按 id 取账号；没有 ⇒ `undefined`。 */
+export function accountById(store: Pick<Store, 'getState'>, id: string): Account | undefined {
+  return loadAccounts(store).find((a) => a.id === id);
 }
 
 /**
  * **换掉某个账号的凭据**（其余字段原样保留）。
  * 注意：为什么必须有它：`loadAuthRaw` 读的是 `Account.auth` —— 账号列表里的那一格
- * 才是权威。续期把新串写进**别处**（`STATE_AUTH` 或账号袋里的那份）时，
- * 表现就是"提示说续期成功、卡片上还是原来的天数，点几次都一样"（F-077）。
+ * 才是权威。续期把新串写进别处时，表现就是"提示说续期成功、卡片上还是原来的天数，
+ * 点几次都一样"（F-077）。
  */
 export function setAccountAuth(
   store: Store,
@@ -331,17 +317,10 @@ export function setAccountDomain(
 }
 
 /**
- * **当前账号**的用户域（没有 ⇒ `null`）。
+ * 某个账号的用户域（没有 ⇒ `null`）。
  * 注意：读的是账号上那一格，不是全局那格 —— 后者是 F-075 里挪掉的那份。
  */
-export function currentAccountDomain(store: Pick<Store, 'getState'>): string | null {
-  const a = currentAccount(store);
+export function accountDomainOf(store: Pick<Store, 'getState'>, id: string): string | null {
+  const a = accountById(store, id);
   return a?.userDomainId !== undefined && a.userDomainId !== '' ? a.userDomainId : null;
-}
-
-/** 当前账号（没设 / 设的 id 已不在列表里 ⇒ `undefined`）。 */
-export function currentAccount(store: Pick<Store, 'getState'>): Account | undefined {
-  const id = (store.getState(STATE_CURRENT_ACCOUNT) ?? '').trim();
-  if (id === '') return undefined;
-  return loadAccounts(store).find((a) => a.id === id);
 }

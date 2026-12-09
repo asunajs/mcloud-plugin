@@ -2,8 +2,7 @@
 //
 // 任务逻辑本身不 import 这里；它只拿 TaskDeps。这样面板与独立入口共用同一批任务。
 
-import { STATE_CURRENT_ACCOUNT } from '../store/keys.ts';
-import { scoped } from '../store/scoped.ts';
+import { type AccountStore, type GlobalStore, type StoreHub, storeHub } from '../store/scope.ts';
 import type { Store } from '../store/types.ts';
 import { taskDeps } from '../mcloud/accountRuntime.ts';
 import type { HostWs, TaskDeps } from '../mcloud/tasks/base.ts';
@@ -22,13 +21,15 @@ import { makeWsBridge, type WsBridge } from './wsBridge.ts';
 export interface Runtime {
   readonly config: StandaloneConfig;
   readonly rawStore: Store;
-  readonly store: Store;
+  readonly hub: StoreHub;
+  readonly store: GlobalStore;
   readonly transport: Transport;
   readonly nowIso: string;
-  /** 某个账号的 TaskDeps（不包含 host；直播编排自己加）。 */
-  depsFor(acctId?: string): TaskDeps;
+  account(id: string): AccountStore;
+  /** 某个账号的 TaskDeps（不包含 host；直播编排自己加）。id 必填。 */
+  depsFor(acctId: string): TaskDeps;
   /** 直播编排要的 deps（带 ws host）。 */
-  listenDepsFor(acctId?: string): ListenDeps;
+  listenDepsFor(acctId: string): ListenDeps;
   close(): void;
 }
 
@@ -84,31 +85,38 @@ export async function createRuntime(opts: { configPath?: string; stateFile?: str
     wsBridge ??= makeWsBridge(config.ws);
     return wsBridge;
   };
+  // `HostWs` 是**异步**契约（面板那边 `ws_*` 本来就是 await 的），
+  // 而 CLI 这一侧的实现（`WsBridge`）是同步的 worker + SharedArrayBuffer ——
+  // 这里把同步结果包成 Promise，两边就对上了。不要反过来把桥改成 async：
+  // 桥的同步语义是它能在 LLRT/Node 里阻塞等帧的前提。
   const host: HostWs = {
-    wsOpen: (url, o) => ws().open(url, o),
-    wsSend: (id, text) => ws().send(id, text),
-    wsRecv: (id, timeoutMs) => ws().recv(id, timeoutMs),
-    wsClose: (id) => ws().close(id),
+    wsOpen: async (url, o) => ws().open(url, o),
+    wsSend: async (id, text) => ws().send(id, text),
+    wsRecv: async (id, timeoutMs) => ws().recv(id, timeoutMs),
+    wsClose: async (id) => ws().close(id),
   };
   installWs({
-    open: (url, o) => host.wsOpen(url, o),
-    send: (id, text) => host.wsSend(id, text),
-    recv: (id, timeoutMs) => host.wsRecv(id, timeoutMs),
-    close: (id) => host.wsClose(id),
+    open: (url, o) => ws().open(url, o),
+    send: (id, text) => ws().send(id, text),
+    recv: (id, timeoutMs) => ws().recv(id, timeoutMs),
+    close: (id) => ws().close(id),
   });
 
-  const scopedStore = scoped(rawStore);
+  const hub = storeHub(rawStore);
   const runtime: Runtime = {
     config,
     rawStore,
-    store: scopedStore,
+    hub,
+    store: hub.global,
     transport,
     nowIso: new Date().toISOString(),
-    depsFor(acctId?: string) {
-      const one = acctId === undefined ? scopedStore : scoped(rawStore, acctId);
-      return taskDeps(one, transport, { lateMs: 0 });
+    account(id: string) {
+      return hub.account(id);
     },
-    listenDepsFor(acctId?: string): ListenDeps {
+    depsFor(acctId: string) {
+      return taskDeps(hub.account(acctId), transport, { lateMs: 0 });
+    },
+    listenDepsFor(acctId: string): ListenDeps {
       return {
         ...runtime.depsFor(acctId),
         host,

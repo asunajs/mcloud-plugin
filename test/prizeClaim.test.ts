@@ -13,8 +13,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { encode as encodePng } from 'fast-png';
 
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { saveSession } from '../src/store/types.ts';
 import { upsertAccount } from '../src/mcloud/accounts.ts';
 import { loadAuthRaw } from '../src/mcloud/sessionExchange.ts';
@@ -24,7 +24,7 @@ import { testDeps } from './helpers.ts';
 import { toBase64 } from '../src/crypto/bytes.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
-import type { Store } from '../src/store/types.ts';
+import type { AccountStore } from '../src/store/scope.ts';
 import {
   CLAIM_STATE_TTL_MS,
   PRIZE_CACHE_TTL_MS,
@@ -56,8 +56,8 @@ const PICTURE_B64 = readFileSync(
   'utf8',
 ).trim();
 
-function setup(label = '138****3800'): { store: Store; one: Store; acctId: string } {
-  const store = memStore();
+function setup(label = '138****3800'): { store: AccountStore; one: AccountStore; acctId: string } {
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { account } = upsertAccount(
     store,
@@ -65,7 +65,7 @@ function setup(label = '138****3800'): { store: Store; one: Store; acctId: strin
     NOW,
     label,
   );
-  const one = scoped(rawStoreOf(store), account.id);
+  const one = accountStore(rawStoreOf(store), account.id);
   saveSession(one, { cookie: 'c=1', jwt: JWT, deviceId: DEVICE, savedAt: NOW }, NOW);
   // 票设成"刚换的"：别让 `withTokenGate` 真去走四步换票（这里测的不是该链路）
   one.setState(
@@ -125,7 +125,7 @@ const listBody = (records: unknown[], totalPages = 1, totalCount = records.lengt
   },
 });
 
-function depsOf(one: Store, transport: Transport, clock = { now: Date.parse(NOW) }): PrizeDeps {
+function depsOf(one: AccountStore, transport: Transport, clock = { now: Date.parse(NOW) }): PrizeDeps {
   return {
     store: one,
     transport,
@@ -385,7 +385,7 @@ test('发码：会话缺 deviceId 时也能发码（确认那一步才需要它�
 
 // 第二段：确认领取
 
-function withPendingClaim(one: Store, over: Record<string, unknown> = {}): void {
+function withPendingClaim(one: AccountStore, over: Record<string, unknown> = {}): void {
   one.setState(
     STATE_PRIZE_CLAIM,
     JSON.stringify({
@@ -645,7 +645,7 @@ test('路由：列表 → 发码 → 确认 → 列表（缓存已摘掉那一�
     (x) => x.path === '/plugins/mcloud/api/prizes/confirm' && x.method === 'POST',
   )!;
 
-  const first = JSON.parse((await listRoute.handler({ query: '' })).body) as {
+  const first = JSON.parse((await listRoute.handler({ query: `account=${acctId}` })).body) as {
     ok: boolean;
     pending: number;
     items: { oid: string; phone?: string }[];
@@ -677,7 +677,7 @@ test('路由：列表 → 发码 → 确认 → 列表（缓存已摘掉那一�
 
   // 第二次读：命中缓存（不再打列表那一口），并且那一件已经被摘掉
   const listCallsBefore = seen.filter((x) => x.url.includes('getUserPrizeLogPageV2')).length;
-  const second = JSON.parse((await listRoute.handler({ query: '' })).body) as {
+  const second = JSON.parse((await listRoute.handler({ query: `account=${acctId}` })).body) as {
     pending: number;
     cached: boolean;
   };
@@ -690,7 +690,7 @@ test('路由：列表 → 发码 → 确认 → 列表（缓存已摘掉那一�
   );
 
   // `refresh=1` 强取
-  await listRoute.handler({ query: 'refresh=1' });
+  await listRoute.handler({ query: 'refresh=1&account=' + acctId });
   assert.equal(
     seen.filter((x) => x.url.includes('getUserPrizeLogPageV2')).length,
     listCallsBefore + 1,
@@ -701,7 +701,7 @@ test('路由：列表 → 发码 → 确认 → 列表（缓存已摘掉那一�
 });
 
 test('路由：账号不存在 → 400；一件都没有 → noAccount', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const routes = mcloudRoutes(testDeps(store, { now: NOW }));
   const list = routes.find((x) => x.path === '/plugins/mcloud/api/prizes' && x.method === 'GET')!;
@@ -776,7 +776,7 @@ test('路由：账号标签是完整手机号时，领奖响应与日志都脱�
   });
   const routes = mcloudRoutes(testDeps(store, { transport, now: NOW, log: (m) => logs.push(m) }));
   const list = routes.find((x) => x.path === '/plugins/mcloud/api/prizes' && x.method === 'GET')!;
-  const view = JSON.parse((await list.handler({ query: '' })).body) as {
+  const view = JSON.parse((await list.handler({ query: `account=${acctId}` })).body) as {
     account: { label: string };
     accounts: { label: string }[];
   };
@@ -795,7 +795,7 @@ test('路由：账号标签是完整手机号时，领奖响应与日志都脱�
 
 
 test('ensurePrizeToken：没有可换票的原生凭据时不拦（手工贴的会话只有 jwttoken）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   // 注意：故意不建账号：`loadAuthRaw` 为空 —— 但会话里有一张 jwttoken，可能还能用
   saveSession(store, { cookie: 'c=1', jwt: JWT, deviceId: DEVICE, savedAt: NOW }, NOW);

@@ -1,8 +1,8 @@
 // AI豆读数缓存路由：第二次命中缓存，refresh=1 强取。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { upsertAccount } from '../src/mcloud/accounts.ts';
 import { saveSession } from '../src/store/types.ts';
@@ -13,11 +13,11 @@ import type { Transport } from '../src/mcloud/client.ts';
 const NOW = '2026-10-20T12:00:00.000Z';
 
 test('路由：两次请求第二次命中缓存；refresh=1 强取', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const auth = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
   const { account } = upsertAccount(store, auth, NOW, 'A');
-  const one = scoped(rawStoreOf(store), account.id);
+  const one = accountStore(rawStoreOf(store), account.id);
   saveSession(one, { cookie: 'c=1', jwt: 'JWT', savedAt: NOW }, NOW);
   // 票新鲜：别让 `withTokenGate` 真去换票（这里测的是缓存，不是换票链）
   one.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);

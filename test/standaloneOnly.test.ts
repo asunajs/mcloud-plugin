@@ -10,8 +10,8 @@ import { runDailyAll } from '../src/standalone/daily.ts';
 import { upsertAccount } from '../src/mcloud/accounts.ts';
 import { jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore, storeHub } from '../src/store/scope.ts';
 import type { Runtime } from '../src/standalone/runtime.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 
@@ -37,7 +37,7 @@ function pageModule(): string {
 }
 
 function makeRuntime(): { rt: Runtime; sent: BuiltRequest[] } {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -47,8 +47,8 @@ function makeRuntime(): { rt: Runtime; sent: BuiltRequest[] } {
   const made = upsertAccount(store, 'Basic cGM6dG9rZW4=', NOW, '移动');
   // 注意：票是**按账号**存的（`scoped`），写在裸 store 上该协议族的 `session()` 读不到 ——
   // 第一次就这么红的（表现为"还没有可用的 H5 票"，一个 funai 请求都不发）。
-  // `memStore()` 本身已经是 scoped 的 ⇒ 先取裸 store 再按账号包一层
-  const bag = scoped(rawStoreOf(store), made.account.id);
+  // `memAccountStore('test')` 本身已经是 scoped 的 ⇒ 先取裸 store 再按账号包一层
+  const bag = accountStore(rawStoreOf(store), made.account.id);
   // 注意：票的键是**带账号 id** 的（`jwtKey()` 拼出来，`mcloud.h5.jwt.<id>`），
   // 不是裸 `STATE_JWT` —— 写裸键该协议族读不到（表现同样是"还没有可用的 H5 票"）。
   // 趣玩AI 只认**本页票**（`play-ai` 配方）：`session()` 没有"退回别的页面的票"这条兜底，
@@ -76,10 +76,12 @@ function makeRuntime(): { rt: Runtime; sent: BuiltRequest[] } {
     }
     return { status: 200, headers: {}, body: JSON.stringify({ code: 90001, msg: '未登录' }) };
   }) as never;
+  const hub = storeHub(rawStoreOf(store));
   const rt = {
     config: { accounts: [], common: {}, http: {}, path: '/tmp/x.json', stateFile: '/tmp/x.state.json' },
     rawStore: store,
-    store,
+    hub,
+    store: hub.global,
     transport,
     nowIso: NOW,
     depsFor: () => {

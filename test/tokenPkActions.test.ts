@@ -13,8 +13,8 @@ import { stepAction } from '../src/mcloud/tasks/tokenPkActions.ts';
 import { ownedFileIds } from '../src/mcloud/tasks/ownedFiles.ts';
 import { desEncryptBase64 } from '../src/crypto/des.ts';
 import { upsertAccount } from '../src/mcloud/accounts.ts';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
@@ -25,10 +25,10 @@ const NOW = '2026-11-26T10:00:00.000Z';
 const FILE_ID = 'FILEID-from-recognize';
 
 function harness(): { deps: TaskDeps; sent: BuiltRequest[] } {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const made = upsertAccount(store, 'Basic cGM6dG9rZW4=', NOW, '移动');
-  const bag = scoped(rawStoreOf(store), made.account.id);
+  const bag = accountStore(rawStoreOf(store), made.account.id);
   bag.setState(jwtKey(bag), JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   bag.setState(
     SESSION_KEY,

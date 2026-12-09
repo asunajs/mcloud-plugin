@@ -12,11 +12,12 @@ import { claimEnabled, collectCodes, loadDrawState, probeLiveRoom, runLiveDraw, 
 import { loadWakePlan, planTrusted } from '../../../mcloud/tasks/liveAutoTask.ts';
 import { callRawText } from '../../../mcloud/client.ts';
 import { readTrace } from '../../../mcloud/liveTrace.ts';
-import { json, liveStore, readBody } from '../support.ts';
+import { json, optionalAccount, readBody, reqAccount } from '../support.ts';
 import type { RouteDeps, RouteEntry } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 
 /** live 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
-export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
+export function liveRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   void verify;
   return [
 {
@@ -24,52 +25,70 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 界面要能看见 —— 否则"抓主页"就只是日志里的一行数。
       path: `${base}/live`,
       method: 'GET',
-      handler: async () =>
-        json(200, {
-          reading: readLiveReading(liveStore(deps)),
-          codes: loadLiveCodes(liveStore(deps)),
-          url: loadLiveUrl(liveStore(deps)),
+      handler: async (req) => {
+        const pick = optionalAccount(deps, req);
+        if (pick !== null && !pick.ok) return pick.response;
+        const one = pick?.one ?? null;
+        const nowMs = Date.parse(deps.now());
+        const global = deps.store;
+        // 口令/池/追踪是**共享资源**，全局键；账号读数只有选了号才给。
+        const codes = loadLiveCodes(global);
+        const pool = readPoolSummary(global, localStamp(nowMs), nowMs);
+        if (one === null) {
+          return json(200, {
+            account: null,
+            reading: null,
+            codes,
+            url: null,
+            emptyShellHintChars: EMPTY_SHELL_HINT_CHARS,
+            pool,
+            gate: null,
+            listen: null,
+            auto: null,
+            claim: null,
+            note: '先选一个账号，才能看这个号的直播读数。',
+          });
+        }
+        const gate = readGateReading(one);
+        const listen = loadListenState(one);
+        const plan = loadWakePlan(one);
+        const sum = readPoolSummary(global, localStamp(nowMs), nowMs);
+        return json(200, {
+          account: pick?.id ?? null,
+          reading: readLiveReading(one),
+          codes,
+          url: loadLiveUrl(one),
           emptyShellHintChars: EMPTY_SHELL_HINT_CHARS,
-          // 口令池（业务档，照 mcloud）：**口令的权威来源**（读数只是最近一次抓取的快照）。
-          // 界面要能看见「够没够 2 条有效」「还要等多久才能再抓」「哪些判过无效」。
-          pool: readPoolSummary(liveStore(deps), localStamp(Date.parse(deps.now())), Date.parse(deps.now())),
-          // 直播日程（门）：只读探针的读数 —— 门开没开、看到几间房、「下一场」在 pool 里
-          gate: readGateReading(liveStore(deps)),
+          pool,
+          gate,
           listen: {
-            reading: loadListenState(liveStore(deps)),
-            line: listenReadingLine(loadListenState(liveStore(deps))),
+            reading: listen,
+            line: listenReadingLine(listen),
           },
-          // 直播自动定时（mcloud 的 `live_auto`）：**下一次几点醒**。
-          // 它只有读数、没有动作 —— 定时器算时刻，听弹幕该链路到点才动。
-          auto: (() => {
-            const nowMs = Date.parse(deps.now());
-            const plan = loadWakePlan(liveStore(deps));
-            const sum = readPoolSummary(liveStore(deps), localStamp(nowMs), nowMs);
-            return {
-              nextStart: sum.nextStart ?? '',
-              wakeAt: plan?.wakeAt ?? '',
-              wakeInMs: plan === null ? 0 : Math.max(0, plan.wakeAtMs - nowMs),
-              expr: plan?.expr ?? '',
-              fromStart: plan?.fromStart ?? '',
-              trusted: planTrusted(sum.scheduleAtMs, nowMs),
-              line:
-                plan === null
-                  ? sum.nextStart === undefined || sum.nextStart === ''
-                    ? '没有日程 ⇒ 不排定时（门探到「下一场」才会排）'
-                    : '日程太旧 ⇒ 不按它睡（等门下次探到再说）'
-                  : `下一次醒 ${plan.wakeAt}（= ${plan.fromStart} +1 小时）`,
-            };
-          })(),
+          auto: {
+            nextStart: sum.nextStart ?? '',
+            wakeAt: plan?.wakeAt ?? '',
+            wakeInMs: plan === null ? 0 : Math.max(0, plan.wakeAtMs - nowMs),
+            expr: plan?.expr ?? '',
+            fromStart: plan?.fromStart ?? '',
+            trusted: planTrusted(sum.scheduleAtMs, nowMs),
+            line:
+              plan === null
+                ? sum.nextStart === undefined || sum.nextStart === ''
+                  ? '没有日程 ⇒ 不排定时（门探到「下一场」才会排）'
+                  : '日程太旧 ⇒ 不按它睡（等门下次探到再说）'
+                : `下一次醒 ${plan.wakeAt}（= ${plan.fromStart} +1 小时）`,
+          },
           note:
             '口令本身**没法自动化**（主播在弹幕/小红书发，那边无法鉴权）⇒ 要人给；' +
             '能自动的只有「抓主页 + 列出看到的口令」。',
-          // 写那半（领小红花）：默认关，开关在这里
           claim: {
-            enabled: claimEnabled(liveStore(deps)),
-            codes: collectCodes(liveStore(deps), Date.parse(deps.now())),
-            state: loadDrawState(liveStore(deps)),
+            enabled: claimEnabled(one),
+            codes: collectCodes(one, nowMs),
+            state: loadDrawState(one),
           },
-        }),
+        });
+      },
     },
 
 {
@@ -77,12 +96,15 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 没有它，"验请求头"得先有真口令，而口令只在直播那一小时有效。
       path: `${base}/live/draw/probe`,
       method: 'POST',
-      handler: async () => {
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const one = pick.one;
         const r = await probeLiveRoom({
-          store: liveStore(deps),
+          store: one,
           transport: deps.transport,
           nowIso: deps.now(),
-          baseUrl: loadBaseUrl(liveStore(deps)),
+          baseUrl: loadBaseUrl(deps.store),
         });
         deps.log(`小红花探针：${r.note}`);
         return json(200, r);
@@ -95,12 +117,15 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       method: 'POST',
       handler: async (req) => {
         const body = readBody(req);
+        const pick = reqAccount(deps, req, body);
+        if (!pick.ok) return pick.response;
+        const one = pick.one;
         if (typeof body.enabled !== 'boolean') {
           return json(400, { error: '需要 {"enabled": true|false}' });
         }
-        setClaimEnabled(liveStore(deps), body.enabled, deps.now());
+        setClaimEnabled(one, body.enabled, deps.now());
         deps.log(`领小红花：${body.enabled ? '已开启（会真往账号里写）' : '已关闭'}`);
-        return json(200, { enabled: claimEnabled(liveStore(deps)) });
+        return json(200, { enabled: claimEnabled(one) });
       },
     },
 
@@ -112,17 +137,20 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 直到 `done` —— 每步一次 HTTP，每次一个上游请求。
       path: `${base}/live/draw/step`,
       method: 'POST',
-      handler: async () => {
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const one = pick.one;
         const out = await runLiveDraw(
           {
-            store: liveStore(deps),
+            store: one,
             transport: deps.transport,
             nowIso: deps.now(),
-            baseUrl: loadBaseUrl(liveStore(deps)),
+            baseUrl: loadBaseUrl(deps.store),
           },
           { force: true }, // 手动那一枪不受开关限制（开关只管 cron）
         );
-        const state = loadDrawState(liveStore(deps));
+        const state = loadDrawState(one);
         return json(200, {
           ok: out.ok,
           note: out.note,
@@ -137,20 +165,23 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 与 `live/draw/step` 同一个形状：界面上的按钮是浏览器循环调这里直到 `done`。
       path: `${base}/live/gate/step`,
       method: 'POST',
-      handler: async () => {
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const one = pick.one;
         const out = await runLiveGate({
-          store: liveStore(deps),
+          store: one,
           transport: deps.transport,
           nowIso: deps.now(),
         });
-        const st = loadGateState(liveStore(deps));
+        const st = loadGateState(one);
         return json(200, {
           ok: out.ok,
           note: out.note,
           done: st?.step === 'done' || out.idle === true,
           step: st?.step ?? 'handshake',
-          reading: readGateReading(liveStore(deps)),
-          pool: readPoolSummary(liveStore(deps), localStamp(Date.parse(deps.now())), Date.parse(deps.now())),
+          reading: readGateReading(one),
+          pool: readPoolSummary(deps.store, localStamp(Date.parse(deps.now())), Date.parse(deps.now())),
         });
       },
     },
@@ -161,22 +192,25 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 因为它们是**同一类**东西：一个按步骤推进的只读探针。
       path: `${base}/live/listen/step`,
       method: 'POST',
-      handler: async () => {
-        const st0 = loadListenState(liveStore(deps));
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const one = pick.one;
+        const st0 = loadListenState(one);
         if (deps.ws === undefined) {
           // 注意：宿主没有长连接能力时**明确说不**，而不是走到一半才发现
           // （Python / Node 适配器都是"函数存在、调用时抛"）。
           return json(503, { error: '宿主没有长连接能力（ws_*）—— 这一族只有嵌入式 JS 宿主有' });
         }
         const out = await runLiveListen({
-          store: liveStore(deps),
+          store: one,
           transport: deps.transport,
           host: deps.ws,
           nowIso: deps.now(),
-          baseUrl: loadBaseUrl(liveStore(deps)),
+          baseUrl: loadBaseUrl(deps.store),
           lateMs: 0,
         });
-        const st = loadListenState(liveStore(deps));
+        const st = loadListenState(one);
         return json(200, {
           ok: out.ok,
           note: out.note,
@@ -196,8 +230,10 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 没有缓存也没有节流。界面上没有入口，只能手敲 URL。
       path: `${base}/live/raw`,
       method: 'GET',
-      handler: async () => {
-        const url = loadLiveUrl(liveStore(deps));
+      handler: async (req) => {
+        const pick = reqAccount(deps, req);
+        if (!pick.ok) return pick.response;
+        const url = loadLiveUrl(pick.one);
         const res = await callRawText(deps.transport, {
           url,
           method: 'GET',
@@ -222,7 +258,7 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       handler: async (req) => {
         const body = readBody(req);
         if (body.clear === true) {
-          clearLiveCodes(liveStore(deps), deps.now());
+          clearLiveCodes(deps.store, deps.now());
           deps.log('直播口令：已清空');
           return json(200, { cleared: true });
         }
@@ -237,7 +273,7 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
         if (!raw.trim()) {
           return json(400, { error: '需要 {"codes": "<口令，一行一条>"} 或 {"clear": true}' });
         }
-        const r = saveLiveCodes(liveStore(deps), raw, deps.now());
+        const r = saveLiveCodes(deps.store, raw, deps.now());
         if (!r.ok) return json(400, { error: r.error ?? '解不出口令' });
         // 注意：口令不是账号凭据（它是**共享资源**，谁拿到都能用），所以这里如实回显
         deps.log(`直播口令：存了 ${r.codes.length} 条（${r.how}）`);
@@ -245,7 +281,7 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
           saved: r.codes.length,
           codes: r.codes,
           how: r.how,
-          stored: loadLiveCodes(liveStore(deps)),
+          stored: loadLiveCodes(deps.store),
         });
       },
     },
@@ -256,7 +292,7 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 带时刻、成没成、一句话、耗时。环里永远是最近那一趟（见 mcloud/liveTrace.ts）。
       path: `${base}/live/trace`,
       method: 'GET',
-      handler: async () => json(200, { at: deps.now(), entries: readTrace(liveStore(deps)) }),
+      handler: async () => json(200, { at: deps.now(), entries: readTrace(deps.store) }),
     },
   ];
 }

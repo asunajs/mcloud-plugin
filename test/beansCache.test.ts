@@ -5,8 +5,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import {
   BEANS_CACHE_TTL_MS,
   STATE_BEANS_CACHE,
@@ -29,7 +29,7 @@ test('缓存时长为 2 小时', async () => {
 });
 
 test('余额和当日汇总一起往返；坏 JSON 当没有缓存', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   const cache = { day: { atMs: 1, dayStart: 2, day: DAY }, balance: { atMs: 3, value: 456 } };
   saveBeansCache(store, cache, NOW);
   assert.deepEqual(loadBeansCache(store), cache);
@@ -38,10 +38,10 @@ test('余额和当日汇总一起往返；坏 JSON 当没有缓存', async () =>
 });
 
 test('缓存按账号隔离（不能拿 A 的余额显示在 B 上）', async () => {
-  const raw = memStore();
+  const raw = memAccountStore('test');
   const base = rawStoreOf(raw);
-  const a = scoped(base, 'a');
-  const b = scoped(base, 'b');
+  const a = accountStore(base, 'a');
+  const b = accountStore(base, 'b');
   saveBeansCache(a, { balance: { atMs: 1, value: 100 } }, NOW);
   saveBeansCache(b, { balance: { atMs: 1, value: 200 } }, NOW);
   assert.equal(loadBeansCache(a).balance?.value, 100);

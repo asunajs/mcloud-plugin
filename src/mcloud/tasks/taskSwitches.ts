@@ -135,6 +135,12 @@ export function taskSource(store: Pick<Store, 'getState'>, id: TaskSwitchId): Ta
   return 'default';
 }
 
+/** 只读**公共层**（不碰账号键）—— 给 global store 用。 */
+export function taskCommonOn(store: Pick<Store, 'getState'>, id: TaskSwitchId): boolean {
+  const common = parseOn(store.getState(commonKeyOf(id)));
+  return common ?? TASK_SWITCH_BY_ID.get(id)?.defaultOn ?? true;
+}
+
 /** 这一格开不开（三层合并）。 */
 export function taskOn(store: Pick<Store, 'getState'>, id: TaskSwitchId): boolean {
   const acct = parseOn(store.getState(accountKeyOf(id)));
@@ -144,7 +150,7 @@ export function taskOn(store: Pick<Store, 'getState'>, id: TaskSwitchId): boolea
   return TASK_SWITCH_BY_ID.get(id)?.defaultOn ?? true;
 }
 
-/** 写账号层（`'1'` / `'0'`）。`store` 必须是 `scoped(raw, acctId)`。 */
+/** 写账号层（`'1'` / `'0'`）。`store` 必须是 `accountStore(raw, acctId)`。 */
 export function setTaskOn(store: Store, id: TaskSwitchId, on: boolean, nowIso: string): void {
   store.setState(accountKeyOf(id), on ? '1' : '0', nowIso);
 }

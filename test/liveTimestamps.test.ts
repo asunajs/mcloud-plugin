@@ -3,11 +3,11 @@
 // 「为啥是具体时间，因为说此前，也没人知道此前是什么时候」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { saveLiveCodes } from '../src/mcloud/tasks/liveRoom.ts';
 import { STATE_DRAW } from '../src/mcloud/tasks/liveDraw.ts';
-import { testDeps } from './helpers.ts';
+import { setTestAuth, testDeps } from './helpers.ts';
 import { readFileSync } from 'node:fs';
 
 const srcOf = (rel: string) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
@@ -15,13 +15,13 @@ const srcOf = (rel: string) => readFileSync(new URL('../' + rel, import.meta.url
 const NOW = '2026-11-17T10:11:30.625Z';
 const LATER = '2026-11-17T10:12:05.100Z';
 
-async function live(store: ReturnType<typeof memStore>) {
+async function live(store: ReturnType<typeof memAccountStore>) {
   const deps = testDeps(store, { now: NOW });
   const entry = mcloudRoutes(deps).find(
     (r) => r.method === 'GET' && r.path === '/plugins/mcloud/api/readings',
   );
   assert.ok(entry, '缺 GET /api/readings');
-  const r = await entry.handler({ method: 'GET', path: '/plugins/mcloud/api/readings', query: '', headers: {}, body: '' });
+  const r = await entry.handler({ method: 'GET', path: '/plugins/mcloud/api/readings', query: 'account=test', headers: {}, body: '' });
   assert.equal(r.status, 200);
   const all = JSON.parse(r.body) as {
     live: {
@@ -33,8 +33,9 @@ async function live(store: ReturnType<typeof memStore>) {
 }
 
 test('人贴的口令带「什么时候贴的」', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   saveLiveCodes(store, '复制口令1：云盘AI高效复盘', NOW);
   const d = await live(store);
   assert.ok(d.codes && d.codes.length === 1, JSON.stringify(d.codes));
@@ -43,8 +44,9 @@ test('人贴的口令带「什么时候贴的」', async () => {
 });
 
 test('上一轮的口令结论带「那一轮是什么时候」', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   store.setState(
     STATE_DRAW,
     JSON.stringify({

@@ -9,15 +9,15 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { openFileStore } from '../src/host/fs/fileStore.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { rawStoreOf, accountStore, globalStore } from '../src/store/scope.ts';
 import { setPath, getPath, CONFIG_BINDINGS } from '../src/store/userConfigKeys.ts';
 
 const NOW = '2026-11-19T02:00:00.000Z';
 
 test('内存 store：配置键落 config，不落 state', async () => {
-  const s = memStore();
+  const s = memAccountStore('test');
   s.ensureSchema();
   s.setState('mcloud.daily.budget_s', '300', NOW);
   assert.equal(s.getState('mcloud.daily.budget_s'), '300', '经 scoped 读得回来');
@@ -27,7 +27,7 @@ test('内存 store：配置键落 config，不落 state', async () => {
 });
 
 test('bool 的 `1`/`0` 与空串的语义', async () => {
-  const s = memStore();
+  const s = memAccountStore('test');
   s.ensureSchema();
   s.setState('mcloud.exchange.schedule.enabled', '1', NOW);
   assert.equal(rawStoreOf(s).userConfig?.snapshot()['exchange_enabled'], true);
@@ -42,7 +42,7 @@ test('bool 的 `1`/`0` 与空串的语义', async () => {
 });
 
 test('json 类（计划表 / 推送规则）原样往返', async () => {
-  const s = memStore();
+  const s = memAccountStore('test');
   s.ensureSchema();
   const plans = [{ id: 'p1', accountId: 'a', prizeName: 'x', cron: '0 10 * * *', leadSec: 60, until: '', maxRuns: 0, enabled: true }];
   s.setState('mcloud.exchange.plans', JSON.stringify(plans), NOW);
@@ -52,24 +52,24 @@ test('json 类（计划表 / 推送规则）原样往返', async () => {
 });
 
 test('账号级配置进 accounts.<id>，不串号', async () => {
-  const s = memStore();
+  const s = memAccountStore('test');
   s.ensureSchema();
-  scoped(rawStoreOf(s), 'a').setState('mcloud.live.listen_seconds', '120', NOW);
-  scoped(rawStoreOf(s), 'b').setState('mcloud.live.listen_seconds', '300', NOW);
-  assert.equal(scoped(rawStoreOf(s), 'a').getState('mcloud.live.listen_seconds'), '120');
-  assert.equal(scoped(rawStoreOf(s), 'b').getState('mcloud.live.listen_seconds'), '300');
+  accountStore(rawStoreOf(s), 'a').setState('mcloud.live.listen_seconds', '120', NOW);
+  accountStore(rawStoreOf(s), 'b').setState('mcloud.live.listen_seconds', '300', NOW);
+  assert.equal(accountStore(rawStoreOf(s), 'a').getState('mcloud.live.listen_seconds'), '120');
+  assert.equal(accountStore(rawStoreOf(s), 'b').getState('mcloud.live.listen_seconds'), '300');
   const doc = rawStoreOf(s).userConfig?.snapshot() ?? {};
   const accts = doc['accounts'] as Record<string, Record<string, unknown>>;
   assert.equal(accts['a']!['listen_seconds'], 120);
   assert.equal(accts['b']!['listen_seconds'], 300);
   // 删干净之后不留空对象
-  scoped(rawStoreOf(s), 'a').setState('mcloud.live.listen_seconds', '', NOW);
+  accountStore(rawStoreOf(s), 'a').setState('mcloud.live.listen_seconds', '', NOW);
   const left = (rawStoreOf(s).userConfig?.snapshot()['accounts'] ?? {}) as Record<string, unknown>;
   assert.equal('a' in left, false);
 });
 
 test('裸 store 写配置键要报错（防止又造一个家）', async () => {
-  const s = memStore();
+  const s = memAccountStore('test');
   s.ensureSchema();
   assert.throws(() => rawStoreOf(s).setState('mcloud.push.rules', '[]', NOW), /属于 config.json/);
 });
@@ -78,7 +78,7 @@ test('文件 store：改文件之后**下一次读**就是新值（不靠重载�
   const dir = mkdtempSync(join(tmpdir(), 'mcloud-cfg-'));
   const raw = openFileStore({ dir, plugin: 'mcloud', nowIso: NOW });
   raw.ensureSchema();
-  const s = scoped(raw, '');
+  const s = globalStore(raw);
   s.setState('mcloud.daily.budget_s', '300', NOW);
   assert.equal(s.getState('mcloud.daily.budget_s'), '300');
   const p = join(dir, 'config.json');
@@ -95,7 +95,7 @@ test('文件 store：坏 JSON 不崩（按空继续）', async () => {
   const raw = openFileStore({ dir, plugin: 'mcloud', nowIso: NOW });
   raw.ensureSchema();
   writeFileSync(join(dir, 'config.json'), '{ 不是 json');
-  const s = scoped(raw, '');
+  const s = globalStore(raw);
   assert.equal(s.getState('mcloud.daily.budget_s'), null, '读不出来 = 没有，不是抛错');
   // 写的时候不把坏文件吃掉：会先改名留证
   s.setState('mcloud.daily.budget_s', '120', NOW);

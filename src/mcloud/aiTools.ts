@@ -9,7 +9,7 @@
 //
 // 这些接口在 `ai.yun.139.com`，属于 `*.yun.139.com` 族 ⇒ 传输层的
 // `authorizeRequest`（`cloudUpload.ts`，`AUTH_DOMAINS` 含 `yun.139.com`）
-// 会自动注入 `Authorization: <mcloud.h5.auth>`。
+// 会自动注入**构造时绑定的那个账号**的 `Authorization`。
 //
 // 注意： 已知问题：手写 `fetch` 去试这个头，绕过了自己的传输层，
 // 试了 `jwttoken` / `ssoToken` / `Bearer` / 不带 —— 全回 `01000002 鉴权失败`，

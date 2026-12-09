@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { testDeps } from './helpers.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 
@@ -269,7 +269,7 @@ const exploding: Transport = async () => {
   throw new Error('这条测试不该发上游请求');
 };
 const routeBy = (path: string) => {
-  const r = mcloudRoutes(testDeps(memStore(), { transport: exploding, now: NOW_ISO })).find(
+  const r = mcloudRoutes(testDeps(memAccountStore('test'), { transport: exploding, now: NOW_ISO })).find(
     (x) => x.path === `/plugins/mcloud/api/${path}` && x.method === 'GET',
   );
   assert.ok(r, `没有 ${path} 路由`);

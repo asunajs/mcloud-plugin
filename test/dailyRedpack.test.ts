@@ -9,11 +9,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { runDaily } from '../src/mcloud/dailyRun.ts';
-import { STATE_AUTH } from '../src/mcloud/sessionExchange.ts';
 import { setRedpackEnabled } from '../src/mcloud/tasks/redpackState.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-10-23T02:00:00.000Z';
 const AUTH = 'Basic bW9iaWxlOjE5OTAwMDAwMDAwOnRva2Vu';
@@ -54,9 +54,9 @@ function transportFor(redpack: boolean): { transport: Transport; sent: string[] 
 }
 
 function depsFor(redpack: boolean): { deps: TaskDeps; sent: string[] } {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   // 缺省是**关**⇒ 这两条用例都必须显式写开关，不能靠缺省
   setRedpackEnabled(store, redpack, NOW);
   const { transport, sent } = transportFor(redpack);

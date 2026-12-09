@@ -6,15 +6,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { globalStore, rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { appendRun } from '../src/mcloud/runLog.ts';
-import { testDeps } from './helpers.ts';
+import { setTestAuth, testDeps } from './helpers.ts';
 
 const NOW = '2026-11-26T04:00:00.000Z';
 
 function storeWithRuns() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   // 旧的一条：算力失败
   appendRun(store, {
@@ -65,7 +66,7 @@ test('每族取"最近一条包含该族步骤"的记录；从没出现过的回
 });
 
 test('一条记录都没有 ⇒ 全是 null（不是空对象、不是编"成功"）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const routes = mcloudRoutes(testDeps(store, { now: NOW }));
   const route = routes.find((x) => x.path === '/plugins/mcloud/api/debug/last' && x.method === 'GET')!;
@@ -78,11 +79,12 @@ test('一条记录都没有 ⇒ 全是 null（不是空对象、不是编"成功
 });
 
 test('读数里带上趣玩AI 上次读到的那一份（没读过就是 null）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   const routes = mcloudRoutes(testDeps(store, { now: NOW }));
   const rd = routes.find((x) => x.path === '/plugins/mcloud/api/readings' && x.method === 'GET')!;
-  const before = JSON.parse((await rd.handler({ query: '' })).body) as {
+  const before = JSON.parse((await rd.handler({ query: 'account=test' })).body) as {
     playai?: { line: string; reading: unknown } | null;
   };
   // 没读过时**仍给一份壳**（代抽开关要能看），但读数是空的 —— 不编一个空读数
@@ -101,7 +103,7 @@ test('读数里带上趣玩AI 上次读到的那一份（没读过就是 null）
     },
     NOW,
   );
-  const after = JSON.parse((await rd.handler({ query: '' })).body) as {
+  const after = JSON.parse((await rd.handler({ query: 'account=test' })).body) as {
     playai: { line: string; at: string } | null;
   };
   assert.equal(after.playai?.line, '2 个模块 · 5 件任务 · 2 件可做');
@@ -110,8 +112,9 @@ test('读数里带上趣玩AI 上次读到的那一份（没读过就是 null）
 
 test('⚠ 抽奖开关**整条删了**：没有 `POST /playai/draw`，读数里也没有 `drawEnabled`', async () => {
   // 用户拍板：「抽奖不应该有开关，插件都去做了还不抽，有病吧，只有开了做，就一定抽」。
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   const routes = mcloudRoutes(testDeps(store, { now: NOW }));
   assert.equal(
     routes.some((x) => x.path === '/plugins/mcloud/api/playai/draw'),
@@ -119,7 +122,7 @@ test('⚠ 抽奖开关**整条删了**：没有 `POST /playai/draw`，读数里�
     '那条路由该删了',
   );
   const rd = routes.find((x) => x.path === '/plugins/mcloud/api/readings' && x.method === 'GET')!;
-  const body = JSON.parse((await rd.handler({ query: '' })).body) as {
+  const body = JSON.parse((await rd.handler({ query: 'account=test' })).body) as {
     playai: Record<string, unknown> | null;
   };
   assert.equal('drawEnabled' in (body.playai ?? {}), false, '读数里不该再有这一格');
@@ -152,7 +155,7 @@ test('每族映射的步骤名，必须真的出现在 `dailyRun` 的 push 里�
 });
 
 test('窗口要够宽：3 个号 × 多次触发之后，某族"上次跑过"仍读得出来', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   // 3 个号 × 6 次触发 = 18 条记录；只有**最早**那一条里有「红包派对」
   for (let i = 0; i < 6; i++) {
@@ -209,9 +212,9 @@ test('⚠ 调试页那六格必须是**四态**：只按 `ok` 画会把「这次
   // 根因三条：① 跳过那一步的 `ok` 也是 true；② `meta.ts` 用 `hits.every(ok)` 判；
   // ③ 界面只认 `ok` 两态，`idle` / `skipped` 根本没用。
   const { mcloudRoutes } = await import('../src/mcloud/routes.ts');
-  const { memStore } = await import('../src/store/memory.ts');
+  const { memAccountStore } = await import('../src/store/memory.ts');
   const { appendRun } = await import('../src/mcloud/runLog.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const now = '2026-11-26T15:13:00.000Z';
   // 一条"调试只跑趣玩AI"的真实形状记录：其余五族 skipped，趣玩AI 是 idle（读到了数）
@@ -232,7 +235,8 @@ test('⚠ 调试页那六格必须是**四态**：只按 `ok` 画会把「这次
     ],
   });
   const routes = mcloudRoutes({
-    store,
+    store: globalStore(rawStoreOf(store)),
+    account: (id) => accountStore(rawStoreOf(store), id),
     now: () => now,
     log: () => {},
     baseUrl: '',

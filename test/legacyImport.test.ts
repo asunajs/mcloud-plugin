@@ -6,8 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { globalStore, rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { applyLegacyImport, parseLegacyAsign } from '../src/mcloud/legacyImport.ts';
 import { taskOn } from '../src/mcloud/tasks/taskSwitches.ts';
 import { loadAccounts } from '../src/mcloud/accounts.ts';
@@ -32,9 +32,9 @@ const LEGACY = {
   message: { type: 'pushplus' },
 };
 
-/** `memStore()` 已经是 `scoped()` 过的（业务代码拿到的就是它）。 */
+/** `memAccountStore('test')` 已经是 `accountStore()` 过的（业务代码拿到的就是它）。 */
 function freshStore() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   return store;
 }
@@ -71,11 +71,11 @@ test('落地：账号进表、开关写账号层、公共层进 config.json', ()
   const first = accounts.find((a) => a.label === '账号一')!;
   const second = accounts.find((a) => a.label === '账号二')!;
   // ① 显式开过的号：迁移后仍然开（云手机缺省已改为关，这一条是关键）
-  assert.equal(taskOn(scoped(raw, first.id), 'redpack'), true);
+  assert.equal(taskOn(accountStore(raw, first.id), 'redpack'), true);
   // ② 显式关的号：关
-  assert.equal(taskOn(scoped(raw, first.id), 'tokenpk'), false);
+  assert.equal(taskOn(accountStore(raw, first.id), 'tokenpk'), false);
   // ③ 没写这一格的号：走缺省（云手机 = 关）
-  assert.equal(taskOn(scoped(raw, second.id), 'redpack'), false);
+  assert.equal(taskOn(accountStore(raw, second.id), 'redpack'), false);
 
   // 公共层进了统一配置文件：直接问端口（`read(path)` 是"读某一格"）
   assert.ok(report.settings.includes('task_redpack'));
@@ -94,7 +94,7 @@ test('幂等：同一份配置导两遍，账号不翻倍、开关不来回跳',
   assert.equal(r2.accounts, 2);
   const raw = rawStoreOf(store);
   const first = loadAccounts(store).find((a) => a.label === '账号一')!;
-  assert.equal(taskOn(scoped(raw, first.id), 'redpack'), true, '第二遍之后开关还是那个值');
+  assert.equal(taskOn(accountStore(raw, first.id), 'redpack'), true, '第二遍之后开关还是那个值');
 });
 
 test('旧配置里没有 caiyun ⇒ 不删账号（空配置不动账号表）', () => {
@@ -131,11 +131,12 @@ test('面板预览的 note 里要**看得见是哪几个开关**（界面只显�
   // 只往响应里加 `switches` 字段没用 —— 界面渲染的是 `r.note`。
   // 所以 note 本身要列出开关（超过 4 个就折成"等 N 个"）。
   const { mcloudRoutes } = await import('../src/mcloud/routes.ts');
-  const { memStore } = await import('../src/store/memory.ts');
-  const store = memStore();
+  const { memAccountStore } = await import('../src/store/memory.ts');
+  const store = memAccountStore('test');
   store.ensureSchema();
   const routes = mcloudRoutes({
-    store,
+    store: globalStore(rawStoreOf(store)),
+    account: (id) => accountStore(rawStoreOf(store), id),
     now: () => '2026-11-26T00:00:00.000Z',
     log: () => {},
     baseUrl: '',

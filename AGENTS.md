@@ -62,7 +62,7 @@ bash scripts/panel-supports-dir-plugins.sh $HOME/panel-3030/panel
   只读契约；位置、键名与字段由 `test/accountsContract.test.ts` 约束。
 - **用户配置只有一份**：`plugin-data/mcloud/config.json`，以 `schema_version` 判幂等。
   绑定表位于 `src/store/userConfigKeys.ts`（`CONFIG_BINDINGS` / `RETIRED_BINDINGS`）；
-  新增或迁移设置先改绑定表，业务代码通过 `scoped()` 读写。裸 store 写配置键会由
+  新增或迁移设置先改绑定表，业务代码通过 `accountStore()` / `globalStore()` 读写。裸 store 写配置键会由
   `assertNotConfigKey` 拒绝，这是防止出现第二份配置的保护。
 - **只暂存明确路径**：并行工作可能产生未提交文件，`git add -A` 会混入无关改动。
 - **部署构建工作树而非 HEAD**：`scripts/deploy-panel.sh` 直接执行 `scripts/build.mjs`。

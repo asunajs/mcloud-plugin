@@ -7,8 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import {
   TASK_SWITCHES,
   accountKeyOf,
@@ -24,15 +24,15 @@ import { upsertAccount } from '../src/mcloud/accounts.ts';
 
 const NOW = '2026-11-25T01:00:00.000Z';
 
-/** `memStore()` 本身已经是 `scoped()` 过的；要按 id 指到某个号就再包一层（用裸 store）。 */
-function storeWithAccount(): { raw: ReturnType<typeof memStore>; store: ReturnType<typeof memStore>; id: string } {
-  const store = memStore();
+/** `memAccountStore('test')` 本身已经是 `accountStore()` 过的；要按 id 指到某个号就再包一层（用裸 store）。 */
+function storeWithAccount(): { raw: ReturnType<typeof memAccountStore>; store: ReturnType<typeof memAccountStore>; id: string } {
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { account } = upsertAccount(store, 'Basic bW9iaWxlOjEzOTAwMTM5MDAwOnRva2Vu', NOW, '测试号');
   return { raw: rawStoreOf(store), store, id: account.id };
 }
 
-const oneOf = (raw: ReturnType<typeof memStore>, id: string) => scoped(raw, id);
+const oneOf = (raw: ReturnType<typeof memAccountStore>, id: string) => accountStore(raw, id);
 
 test('开关的形状一致：账号键都是 `mcloud.task.<id>.on`，没有 enabled', () => {
   assert.deepEqual(
@@ -99,10 +99,10 @@ test('两种历史编码都认（`1/0` 与 `true/false`）', () => {
 test('两个号互不影响：A 关、B 开', () => {
   const { raw, store: one, id: a } = storeWithAccount();
   const { account: b } = upsertAccount(raw, 'Basic bW9iaWxlOjEzOTAwMTM5MDAxOnRva2Vu', NOW, '另一个号');
-  setTaskOn(scoped(raw, a), 'tokenpk', false, NOW);
-  setTaskOn(scoped(raw, b.id), 'tokenpk', true, NOW);
-  assert.equal(taskOn(scoped(raw, a), 'tokenpk'), false);
-  assert.equal(taskOn(scoped(raw, b.id), 'tokenpk'), true);
+  setTaskOn(accountStore(raw, a), 'tokenpk', false, NOW);
+  setTaskOn(accountStore(raw, b.id), 'tokenpk', true, NOW);
+  assert.equal(taskOn(accountStore(raw, a), 'tokenpk'), false);
+  assert.equal(taskOn(accountStore(raw, b.id), 'tokenpk'), true);
 });
 
 test('taskGate：关了就 skipped + idle，一个请求都不发', () => {
@@ -131,8 +131,8 @@ test('迁移：旧键搬到新键、值归一、旧键置空；第二遍空转',
 
   const first = migrateTaskSwitches(raw, NOW);
   assert.equal(first.length, 2, '两个开关都要搬');
-  assert.equal(taskOn(scoped(raw, id), 'redpack'), true, '显式开过的号迁移后仍然开');
-  assert.equal(taskOn(scoped(raw, id), 'tokenpk'), false, '`false` 要归一成 `0` 再落');
+  assert.equal(taskOn(accountStore(raw, id), 'redpack'), true, '显式开过的号迁移后仍然开');
+  assert.equal(taskOn(accountStore(raw, id), 'tokenpk'), false, '`false` 要归一成 `0` 再落');
   // 旧键置空（不留两份值）
   const bag = JSON.parse(raw.getState(`mcloud.acct.${id}`) ?? '{}') as Record<string, string>;
   assert.equal(bag['mcloud.redpack.enabled'], '');
@@ -150,5 +150,5 @@ test('迁移不覆盖已经设过的新键', () => {
     'mcloud.task.redpack.on': '0',
   }), NOW);
   migrateTaskSwitches(raw, NOW);
-  assert.equal(taskOn(scoped(raw, id), 'redpack'), false, '新键已经有人设过 ⇒ 以它为准');
+  assert.equal(taskOn(accountStore(raw, id), 'redpack'), false, '新键已经有人设过 ⇒ 以它为准');
 });

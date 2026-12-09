@@ -44,7 +44,7 @@ export async function runDailyAll(
     onNote?: (note: string) => void;
   } = {},
 ): Promise<DailyAccountResult[]> {
-  const base = rt.store;
+  const hub = rt.hub;
   const out: DailyAccountResult[] = [];
   const only = opts.account;
   const runOpts = {
@@ -54,18 +54,18 @@ export async function runDailyAll(
   };
   const runs =
     only === undefined
-      ? await forEachTaskAccount(base, '日常', { lateMs: 0 }, rt.transport, async (deps) => await runDaily(deps, runOpts))
+      ? await forEachTaskAccount(hub, '日常', { lateMs: 0 }, rt.transport, async (deps) => await runDaily(deps, runOpts))
       : await (async () => {
           const hit = loadAccounts(rt.rawStore).find((a) => a.id === only || a.label === only);
           if (hit === undefined) return [];
           // 注意：调试点名的号**不看停用**（停用是"定时别拿它跑"，不是"调试不许碰它"）
-          return [{ acctId: hit.id, result: await runDaily(depsForAccount(base, hit.id, { lateMs: 0 }, rt.transport), runOpts) }];
+          return [{ acctId: hit.id, result: await runDaily(depsForAccount(hub, hit.id, { lateMs: 0 }, rt.transport), runOpts) }];
         })();
   for (const one of runs) {
     const r = one.result;
     out.push({
       acctId: one.acctId,
-      label: labelOf(base, one.acctId),
+      label: labelOf(rt.store, one.acctId),
       ok: r.ok,
       note: r.note,
       detail: r.detail,

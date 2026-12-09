@@ -112,16 +112,17 @@ curl -fsS "${W[@]}" -X POST -d "{\"baseUrl\":\"http://127.0.0.1:$MOCK_PORT\"}" \
 curl -fsS "${W[@]}" -X POST \
   -d '{"op":"add","auth":"Basic bW9iaWxlOjE1OTAwMDAwMDAwOnRva2Vu"}' \
   "$B/plugins/mcloud/api/accounts" > "$TMP/accounts.json"
+ACC=$(python3 -c "import json;print(json.load(open('$TMP/accounts.json'))['accounts'][0]['id'])")
+echo "   账号 id：$ACC"
 python3 - "$TMP/accounts.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert len(d.get('accounts', [])) == 1, d
-assert d['accounts'][0].get('current') is True, '第一条账号要自动选中：' + str(d)
 print('   账号：', d['accounts'][0]['label'])
 PY
 curl -fsS "${W[@]}" -X POST \
   -d '{"session":"{\"cookie\":\"mockcookie=1\",\"jwt\":\"mock-jwttoken\",\"deviceId\":\"Bmock-device-000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}"}' \
-  "$B/plugins/mcloud/api/session" > "$TMP/import.json"
+  "$B/plugins/mcloud/api/session?account=$ACC" > "$TMP/import.json"
 python3 - "$TMP/import.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -131,7 +132,7 @@ assert 'mockcookie=1' not in s and 'mock-jwttoken' not in s, '响应里不能回
 PY
 
 echo "④ 读待领取"
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/prizes" -o "$TMP/list.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/prizes?account=$ACC" -o "$TMP/list.json"
 python3 - "$TMP/list.json" <<'PY'
 import json, re, sys
 d = json.load(open(sys.argv[1]))
@@ -154,7 +155,6 @@ assert 'Bmock-device' not in s, '列表不许回显 deviceId'
 print('   待领取：', ' / '.join(names))
 PY
 
-ACC=$(python3 -c "import json;print(json.load(open('$TMP/list.json'))['account']['id'])")
 OID=$(python3 -c "import json;print(json.load(open('$TMP/list.json'))['items'][0]['oid'])")
 
 echo "⑤ 领取第一步：详情 → 取滑块（JPEG）→ 本地解 → 发验证码"
@@ -194,7 +194,7 @@ assert d.get('prizeAccepted'), 'mock 侧没有领取记录'
 assert d['prizeRecords'][0]['flag'] == 2, '领成功后 flag 要翻 2：' + str(d['prizeRecords'][0])
 print('   mock：offset=282，已领单号', d['prizeAccepted'], 'flag=2')
 PY
-curl -fsS "${H[@]}" "$B/plugins/mcloud/api/prizes" -o "$TMP/list2.json"
+curl -fsS "${H[@]}" "$B/plugins/mcloud/api/prizes?account=$ACC" -o "$TMP/list2.json"
 python3 - "$TMP/list2.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))

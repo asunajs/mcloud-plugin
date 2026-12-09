@@ -8,8 +8,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { upsertAccount, loadAccounts } from '../src/mcloud/accounts.ts';
 import { taskOn, taskSource } from '../src/mcloud/tasks/taskSwitches.ts';
@@ -20,7 +20,7 @@ const NOW = '2026-11-25T03:00:00.000Z';
 const AUTH = 'Basic bW9iaWxlOjEzOTAwMTM5MDAwOnRva2Vu';
 
 function setup() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { account } = upsertAccount(store, AUTH, NOW, '测试号');
   const routes = mcloudRoutes(testDeps(store, { now: NOW }));
@@ -46,7 +46,7 @@ test('set-settings：`tasks` 写账号层，读数里的 source 跟着变', asyn
   const { store, id, settings } = setup();
   const r = await post(settings, { op: 'set-settings', id, tasks: { tokenpk: false } });
   assert.equal(r.status, 200);
-  const one = scoped(rawStoreOf(store), id);
+  const one = accountStore(rawStoreOf(store), id);
   assert.equal(taskOn(one, 'tokenpk'), false);
   assert.equal(taskSource(one, 'tokenpk'), 'account');
   // 返回的读数里要能看出"这个号单独设过"
@@ -59,7 +59,7 @@ test('set-settings：`tasks` 写账号层，读数里的 source 跟着变', asyn
 
 test('set-settings：`taskReset` 清账号层 ⇒ 回到公共默认（不是设成开）', async () => {
   const { store, id, settings } = setup();
-  const one = scoped(rawStoreOf(store), id);
+  const one = accountStore(rawStoreOf(store), id);
   await post(settings, { op: 'set-settings', id, tasks: { redpack: true } });
   assert.equal(taskOn(one, 'redpack'), true);
 
@@ -80,7 +80,7 @@ test('set-settings：值不是布尔 ⇒ 400（别把 "false" 字符串当关）
   const { store, id, settings } = setup();
   const r = await post(settings, { op: 'set-settings', id, tasks: { tokenpk: 'false' } });
   assert.equal(r.status, 400);
-  assert.equal(taskOn(scoped(rawStoreOf(store), id), 'tokenpk'), true, '被拒的写不能生效');
+  assert.equal(taskOn(accountStore(rawStoreOf(store), id), 'tokenpk'), true, '被拒的写不能生效');
 });
 
 test('set-common-tasks：写公共层（config.json），没单独设过的号跟着变', async () => {
@@ -90,7 +90,7 @@ test('set-common-tasks：写公共层（config.json），没单独设过的号�
   assert.equal(store.userConfig?.read('task_redpack'), true, '公共层要写进 config.json');
   assert.equal(store.userConfig?.read('task_tokenpk'), false);
   // 这个号没单独设过 ⇒ 跟着公共层走
-  const one = scoped(rawStoreOf(store), id);
+  const one = accountStore(rawStoreOf(store), id);
   assert.equal(taskOn(one, 'redpack'), true);
   assert.equal(taskSource(one, 'redpack'), 'common');
   // 账号层设过之后，公共层再改也压不过它
@@ -133,7 +133,7 @@ test('导入旧配置：dry-run 不写盘，真导入才落账号与开关', asy
   assert.equal(real.status, 200);
   assert.equal(loadAccounts(store).length, 2, '真导入要多出那个号');
   const imported = loadAccounts(store).find((a) => a.label === '旧配置里的号')!;
-  assert.equal(taskOn(scoped(rawStoreOf(store), imported.id), 'redpack'), true, '`开启:true` 要搬过来');
+  assert.equal(taskOn(accountStore(rawStoreOf(store), imported.id), 'redpack'), true, '`开启:true` 要搬过来');
 });
 
 test('导入旧配置：不是 JSON / 缺 auth ⇒ 400 说清楚', async () => {

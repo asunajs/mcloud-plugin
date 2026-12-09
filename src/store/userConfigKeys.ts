@@ -124,7 +124,7 @@ export const CONFIG_BINDING_BY_KEY: ReadonlyMap<string, ConfigBinding> = new Map
 /**
  * 裸 store 上写「配置键」要报错（`memory.ts` / `fileStore.ts` 的 setState 都调它）。
  * # 为什么是**抛错**而不是静默重定向
- * 配置键的唯一入口是 `scoped()` → `routeSet` → `userConfig`。裸 store 上没有路由，
+ * 配置键的唯一入口是 `accountStore()/globalStore()` → `routeSet` → `userConfig`。裸 store 上没有路由，
  * 写下去就是 `shared.json` 里多一份副本 —— 正是这次重构要消灭的形状。
  * 抛在写入点，比「以后某个读数对不上」好查得多。
  * 注意：迁移（`host/fs/configMigrate.ts`）删旧键走的是 `store.update(…, () => null)`，
@@ -133,7 +133,7 @@ export const CONFIG_BINDING_BY_KEY: ReadonlyMap<string, ConfigBinding> = new Map
 export function assertNotConfigKey(key: string): void {
   if (CONFIG_BINDING_BY_KEY.has(key)) {
     throw new Error(
-      '用户配置键 ' + key + ' 不能直接写 store：它属于 config.json，请经 scoped() 的 '
+      '用户配置键 ' + key + ' 不能直接写 store：它属于 config.json，请经 accountStore()/globalStore() 的 '
       + 'getState/setState（见 store/userConfigKeys.ts）',
     );
   }

@@ -34,9 +34,9 @@ const LIB_BASE = 'src';
  * 产物必须是 `.js`。面板的 Resolver 两种都认（没写扩展名会补 .js），
  * 这里显式改成 .js：产物自己就是自解释的，不依赖宿主的补全规则。
  */
-function rewriteSpecifiers(text) {
+function rewriteSpecifiers(text, rel) {
   return (
-    text
+    rewritePanelHost(text, rel)
       .replace(/(from\s*)(['"])(\.{1,2}\/[^'"]+)\.ts\2/g, '$1$2$3.js$2')
       .replace(/(import\s*\(\s*)(['"])(\.{1,2}\/[^'"]+)\.ts\2/g, '$1$2$3.js$2')
       // 副作用形式的 `import "../x.ts";` —— 这是"绑定的值一个都没用到"（只用在类型位置）
@@ -44,6 +44,23 @@ function rewriteSpecifiers(text) {
       // 「import 的文件不存在：../mcloud/accounts.ts」。
       .replace(/(\n\s*import\s+)(['"])(\.{1,2}\/[^'"]+)\.ts\2/g, '$1$2$3.js$2')
   );
+}
+
+/**
+ * `panel:host` → 指向插件根的相对路径。
+ *
+ * 面板在**插件根**生成 `panel-host.mjs`（`plugins/<name>/panel-host.mjs`），
+ * 而这一段代码可能落在 `lib/` 里任意深度 —— 所以前缀要按文件所在层级算，
+ * 不能写死。写死成 `./panel-host.mjs` 会解析到 `lib/host/panel/panel-host.mjs`
+ * （不存在，`ERR_MODULE_NOT_FOUND`）；写死成 `panel:host` 则 node 不认这个协议
+ * （`ERR_UNSUPPORTED_ESM_URL_SCHEME`）—— 两种表现都不是"插件坏了"，是路径没算对。
+ * @param rel 该文件相对 `lib/` 的路径
+ */
+function rewritePanelHost(text, rel) {
+  if (!text.includes('panel:host')) return text;
+  const depth = rel.split(/[\\/]/).length - 1; // lib/a/b.js ⇒ 1
+  const up = depth === 0 ? './' : '../'.repeat(depth + 1);
+  return text.replace(/(['"])panel:host\1/g, `$1${up}panel-host.mjs$1`);
 }
 
 function must(cond, msg) {
@@ -85,6 +102,11 @@ const res = await build({
       setup(b) {
         // 相对路径 = 插件内部模块：原样留着（后面再把 .ts 改写成 .js）
         b.onResolve({ filter: /^\.{1,2}\// }, (a) => ({ path: a.path, external: true }));
+        // `panel:host` 留成原样交给 `rewritePanelHost` 处理：这里**不能**先换成
+        // 相对路径 —— esbuild 不知道文件落在 `lib/` 的第几层，写死 `./panel-host.mjs`
+        // 会解析到 `lib/host/panel/panel-host.mjs`（不存在）。
+        // 让它保持 external 且路径不变，后面按实际层级统一改写。
+        b.onResolve({ filter: /^panel:host$/ }, (a) => ({ path: a.path, external: true }));
       },
     },
   ],
@@ -107,7 +129,7 @@ for (const f of res.outputFiles) {
   const rel = relative(join(OUTDIR, 'mcloud', 'lib'), f.path);
   if (rel.split(/[\\/]/).includes('standalone') || rel.startsWith('cli/')) continue;
   if (rel.endsWith('.d.ts')) continue;
-  const text = rewriteSpecifiers(f.text);
+  const text = rewriteSpecifiers(f.text, rel);
   const bad = forbidden(text);
   must(bad.length === 0, `${rel} 里出现了面板没有的东西：${bad.join('、')}`);
   const dst = join(OUTDIR, 'mcloud', 'lib', rel);

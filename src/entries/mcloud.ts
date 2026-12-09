@@ -26,7 +26,8 @@ import { migrateLegacyExchange, syncTaskReadiness } from '../mcloud/taskReadines
 // 面板里"一个插件一条 JS 执行通道"是默认的，不需要再声明独占线程
 // （旧面板的 `worker_hint('exclusive')` 在这里没有对应物）。
 
-const store = await makeStore('mcloud');
+const hub = await makeStore('mcloud');
+const store = hub.global;
 // 用户配置已在 `makeStore` 里统一到 `<store>/config.json`（`ensureUnifiedConfig`），
 // 所以这里读到的 `exchange_enabled` 就是面板上那个值 —— 不需要再"并进 state"。
 // 老库一次性迁移：上一版兑换默认“全部账号”，定时默认启用。
@@ -58,6 +59,7 @@ let registered = 0;
 try {
   for (const r of mcloudRoutes({
     store,
+    account: (id) => hub.account(id),
     transport,
     now: () => new Date().toISOString(),
     log: (msg) => logTo('info', msg),

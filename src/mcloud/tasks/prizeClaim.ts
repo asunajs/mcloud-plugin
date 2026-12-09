@@ -47,7 +47,7 @@ import { resultObject } from '../envelope.ts';
 import { MCLOUD_HOST, SHOW_LOADING, buildH5Request } from '../h5.ts';
 import { calcPuzzleOffset, usable } from '../slide.ts';
 import { loadSession, saveSession } from '../../store/types.ts';
-import type { Store } from '../../store/types.ts';
+import type { AccountStore } from '../../store/scope.ts';
 import { LoginExpiredError, exchangeOnce, withTokenGate } from '../tokenGate.ts';
 import { jwtFresh, loadAuthRaw } from '../sessionExchange.ts';
 import { FALLBACK_RECIPE } from '../h5session.ts';
@@ -85,7 +85,7 @@ export const EP_PRIZE = {
 } as const;
 
 export interface PrizeDeps {
-  store: Store;
+  store: AccountStore;
   transport: Transport;
   nowIso: string;
   baseUrl?: string | undefined;
@@ -386,7 +386,7 @@ export async function readPendingPrizes(deps: PrizeDeps): Promise<PrizeListResul
 
 // 缓存（按账号）────────────────────────────────────────────────────────
 
-export function loadPrizeCache(store: Pick<Store, 'getState'>): PrizeCache | null {
+export function loadPrizeCache(store: AccountStore): PrizeCache | null {
   const raw = store.getState(STATE_PRIZE_CACHE);
   if (raw === null || raw === '') return null;
   try {
@@ -405,7 +405,7 @@ export function loadPrizeCache(store: Pick<Store, 'getState'>): PrizeCache | nul
 }
 
 export function savePrizeCache(
-  store: Pick<Store, 'setState'>,
+  store: AccountStore,
   list: PrizeListResult,
   nowMs: number,
   nowIso: string,
@@ -415,7 +415,7 @@ export function savePrizeCache(
 
 /** 领取成功后把这一件从缓存里摘掉（不重打上游；后续运行列表会以服务端为准）。 */
 export function dropCachedPrize(
-  store: Pick<Store, 'getState' | 'setState'>,
+  store: AccountStore,
   oid: string,
   nowIso: string,
 ): void {
@@ -428,7 +428,7 @@ export function dropCachedPrize(
 
 // 进行中的那一单
 
-export function loadClaimState(store: Pick<Store, 'getState'>): PrizeClaimState | null {
+export function loadClaimState(store: AccountStore): PrizeClaimState | null {
   const raw = store.getState(STATE_PRIZE_CLAIM);
   if (raw === null || raw === '') return null;
   try {
@@ -451,14 +451,14 @@ export function loadClaimState(store: Pick<Store, 'getState'>): PrizeClaimState 
 }
 
 function saveClaimState(
-  store: Pick<Store, 'setState'>,
+  store: AccountStore,
   state: PrizeClaimState,
   nowIso: string,
 ): void {
   store.setState(STATE_PRIZE_CLAIM, JSON.stringify(state), nowIso);
 }
 
-function clearClaimState(store: Pick<Store, 'setState'>, nowIso: string): void {
+function clearClaimState(store: AccountStore, nowIso: string): void {
   store.setState(STATE_PRIZE_CLAIM, '', nowIso);
 }
 

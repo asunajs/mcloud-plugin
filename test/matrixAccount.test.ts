@@ -1,9 +1,9 @@
 // 任务状态按账号读：切账号只读那个号的本地矩阵缓存，且默认只读当前账号。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
-import { selectAccount, upsertAccount } from '../src/mcloud/accounts.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
+import { upsertAccount } from '../src/mcloud/accounts.ts';
 import { matrixKey } from '../src/mcloud/tasks/appTaskMatrix.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
 import { testDeps } from './helpers.ts';
@@ -16,11 +16,10 @@ const exploding: Transport = async () => {
 };
 
 function seeded() {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const a = upsertAccount(store, auth('13800013800'), NOW, 'A').account;
   const b = upsertAccount(store, auth('19900000000'), NOW, 'B').account;
-  selectAccount(store, b.id, NOW);
   const reading = (name: string): string =>
     JSON.stringify({
       group: 'sign_in_3',
@@ -31,8 +30,8 @@ function seeded() {
       todoNames: [name],
       items: [{ taskId: 1021, name, state: 'WAIT', enable: 1, currStep: 1 }],
     });
-  const oneA = scoped(rawStoreOf(store), a.id);
-  const oneB = scoped(rawStoreOf(store), b.id);
+  const oneA = accountStore(rawStoreOf(store), a.id);
+  const oneB = accountStore(rawStoreOf(store), b.id);
   oneA.setState(matrixKey('sign_in_3'), reading('A 的通知任务'), NOW);
   oneB.setState(matrixKey('sign_in_3'), reading('B 的通知任务'), NOW);
   oneB.setState(
@@ -79,15 +78,19 @@ test('/matrix?account=：切到 A 读的是 A 的缓存，切到 B 是 B 的', a
   assert.ok(forced.refreshErrors.length > 0, 'refresh=1 必须真的尝试请求');
 });
 
-test('/readings 的矩阵默认跟着当前账号（不能再读默认袋）', async () => {
+test('/readings 的矩阵跟着显式选中的账号；没选号时不给账号块', async () => {
   const { store, b } = seeded();
   const route = mcloudRoutes(testDeps(store, { transport: exploding, now: NOW })).find(
     (x) => x.path === '/plugins/mcloud/api/readings' && x.method === 'GET',
   )!;
-  const d = JSON.parse((await route.handler({})).body);
+  const d = JSON.parse((await route.handler({ query: `account=${b.id}` })).body);
   assert.equal(d.data.matrix.groups[0].reading.todoNames[0], 'B 的通知任务');
   assert.equal(d.data.matrix.backup.enabled, true);
-  assert.equal(d.account.current, b.id);
+  assert.equal(d.account.id, b.id);
+
+  const none = JSON.parse((await route.handler({})).body);
+  assert.equal(none.account.id, null);
+  assert.equal(none.data.matrix, null, '没选号 ⇒ 账号块为空，不偷偷读第一个号');
 });
 
 test('⚠ 备份那一行：跨天的「已完成」不许摆到今天；没成要说清原因', async () => {
@@ -96,7 +99,7 @@ test('⚠ 备份那一行：跨天的「已完成」不许摆到今天；没成�
     (x) => x.path === '/plugins/mcloud/api/matrix' && x.method === 'GET',
   )!;
   // 昨天那一趟走完了（day 是昨天的）；月份那一格还在 —— 今天不许把「已完成」抄上来。
-  const oneB = scoped(rawStoreOf(store), b.id);
+  const oneB = accountStore(rawStoreOf(store), b.id);
   oneB.setState(
     'mcloud.taskexpansion.state',
     JSON.stringify({ step: 'done', day: '2026-10-19', curMonthBackup: true }),

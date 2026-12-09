@@ -32,7 +32,7 @@ import {
 import { runExchange } from '../src/mcloud/tasks/exchangeRun.ts';
 import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
@@ -40,7 +40,7 @@ const NOW = '2026-10-14T01:00:00.000Z';
 const EXCHANGE_V3 = 'exchangeV3';
 
 function mkStore(withDevice = true) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,

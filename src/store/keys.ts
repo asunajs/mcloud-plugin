@@ -35,9 +35,8 @@
 // 不是静默当全局 —— 静默当全局正是上面那些 bug 的成因。
 // 另有一条测试扫源码里出现的所有 `mcloud.*` 键，漏登记的会红。
 //
-// 2. **不许有"没有作用域"的路径**。即使一个账号都没有（单账号那套），
-// 也走 `mcloud.acct.default` 这个袋 —— 而不是裸键。裸键等于"全局"，
-// 而"全局"就是那些 bug。
+// 2. **不许有"没有作用域"的路径**。账号键只能经 `accountStore(base, id)` 读写；global store 读到账号键直接抛，
+// 没有"默认袋"这种隐式路径。
 //
 // 3. **判据是一句话**：
 //
@@ -54,6 +53,11 @@
 
 import type { ReadableState, UpdatableState, WritableState } from './keys-types.ts';
 import type { UserConfigPort } from './types.ts';
+import {
+  AccountScopeRequiredError,
+  RawStoreRequiredError,
+  storeKindOf,
+} from './mark.ts';
 import {
   CONFIG_BINDING_BY_KEY,
   bindingPath,
@@ -79,32 +83,13 @@ export type KeyScope =
   */
   | 'config';
 
-/**
- * 没有账号时的袋名。
- * 注意：**不是"裸键"**：单账号那套也装在一个袋里。理由见文件头第 2 条 ——
- * 留一条"没有作用域"的路径，就等于留一条回到全局键的路。
- */
-export const DEFAULT_ACCT = 'default';
-
 /** 本插件的命名空间。**只有**这个前缀下的键归登记表管。 */
 export const PLUGIN_NS = 'mcloud.';
 
 /** 账号袋的物理键前缀。 */
 export const ACCT_PREFIX = 'mcloud.acct.';
 
-/**
- * "当前选中哪个账号"的键。
- * 注意：它**定义在这里**，而不是 `mcloud/accounts.ts` —— 因为 {@link acctIdOf}
- * 要用它，而 `acctIdOf` 被 `routeGet`/`routeSet` 调用。
- * 如果键名定义在 `accounts.ts`、`keys.ts` 去 import 它，就会形成
- * `keys.ts` → `accounts.ts` → `keys.ts` 的**运行时循环**
- * （`accounts.ts` 要用会话那层）。ESM 对函数声明能靠提升兜住，但那是运气，
- * 不是设计。把键名放在低层（键登记表）就没有这个问题，而且
- * 「键名归键登记表所有」本来就该是这样。
- */
-export const STATE_CURRENT_ACCOUNT = 'mcloud.account.current';
-
-/** 账号表的键。同上，放这里是为了让 `keys.ts` 不依赖 `accounts.ts`。 */
+/** 账号表的键。放在这里是为了让 `keys.ts` 不依赖 `accounts.ts`。 */
 export const STATE_ACCOUNTS = 'mcloud.accounts';
 
 /** 键 → 作用域。**唯一事实来源**（见文件头第 1 条）。 */
@@ -112,7 +97,6 @@ export const KEY_SCOPE: Readonly<Record<string, KeyScope>> = {
   // 账号运行期状态
   'mcloud.session': 'account',
   'mcloud.session.last_check': 'account',
-  'mcloud.h5.auth': 'account',
   // 宿主"能不能用 tls:native"的探测结论（= 这个面板构建支不支持直播）。
   // **与账号无关**，但按账号存最省事 —— 结论一样，多存几份不花钱。
   'mcloud.host.native_tls': 'account',
@@ -259,8 +243,6 @@ export const KEY_SCOPE: Readonly<Record<string, KeyScope>> = {
   // 实例级配置 / 跨账号共享
   /** 账号表本身。 */
   'mcloud.accounts': 'global',
-  /** "当前选中哪个账号"。注意：它是**选择**，不是某个账号的状态。 */
-  'mcloud.account.current': 'global',
   /** 上游域名。 */
   /**
    * 面板「插件配置」（`plugin-data/<插件>/config.json`）上次**应用进去**的值。
@@ -314,7 +296,7 @@ export const KEY_PREFIX_SCOPE: readonly (readonly [string, KeyScope])[] = [
   ['mcloud.task.accounts.', 'global'],
   ['mcloud.last_error.', 'account'],
   // 票与换票进度：**按配方**分（`mcloud.h5.jwt.sign-in` / `.msg-push-on`）。
-  // 注意：账号那一维由 `scoped()` 加（袋名），所以这里只剩配方这一段。
+  // 注意：账号那一维由 `accountStore()` 的袋名加，所以这里只剩配方这一段。
   // 两个维度都必要：不分账号会串身份，不分配方会用错页面的票。
   ['mcloud.h5.jwt.', 'account'],
   ['mcloud.h5.exchange.', 'account'],
@@ -346,21 +328,6 @@ export function scopeOf(key: string): KeyScope | undefined {
 
 // 账号袋
 
-/**
- * 当前账号的袋名。没有账号 ⇒ {@link DEFAULT_ACCT}（**不是**裸键）。
- * 注意：直接读那一格，**不**走 `currentAccount()` —— 后者还要去账号表里找这个 id
- * 在不在（会引入循环依赖，见 {@link STATE_CURRENT_ACCOUNT}）。
- * "当前 id 指向一个已删掉的账号"由 `removeAccount` 负责清（它已经会清）。
- */
-export function acctIdOf(store: ReadableState, override?: string): string {
-  // 注意：`override` 是给"**操作指定账号**"用的（按账号刷新凭据那类动作）。
-  // 没有它的话，这类动作只能"先切过去再刷"—— 那会**改掉用户当前选中的账号**，
-  // 而用户只是想让另一个号刷新一下。
-  if (override !== undefined && override !== '') return override;
-  const id = (store.getState(STATE_CURRENT_ACCOUNT) ?? '').trim();
-  return id === '' ? DEFAULT_ACCT : id;
-}
-
 /** 袋的物理键。 */
 export function acctBagKey(acctId: string): string {
   return `${ACCT_PREFIX}${acctId}`;
@@ -382,16 +349,24 @@ function parseBag(raw: string | null): Record<string, string> {
   }
 }
 
+/** 账号袋容器只能从裸 store 读写；包过的那层必须走逻辑键。 */
+function assertRaw(store: object, acctId: string): void {
+  if (storeKindOf(store) !== undefined) throw new RawStoreRequiredError(acctBagKey(acctId));
+}
+
 /**
  * 读一个账号的整个袋。
  * 注意：坏 JSON 当**空袋**（不是抛）：袋里可能被手改过，而"抛"会让整个插件
  * 在加载时炸掉 —— 代价远大于"这个账号的状态丢了"（任务会重跑一遍）。
+ * 注意：**只接受裸 store** —— 包过的那层调它会把袋键当普通键路由。
  */
 export function readBag(store: ReadableState, acctId: string): Record<string, string> {
+  assertRaw(store, acctId);
   return parseBag(store.getState(acctBagKey(acctId)) ?? null);
 }
 
 function writeBag(store: WritableState, acctId: string, bag: Record<string, string>, nowIso: string): void {
+  assertRaw(store, acctId);
   store.setState(acctBagKey(acctId), JSON.stringify(bag), nowIso);
 }
 
@@ -428,6 +403,7 @@ export function moveBagKey(
  * 一堆孤儿键，而且**看不出是孤儿**）。袋是一个键，删一个就是删全部。
  */
 export function clearBag(store: WritableState, acctId: string, nowIso: string): void {
+  assertRaw(store, acctId);
   store.setState(acctBagKey(acctId), '', nowIso);
 }
 
@@ -445,89 +421,72 @@ export class UnregisteredKeyError extends Error {
   }
 }
 
+/** 账号键必须有一个构造时选定的账号；global store 传 null。 */
+function requireAccountId(key: string, acct: string | null): string {
+  if (acct === null || acct === '') throw new AccountScopeRequiredError(key);
+  return acct;
+}
+
 /**
  * 读一个状态键。
- * · 登记为 `'account'` ⇒ 从**当前账号的袋**里读那个字段
- * · 登记为 `'global'` ⇒ 读扁平键（原样）
+ * · `'account'` ⇒ 从**构造时绑定的账号袋**里读；global store ⇒ 抛
+ * · `'global'` ⇒ 读扁平键（原样）
  * · **没登记** ⇒ 抛（见文件头第 1 条）
- * 注意：返回值与 `store.getState` 一致（`string | null`），所以这是**纯键改写**的迁移，
- * 调用点的判空/判 `''` 逻辑一行都不用动。
+ * 返回值与 `store.getState` 一致（`string | null`），调用点的判空/判 `''` 逻辑不用动。
  */
-export function routeGet(store: ReadableState, key: string, acctId?: string): string | null {
-  // 注意：袋自己的**物理**键：直接透传，不走登记表。
-  //
-  // 它不是逻辑键（没有"作用域"这回事 —— 它**就是**那个容器）。
-  // 不透传的话，`clearBag` / `readBag` 这些"操作容器本身"的函数
-  // 会去查登记表然后抛错 —— 而那正是它们该做的事。
-  if (key.startsWith(ACCT_PREFIX)) return store.getState(key) ?? null;
-  // 注意：**宿主自己的键透传**（`plugin.loaded_at` 这种）。
-  // 面板的 host-api 也用同一张表，但那些键不归插件管 ——
-  // 拦下来会让**插件加载直接失败**（第一次跑就这么炸了一次）。
-  // 边界：只有 `mcloud.` 这个命名空间下的键才查登记表。
+export function routeGet(store: ReadableState, key: string, acct: string | null = null): string | null {
+  if (key.startsWith(ACCT_PREFIX)) throw new RawStoreRequiredError(key);
+  // 宿主自己的键透传（`plugin.loaded_at` 这种）。只有 `mcloud.` 下的键查登记表。
   if (!key.startsWith(PLUGIN_NS)) return store.getState(key) ?? null;
   const scope = scopeOf(key);
   if (scope === undefined) throw new UnregisteredKeyError(key);
-  if (scope === 'config') return readConfigKey(store, key, acctId);
+  if (scope === 'config') return readConfigKey(store, key, acct);
   if (scope === 'global') return store.getState(key) ?? null;
-  const bag = readBag(store, acctIdOf(store, acctId));
+  const bag = readBag(store, requireAccountId(key, acct));
   return bag[key] ?? null;
 }
 
 // 'config' 作用域：唯一配置文件
 //
-// 调用点看到的仍是 state 键与字符串值（所以业务代码一行不用改）；
-// 物理位置是 `<store>/config.json`，由 `store.userConfig` 这个端口提供。
-// 编码规则在 `userConfigKeys.ts`（text / number / bool / json）。
+// 调用点看到的仍是 state 键与字符串值；物理位置是 `<store>/config.json`，
+// 由 `store.userConfig` 这个端口提供。编码规则在 `userConfigKeys.ts`。
 
 function configPort(store: object, key: string): UserConfigPort {
   const port = (store as { userConfig?: UserConfigPort }).userConfig;
   if (port === undefined) {
-    // 注意：不静默回落到 state —— 那正是「同一格设置两个家」的复发路径。
     throw new Error(`键 ${key} 属于用户配置（config.json），但这个 store 没有 userConfig 端口`);
   }
   return port;
 }
 
-function readConfigKey(store: ReadableState, key: string, acctId?: string): string | null {
+function readConfigKey(store: ReadableState, key: string, acct: string | null): string | null {
   const b = CONFIG_BINDING_BY_KEY.get(key);
   if (b === undefined) return null;
-  const acct = isAccountBinding(b) ? acctIdOf(store, acctId) : undefined;
-  return decodeValue(b, configPort(store, key).read(bindingPath(b, acct)));
+  const id = isAccountBinding(b) ? requireAccountId(key, acct) : undefined;
+  return decodeValue(b, configPort(store, key).read(bindingPath(b, id)));
 }
 
 /** 写一格配置。`value === ''`（state 的空串 = 「没设过」）⇒ 把这一格从文件里删掉。 */
-function writeConfigKey(store: WritableState, key: string, value: string, acctId?: string): void {
+function writeConfigKey(store: WritableState, key: string, value: string, acct: string | null): void {
   const b = CONFIG_BINDING_BY_KEY.get(key);
   if (b === undefined) return;
-  const acct = isAccountBinding(b) ? acctIdOf(store, acctId) : undefined;
-  configPort(store, key).write(bindingPath(b, acct), encodeValue(b, value));
+  const id = isAccountBinding(b) ? requireAccountId(key, acct) : undefined;
+  configPort(store, key).write(bindingPath(b, id), encodeValue(b, value));
 }
 
 /**
  * 写一个状态键。作用域语义同 {@link routeGet}。
- * 注意：`'account'` 那支是**读-改-写整个袋**：袋里躺着这个账号**所有任务**的键
- * （`deviceId` / `session` / `daily.done_date` …），只写一个字段会**把别人抹掉**。
- * 参考实现 `save_share_done_day` 同样是读-改-写，注释里点明了这个坑：
- * 「这张表里还躺着 `device_id` / `pc_platform` / `cur_month_backup` 这些别的任务的键」。
- * 注意： 宿主实现有 `update` 时（fileStore / memStore 都有），整段读改写在**宿主的
- * 同一把锁里**完成 —— "读在外面、写进锁里"的那条旧路，在四个插件 + CLI 共用
- * 一份存储时是**丢更新**：daily 写袋与路由刷会话同时发生，后写的整袋覆盖会把
- * 先写的字段无声抹掉（兑换的 `ordered_hour` 被回退 = 重复下单形状的风险，
- * findings F-145）。没有 `update` 的实现（测试替身）退回旧路 —— 单进程里等价。
+ * 注意：`'account'` 那支是**读-改-写整个袋**：袋里躺着这个账号**所有任务**的键，
+ * 只写一个字段会**把别人抹掉**。有 `update` 时整段在宿主的同一把锁里完成。
  */
 export function routeSet(
   store: WritableState,
   key: string,
   value: string,
   nowIso: string,
-  acctId?: string,
+  acct: string | null = null,
 ): void {
-  // 同上：袋的物理键直接透传（见 `routeGet` 那段说明）。
-  if (key.startsWith(ACCT_PREFIX)) {
-    store.setState(key, value, nowIso);
-    return;
-  }
-  // 宿主自己的键透传（同 `routeGet`）
+  if (key.startsWith(ACCT_PREFIX)) throw new RawStoreRequiredError(key);
   if (!key.startsWith(PLUGIN_NS)) {
     store.setState(key, value, nowIso);
     return;
@@ -535,14 +494,14 @@ export function routeSet(
   const scope = scopeOf(key);
   if (scope === undefined) throw new UnregisteredKeyError(key);
   if (scope === 'config') {
-    writeConfigKey(store, key, value, acctId);
+    writeConfigKey(store, key, value, acct);
     return;
   }
   if (scope === 'global') {
     store.setState(key, value, nowIso);
     return;
   }
-  writeBagField(store, acctIdOf(store, acctId), key, value, nowIso);
+  writeBagField(store, requireAccountId(key, acct), key, value, nowIso);
 }
 
 /** 往一个账号的袋里写**一个字段**。有锁内读改写就走它，没有就退回旧路。 */
@@ -555,8 +514,7 @@ function writeBagField(
 ): void {
   const base = store as UpdatableState;
   if (typeof base.update === 'function') {
-    // 注意：空串**照存**，不删字段（语义见 routeSet 那段说明 —— `''` 与 `null` 在
-    // 调用点的判据不同，"顺便更干净"会改行为）。
+    // 注意：空串**照存**，不删字段（`''` 与 `null` 在调用点的判据不同）。
     base.update(acctBagKey(acct), (raw) => {
       const bag = parseBag(raw);
       bag[key] = value;
@@ -573,31 +531,39 @@ function writeBagField(
  * 锁内读改写一个状态键。作用域语义同 {@link routeGet}。
  * · `'global'` ⇒ 宿主直接对这个键做锁内读改写
  * · `'account'` ⇒ 对**袋**做锁内读改写，`fn` 只看得到本键当前的字段值
- * （返回 `null` = 删掉这个字段）
- * · 宿主没有 `update` ⇒ 抛（调用方应退回 setState 那条路，**不许**在外面
- * 自己读一遍再写 —— 那等于把 race 又请回来）。
- * 谁在用：`runLog.appendRun`（运行记录数组）、`exchangePlans` 的每号计数 ——
- * 凡是"在现有值上改一点"的写入都该走这条，而不是读出来整份覆写。
+ * · `'config'` ⇒ 读配置文件里的那一格，写回
+ * · 宿主没有 `update` ⇒ 抛（不许在外面自己读一遍再写）
  */
 export function routeUpdate(
   store: WritableState,
   key: string,
   fn: (prev: string | null) => string | null,
-  acctId?: string,
+  nowIso = '',
+  acct: string | null = null,
 ): void {
-  if (key.startsWith(ACCT_PREFIX) || !key.startsWith(PLUGIN_NS)) {
-    // 物理键 / 宿主键：直接对整个值做读改写（fn 收到的是整段文本）
-    updatable(store).update(key, fn);
+  if (key.startsWith(ACCT_PREFIX)) throw new RawStoreRequiredError(key);
+  if (!key.startsWith(PLUGIN_NS)) {
+    updatable(store).update(key, fn, nowIso);
     return;
   }
   const scope = scopeOf(key);
   if (scope === undefined) throw new UnregisteredKeyError(key);
   if (scope === 'global') {
-    updatable(store).update(key, fn);
+    updatable(store).update(key, fn, nowIso);
     return;
   }
-  const acct = acctIdOf(store, acctId);
-  updatable(store).update(acctBagKey(acct), (raw) => {
+  if (scope === 'config') {
+    const b = CONFIG_BINDING_BY_KEY.get(key);
+    if (b === undefined) return;
+    const id = isAccountBinding(b) ? requireAccountId(key, acct) : undefined;
+    const port = configPort(store, key);
+    const path = bindingPath(b, id);
+    const next = fn(decodeValue(b, port.read(path)));
+    port.write(path, next === null ? undefined : encodeValue(b, next));
+    return;
+  }
+  const id = requireAccountId(key, acct);
+  updatable(store).update(acctBagKey(id), (raw) => {
     const bag = parseBag(raw);
     const next = fn(bag[key] ?? null);
     if (next === null) delete bag[key];
@@ -614,34 +580,4 @@ function updatable(store: WritableState): UpdatableState {
     );
   }
   return store as UpdatableState;
-}
-
-/**
- * 把一个账号的**旧扁平键**搬进它的袋（一次性迁移，幂等）。
- * # 为什么必须有
- * 迁移前所有键都是扁平的。直接改成读袋 ⇒ **老用户的状态全读不到**：
- * 票"没了"（要重换）、`daily.done_date` 没了（今天重跑一遍）、
- * `ordered_hour` 没了（**可能重复下单** —— 而抢兑不可逆）。
- * # 做法
- * 对每一个登记为 `'account'` 的键：如果袋里没有、而扁平键里有 ⇒ 搬过去
- * 并**清掉扁平键**（留着的话下次还会搬，而且"袋里没有"这个判断会被误导）。
- * 注意：只搬**当前账号**那一份。多个账号的老数据搬不了（迁移前它们本来就
- * 共用一格，分不出谁是谁）—— 这一点如实写在返回值里。
- */
-export function migrateFlatKeys(store: WritableState, nowIso: string): { moved: string[] } {
-  const acctId = acctIdOf(store);
-  const bag = readBag(store, acctId);
-  const moved: string[] = [];
-  for (const [key, scope] of Object.entries(KEY_SCOPE)) {
-    if (scope !== 'account') continue;
-    const flat = store.getState(key);
-    if (flat === undefined || flat === null || flat === '') continue;
-    if (bag[key] === undefined) {
-      bag[key] = flat;
-      moved.push(key);
-    }
-    store.setState(key, '', nowIso);
-  }
-  if (moved.length > 0) writeBag(store, acctId, bag, nowIso);
-  return { moved };
 }

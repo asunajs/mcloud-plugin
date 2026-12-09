@@ -5,8 +5,7 @@
 import { loadBaseUrl } from '../../../mcloud/session.ts';
 import { transportForStore } from '../../../mcloud/accountRuntime.ts';
 import { parseQuery } from '../../../mcloud/query.ts';
-import { currentAccount, loadAccounts, upsertAccount } from '../../../mcloud/accounts.ts';
-import { rawStoreOf, scoped } from '../../../store/scoped.ts';
+import { loadAccounts, upsertAccount } from '../../../mcloud/accounts.ts';
 import { resolveTaskAccounts } from '../../../mcloud/taskAccounts.ts';
 import { PRIZE_CACHE_TTL_MS, confirmPrizeClaim, ensurePrizeToken, loadClaimState, loadPrizeCache, maskPhoneLike, readPendingPrizes, savePrizeCache, startPrizeClaim, withPrizeTokenGate } from '../../../mcloud/tasks/prizeClaim.ts';
 import type { PrizeListResult } from '../../../mcloud/tasks/prizeClaim.ts';
@@ -17,6 +16,7 @@ import { BEANS_CACHE_TTL_MS, loadBeansCache, normalizeDays, readDayForAccount, r
 import { fetchInfoV3 } from '../../../mcloud/tasks/info.ts';
 import { json, readBody } from '../support.ts';
 import type { RouteDeps, RouteEntry } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 
 /** beans 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
 /** 面板/上游的错误常被包成一整串 `{"message":"…"}` —— 显示前拆开，别把 JSON 原样糊到界面上。 */
@@ -34,7 +34,7 @@ function plainError(e: unknown): string {
   return s;
 }
 
-export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
+export function beansRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   void verify;
   return [
 {
@@ -60,7 +60,6 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
       handler: async (req) => {
         const q = parseQuery(req.query ?? '');
         const refresh = q['refresh'] === '1';
-        const raw = rawStoreOf(deps.store);
         const nowIso = deps.now();
         const nowMs = Date.parse(nowIso);
         // 同一趟**所有账号共用同一个 `nowMs`**：不然跨零点那一瞬间两个账号会按
@@ -85,7 +84,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
           // 与 `resolveTaskAccounts`），读账也一样：它都停用了还去点它上游，
           // 用户看到一行"停用里的账号读失败"就是纯噪声。
           if (a.disabled === true) continue;
-          const one = scoped(raw, a.id);
+          const one = deps.account(a.id);
           const cache = loadBeansCache(one);
           const dayFresh =
             !refresh &&
@@ -100,7 +99,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
           } else {
             try {
               day = await readDayForAccount(
-                { store: one, transport: transportForStore(deps.store, one, deps.transport), baseUrl, nowIso },
+                { store: one, transport: transportForStore(one, deps.transport), baseUrl, nowIso },
                 nowMs,
               );
               cache.day = { atMs: nowMs, dayStart: todayStart, day };
@@ -126,7 +125,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
             balance = cache.balance!.value ?? undefined;
             balanceReason = cache.balance!.reason;
           } else {
-            const info = await fetchInfoV3({ store: one, transport: transportForStore(deps.store, one, deps.transport), baseUrl });
+            const info = await fetchInfoV3({ store: one, transport: transportForStore(one, deps.transport), baseUrl });
             if (info.ok && info.info.total !== undefined) {
               balance = info.info.total;
               cache.balance = { atMs: nowMs, value: balance };
@@ -178,14 +177,13 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         const days = normalizeDays(q['days']);
         const found = loadAccounts(deps.store).find((a) => a.id === id);
         if (!found) return json(400, { error: `列表里没有这个账号：${id || '（没给 id）'}` });
-        const raw = rawStoreOf(deps.store);
         const nowIso = deps.now();
         const nowMs = Date.parse(nowIso);
         const baseUrl = loadBaseUrl(deps.store);
-        const one = scoped(raw, id);
+        const one = deps.account(id);
         try {
           const data = await readRecordsForAccount(
-            { store: one, transport: transportForStore(deps.store, one, deps.transport), baseUrl, nowIso },
+            { store: one, transport: transportForStore(one, deps.transport), baseUrl, nowIso },
             nowMs,
             days,
           );
@@ -218,27 +216,15 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         const wanted = (q['account'] ?? '').trim();
         const refresh = q['refresh'] === '1';
         const accounts = loadAccounts(deps.store);
-        const cur = currentAccount(deps.store);
         // 注意：账号标签默认就是**完整手机号**（`accounts.ts::upsertAccount` 用 `phoneOf`）。
         // 领奖页会把 label 显示在下拉与"验证码发到 …"那一句里 ⇒ 这一层统一脱敏。
         const view = accounts.map((a) => ({
           id: a.id,
           label: maskPhoneLike(a.label) ?? a.label,
-          current: cur !== undefined && cur.id === a.id,
           disabled: a.disabled === true,
         }));
-        // 默认看"当前账号"；当前那个停用了就退到第一条启用的（停用的号不该被默认读）
-        const found =
-          wanted === ''
-            ? cur !== undefined && cur.disabled !== true
-              ? cur
-              : accounts.find((a) => a.disabled !== true)
-            : accounts.find((a) => a.id === wanted);
-        if (wanted !== '' && found === undefined) {
-          return json(400, { error: `列表里没有这个账号：${wanted}` });
-        }
-        if (found === undefined) {
-          // 没有账号 ≠ 读失败：界面要显示"去账号页加一个"，不是一句红字
+        // 没点名账号 ⇒ 只回下拉候选，不偷偷读第一个号。
+        if (wanted === '') {
           return json(200, {
             ok: true,
             accounts: view,
@@ -252,13 +238,17 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
             noAccount: true,
           });
         }
+        const found = accounts.find((a) => a.id === wanted);
+        if (found === undefined) {
+          return json(400, { error: `列表里没有这个账号：${wanted}`, code: 'AccountNotFound' });
+        }
         const nowIso = deps.now();
         const nowMs = Date.parse(nowIso);
-        const one = scoped(rawStoreOf(deps.store), found.id);
+        const one = deps.account(found.id);
         const who = maskPhoneLike(found.label) ?? found.label;
         const prizeDeps = {
           store: one,
-          transport: transportForStore(deps.store, one, deps.transport),
+          transport: transportForStore(one, deps.transport),
           nowIso,
           baseUrl: loadBaseUrl(deps.store),
           nowMs: () => Date.parse(deps.now()),
@@ -353,17 +343,17 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
               ? String(oidRaw)
               : '';
         const accounts = loadAccounts(deps.store);
-        const found =
-          id === '' ? currentAccount(deps.store) : accounts.find((a) => a.id === id);
+        if (id === '') return json(400, { error: '需要 account（领哪个号的东西）', code: 'AccountRequired' });
+        const found = accounts.find((a) => a.id === id);
         if (found === undefined) {
-          return json(400, { error: id === '' ? '还没有账号 —— 去「账号」页加一个' : `列表里没有这个账号：${id}` });
+          return json(400, { error: `列表里没有这个账号：${id}`, code: 'AccountNotFound' });
         }
         if (oid === '') return json(400, { error: '要带一个 oid（领哪一件）' });
-        const one = scoped(rawStoreOf(deps.store), found.id);
+        const one = deps.account(found.id);
         const nowIso = deps.now();
         const prizeDeps = {
           store: one,
-          transport: transportForStore(deps.store, one, deps.transport),
+          transport: transportForStore(one, deps.transport),
           nowIso,
           baseUrl: loadBaseUrl(deps.store),
           nowMs: () => Date.parse(deps.now()),
@@ -427,14 +417,14 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
               ? String(codeRaw)
               : '';
         const accounts = loadAccounts(deps.store);
-        const found =
-          id === '' ? currentAccount(deps.store) : accounts.find((a) => a.id === id);
+        if (id === '') return json(400, { error: '需要 account（确认哪个号的东西）', code: 'AccountRequired' });
+        const found = accounts.find((a) => a.id === id);
         if (found === undefined) {
-          return json(400, { error: id === '' ? '还没有账号 —— 去「账号」页加一个' : `列表里没有这个账号：${id}` });
+          return json(400, { error: `列表里没有这个账号：${id}`, code: 'AccountNotFound' });
         }
         if (oid === '') return json(400, { error: '要带一个 oid（领哪一件）' });
         if (code.trim() === '') return json(400, { error: '验证码没填' });
-        const one = scoped(rawStoreOf(deps.store), found.id);
+        const one = deps.account(found.id);
         const nowIso = deps.now();
         // 没发过码就不许确认：拿旧单/别人的单去撞，只会换回一个看不懂的错误码
         const pendingClaim = loadClaimState(one);
@@ -443,7 +433,7 @@ export function beansRoutes(deps: RouteDeps, base: string, verify: () => Promise
         }
         const prizeDeps = {
           store: one,
-          transport: transportForStore(deps.store, one, deps.transport),
+          transport: transportForStore(one, deps.transport),
           nowIso,
           baseUrl: loadBaseUrl(deps.store),
           nowMs: () => Date.parse(deps.now()),

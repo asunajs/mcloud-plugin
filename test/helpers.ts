@@ -13,6 +13,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import type { RouteDeps } from '../src/mcloud/routes.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 import type { Store } from '../src/store/types.ts';
+import { accountIdOf, accountStore, globalStore, rawStoreOf, type AccountStore } from '../src/store/scope.ts';
+import { accountById, loadAccounts, saveAccounts } from '../src/mcloud/accounts.ts';
 
 /** 一个什么都不发的 transport（路由层的测试用不到真请求时用这个）。 */
 export const noopTransport: Transport = async () => ({ status: 200, headers: {}, body: '' });
@@ -30,15 +32,18 @@ export function testDeps(
 ): RouteDeps {
   const now = opts.now ?? '2026-10-15T00:00:00.000Z';
   const log = opts.log ?? ((): void => {});
+  const raw = rawStoreOf(store);
   return {
-    store,
+    // RouteDeps 的 `store` 是全局作用域；账号键必须经 `account(id)` 构造。
+    store: globalStore(raw),
+    account: (id: string) => accountStore(raw, id),
     transport: opts.transport ?? noopTransport,
     now: () => now,
     log,
     ...(opts.ws !== undefined ? { ws: opts.ws } : {}),
     pushDeps: opts.pushDeps ?? {
       http: async () => ({ ok: true, status: 200, body: '{}', error: undefined }),
-      smtp: () => ({ ok: true, response: '250 ok' }),
+      smtp: async () => ({ ok: true, response: '250 ok' }),
       nowMs: () => Date.parse(now),
       log,
     },
@@ -96,4 +101,30 @@ export function sourceOf(entryRel: string, dirRel: string): string {
 /** **整份**兑换源码（入口 + app/exchange/*）。 */
 export function exchangeSource(): string {
   return sourceOf('src/entries/exchange.ts', 'src/app/exchange/');
+}
+
+/**
+ * 测试辅助：把凭据放进**这个 store 绑定的账号**（不再有 `mcloud.h5.auth` 那一格）。
+ * 账号 id 用 store 的构造标记（通常是 `'test'`），这样 `loadAuthRaw(store)` 能读到。
+ */
+export function setTestAuth(store: AccountStore, auth: string, nowIso: string): void {
+  const id = accountIdOf(store);
+  if (id === null) throw new Error('setTestAuth 需要 accountStore');
+  const list = loadAccounts(store).filter((a) => a.id !== id);
+  list.push({
+    id,
+    label: id,
+    auth,
+    platform: '',
+    addedAt: nowIso,
+    disabled: false,
+  });
+  saveAccounts(store, list, nowIso);
+}
+
+/** 测试辅助：读这个 store 绑定的账号的凭据（没有 ⇒ `null`）。 */
+export function testAuth(store: AccountStore): string | null {
+  const id = accountIdOf(store);
+  if (id === null) return null;
+  return accountById(store, id)?.auth ?? null;
 }

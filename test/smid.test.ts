@@ -33,7 +33,7 @@ import { AES_FIXED_IV, fitKey16 } from '../src/crypto/aes.ts';
 import { DES_RULE } from '../src/mcloud/smidRules.ts';
 import { fromBase64, fromHex, fromUtf8, toHex } from '../src/crypto/bytes.ts';
 import { md5Hex } from '../src/crypto/index.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 
 // 注意：用**本地时间**构造（`new Date(y, m, d, h, ...)`），不要写带时区偏移的 ISO 串：
 // `buildSmid` 取的是本地年月日时分秒（原实现如此），而带上 `+08:00` 之后
@@ -172,7 +172,7 @@ test('上报请求的形状：URL、三枚头、body 六个键', async () => {
 });
 
 test('稳定特征**存一次、之后复用**（每次重掷是最容易触发风控的姿态）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const a = ensureFingerprint(store, NOW_ISO, fixedRnd(1));
   const b = ensureFingerprint(store, NOW_ISO, fixedRnd(999)); // 换随机源也**不该**变

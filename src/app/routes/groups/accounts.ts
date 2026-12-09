@@ -7,21 +7,22 @@ import { TASK_NAMES } from '../../../mcloud/tasks/taskList.ts';
 import { SCHEDULED_TASKS, saveTaskAccounts, taskAccountsView } from '../../../mcloud/taskAccounts.ts';
 import { runAuthRefresh } from '../../../mcloud/authRefresh.ts';
 import { parseAuth } from '../../../mcloud/auth.ts';
-import { currentAccount, loadAccounts, removeAccount, selectAccount, setAccountDisabled, setAccountLabel, upsertAccount } from '../../../mcloud/accounts.ts';
+import { loadAccounts, removeAccount, setAccountDisabled, setAccountLabel, upsertAccount } from '../../../mcloud/accounts.ts';
 import { loadListenSeconds } from '../../../mcloud/tasks/liveListen.ts';
 import { loadAuthRaw } from '../../../mcloud/sessionExchange.ts';
 import { PC_AUTH_PREFIX } from '../../../mcloud/login.ts';
 import type { Store } from '../../../store/types.ts';
-import { rawStoreOf, scoped } from '../../../store/scoped.ts';
+import { accountStore, rawStoreOf } from '../../../store/scope.ts';
 import { syncTaskReadiness } from '../../../mcloud/taskReadiness.ts';
 import { accountsView, json, readBody } from '../support.ts';
 import type { RouteDeps, RouteEntry } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 import { TASK_SWITCHES, isTaskSwitchId, resetTaskOn, setTaskOn } from '../../../mcloud/tasks/taskSwitches.ts';
 import { applyLegacyImport, describePlanSwitches, parseLegacyAsign } from '../../../mcloud/legacyImport.ts';
 import { commonKeyOf } from '../../../mcloud/tasks/taskSwitches.ts';
 
 /** accounts 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
-export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
+export function accountsRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   void verify;
   return [
 {
@@ -88,7 +89,7 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
       // 注意：只回**掩码**：凭据本身不许出这个口子（它已经能从别处拿，但少一个出口就少一处泄露面）。
       path: `${base}/accounts`,
       method: 'GET',
-      handler: async () => json(200, { ...accountsView(deps.store) }),
+      handler: async () => json(200, { ...accountsView(deps) }),
     },
 
 {
@@ -137,9 +138,12 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           );
           // 注意：日志里只说"谁"，不说凭据
           deps.log(`账号：${r.created ? '添加' : '更新'} ${r.account.label}`);
-          if (loadAccounts(deps.store).length === 1) selectAccount(deps.store, r.account.id, now);
           syncTaskReadiness(deps.store);
-          return json(200, { ...accountsView(deps.store), note: `${r.created ? '已添加' : '已更新'} ${r.account.label}` });
+          return json(200, {
+            ...accountsView(deps),
+            account: r.account,
+            note: `${r.created ? '已添加' : '已更新'} ${r.account.label}`,
+          });
         }
         // **按账号**写设置。
         //
@@ -166,14 +170,14 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
             done.push(`${id}=${v ? '开' : '关'}`);
           }
           deps.log(`公共默认（所有账号）：${done.join('、') || '无变化'}`);
-          return json(200, { ...accountsView(deps.store), note: `公共默认已存下：${done.join('、')}` });
+          return json(200, { ...accountsView(deps), note: `公共默认已存下：${done.join('、')}` });
         }
 
         if (op === 'set-settings') {
           const id = typeof body.id === 'string' ? body.id : '';
           const found = loadAccounts(deps.store).find((a) => a.id === id);
           if (!found) return json(400, { error: `列表里没有这个账号：${id}` });
-          const one = scoped(rawStoreOf(deps.store), id);
+          const one = accountStore(rawStoreOf(deps.store), id);
           const secs = typeof body.listenSeconds === 'number' ? body.listenSeconds : null;
           const room = typeof body.listenRoom === 'number' ? body.listenRoom : null;
           if (secs !== null) {
@@ -217,39 +221,28 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
               + (touched.length > 0 ? ` / 任务 ${touched.join('、')}` : ''),
           );
           return json(200, {
-            ...accountsView(deps.store as unknown as Store),
+            ...accountsView(deps),
             note: `${found.label} 的设置已存下`,
           });
         }
 
-        // **按账号**刷新凭据。
-        //
-        // 注意：这一条必须有"指定账号"的能力：`/auth/refresh` 刷的是**当前**账号，
-        // 而卡片上的「刷新」是要刷**那一条**的。老做法只能"先切过去再刷" ——
-        // 那会**改掉用户当前选中的账号**，而用户只是想让另一个号刷新一下。
-        // 现在 `scoped(store, id)` 直接给出"作用在指定账号上"的 store。
+        // **按账号**刷新凭据。账号由 body.id 显式指定。
         if (op === 'refresh') {
           const id = typeof body.id === 'string' ? body.id : '';
           const found = loadAccounts(deps.store).find((a) => a.id === id);
           if (!found) return json(400, { error: `列表里没有这个账号：${id}` });
-          // 注意：**不要**用 `scoped(store, id)` 来"指定账号"：`loadAuthRaw` 先看
-          // `currentAccount()`，而"当前是谁"是**全局**键（`mcloud.account.current`）
-          // ⇒ 刷的是当前账号、提示写的却是被点的那条，新串还落进被点那条的袋里
-          // （谁都不读）。这里把"刷哪串、写回哪条"显式传下去（F-077）。
           const r = await runAuthRefresh(
             {
-              store: deps.store,
+              store: deps.account(found.id),
               transport: deps.transport,
               nowIso: deps.now(),
               baseUrl: loadBaseUrl(deps.store),
             },
             true,
-            undefined,
-            { auth: found.auth, accountId: found.id },
           );
           deps.log(`凭据续期（${found.label}）：${r.note}`);
           return json(200, {
-            ...accountsView(deps.store as unknown as Store),
+            ...accountsView(deps),
             note: `${found.label}：${r.note}`,
           });
         }
@@ -268,7 +261,7 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           deps.log(`账号：${disabled ? '停用' : '启用'} ${a.label}`);
           syncTaskReadiness(deps.store);
           return json(200, {
-            ...accountsView(deps.store as unknown as Store),
+            ...accountsView(deps),
             note: `${disabled ? '已停用' : '已启用'} ${a.label}`,
           });
         }
@@ -280,24 +273,18 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
           if (!a) return json(400, { error: `列表里没有这个账号：${id}` });
           deps.log(`账号：改名为 ${a.label}`);
           return json(200, {
-            ...accountsView(deps.store as unknown as Store),
+            ...accountsView(deps),
             note: `已改名为 ${a.label}`,
           });
-        }
-        if (op === 'select') {
-          const id = typeof body.id === 'string' ? body.id : '';
-          if (!selectAccount(deps.store, id, now)) return json(400, { error: `列表里没有这个账号：${id}` });
-          deps.log(id === '' ? '账号：清掉"当前"（回到单账号那格）' : `账号：当前切到 ${id}`);
-          return json(200, { ...accountsView(deps.store), note: id === '' ? '已清掉当前账号' : `当前：${id}` });
         }
         if (op === 'remove') {
           const id = typeof body.id === 'string' ? body.id : '';
           removeAccount(deps.store, id, now);
           deps.log(`账号：删掉 ${id}`);
           syncTaskReadiness(deps.store);
-          return json(200, { ...accountsView(deps.store), note: `已删掉 ${id}` });
+          return json(200, { ...accountsView(deps), note: `已删掉 ${id}` });
         }
-        return json(400, { error: '需要 {"op":"add|select|remove", …}' });
+        return json(400, { error: '需要 {"op":"add|disable|edit|refresh|remove|set-settings|set-common-tasks", …}' });
       },
     },
 
@@ -362,7 +349,7 @@ export function accountsRoutes(deps: RouteDeps, base: string, verify: () => Prom
         );
         syncTaskReadiness(deps.store);
         return json(200, {
-          ...accountsView(deps.store),
+          ...accountsView(deps),
           ok: true,
           dryRun: false,
           accounts: report.accounts,

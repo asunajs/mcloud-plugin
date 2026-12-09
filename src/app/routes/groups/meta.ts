@@ -8,12 +8,13 @@ import { hasBigInt, sandboxCaps } from '../../../mcloud/caps.ts';
 import { parseQuery } from '../../../mcloud/query.ts';
 import { readRun, readRunsOf, recentRuns } from '../../../mcloud/runLog.ts';
 import { readRing } from '../../../mcloud/logRing.ts';
-import { json } from '../support.ts';
+import { json, optionalAccount } from '../support.ts';
 import type { RouteDeps, RouteEntry, RouteRequest } from '../support.ts';
+import type { AccountStore } from '../../../store/scope.ts';
 import { TASK_SWITCHES } from '../../../mcloud/tasks/taskSwitches.ts';
 
 /** meta 组。deps 是路由依赖；base 是 /plugins/mcloud/api；verify 是「拿当前会话验一次」。 */
-export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
+export function metaRoutes(deps: RouteDeps, base: string, verify: (one: AccountStore) => Promise<{ ok: boolean; note: string }>): RouteEntry[] {
   void verify;
   return [
 {
@@ -130,13 +131,19 @@ export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<
       // 界面（M4）直接吃这个; 现在也能 curl 看。
       path: `${base}/groups`,
       method: 'GET',
-      handler: () => json(200, groupView(deps.store)),
+      handler: (req) => {
+        const pick = optionalAccount(deps, req);
+        if (pick !== null && !pick.ok) return pick.response;
+        return json(200, groupView(deps.store, pick?.one ?? null));
+      },
     },
 
 {
       path: `${base}/tasks`,
       method: 'GET',
-      handler: () => {
+      handler: (req) => {
+        const pick = optionalAccount(deps, req);
+        if (pick !== null && !pick.ok) return pick.response;
         let last: unknown = null;
         const raw = deps.store.getState(STATE_LAST_TASKLIST);
         try {
@@ -148,12 +155,13 @@ export function metaRoutes(deps: RouteDeps, base: string, verify: () => Promise<
         // 给界面用，也让 CI 能断言「这一批任务都没报错」——如果没有这个字段，
         const lastErrorByTask: Record<string, string> = {};
         for (const t of TASK_NAMES) {
-          const v = deps.store.getState(`mcloud.last_error.${t}`);
+          const v = pick?.one.getState(`mcloud.last_error.${t}`) ?? '';
           if (v) lastErrorByTask[t] = v;
         }
         return json(200, {
           lastTaskList: last,
           lastErrorByTask,
+          lastErrorAccount: pick?.id ?? '',
           recent: deps.store.recentRuns(20),
         });
       },

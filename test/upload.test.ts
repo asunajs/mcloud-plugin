@@ -17,14 +17,14 @@ import {
 import { deterministicFile } from '../src/mcloud/cloudUpload.ts';
 import { ownedFileIds } from '../src/mcloud/tasks/ownedFiles.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
 const NOW = '2026-10-14T01:00:00.000Z';
 
 function mkDeps(routes: Record<string, unknown>) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(SESSION_KEY, JSON.stringify({ cookie: '', jwt: 'J', savedAt: NOW }), NOW);
   const sent: BuiltRequest[] = [];

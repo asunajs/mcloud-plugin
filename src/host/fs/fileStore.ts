@@ -150,7 +150,7 @@ export function openFileStore(o: FileStoreOptions): Store {
     setState: (key, value, nowIso) => {
       ensure();
       void nowIso; // 时间戳不再落盘（面板/CLI 各自按真实时刻记日志；这里只存值）
-      // 注意：用户设置不在 state 里（见 `store/userConfigKeys.ts`）：只能经 `scoped()` 路由
+      // 注意：用户设置不在 state 里（见 `store/userConfigKeys.ts`）：只能经 `accountStore()/globalStore()` 路由
       // 落到 config.json。裸写 = 又造一个家 ⇒ 直接报错，别让它静默发生。
       assertNotConfigKey(key);
       withLock(dir, () => {

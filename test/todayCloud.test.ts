@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
 import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
@@ -24,7 +24,7 @@ const NOW_MS = Date.parse(NOW);
 type Replies = string | ((url: string) => string);
 
 function mkDeps(replies: Replies, status = 200) {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const sent: BuiltRequest[] = [];
   const transport = ((req: BuiltRequest) => {

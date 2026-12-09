@@ -44,7 +44,7 @@ import { clearError, recordError } from './base.ts';
 import type { TaskDeps, TaskOutcome } from './base.ts';
 import { loadSession } from '../../store/types.ts';
 import { LoginExpiredError, withTokenGate } from '../tokenGate.ts';
-import type { Store } from '../../store/types.ts';
+import type { AccountStore } from '../../store/scope.ts';
 import {
   JOURNALING_EVENTS,
   drawLine,
@@ -143,13 +143,13 @@ export interface DrawState {
  * 注意：顺序是**人给的在前**（界面上会把这一列先显示出来，所以不是暗箱）：
  * 那一份是**他确认过的**。
  */
-export function collectCodes(store: Pick<Store, 'getState'>, nowMs: number = Date.now()): string[] {
+export function collectCodes(store: AccountStore, nowMs: number = Date.now()): string[] {
   const human = loadLiveCodes(store)?.codes ?? [];
   const { pool } = loadFreshPool(store, nowMs);
   return planDrawCodes(pool, accountOf(store), human);
 }
 
-export function loadDrawState(store: Pick<Store, 'getState'>): DrawState | null {
+export function loadDrawState(store: AccountStore): DrawState | null {
   const raw = store.getState(STATE_DRAW);
   if (!raw) return null;
   try {
@@ -160,12 +160,12 @@ export function loadDrawState(store: Pick<Store, 'getState'>): DrawState | null 
   }
 }
 
-export function claimEnabled(_store: Pick<Store, 'getState'>): boolean {
+export function claimEnabled(_store: AccountStore): boolean {
   // 领取没有本地限制：有口令就领。保留函数只是兼容旧读数/路由。
   return true;
 }
 
-export function setClaimEnabled(_store: Store, _on: boolean, _nowIso: string): void {
+export function setClaimEnabled(_store: AccountStore, _on: boolean, _nowIso: string): void {
   // 旧的开关已废弃；保留空实现，避免旧面板调用报错。
 }
 

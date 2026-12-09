@@ -103,8 +103,8 @@ export interface Session {
 
 export const SESSION_KEY = 'mcloud.session';
 
-// 注意：会话**按账号分**，但这件事**不在这里做** —— 由 `store/scoped.ts` 的
-// `scoped()` 统一负责：它会把这个键自动落到当前账号的袋里。
+// 注意：会话**按账号分**，但这件事**不在这里做** —— 由 `store/scope.ts` 的
+// `accountStore()` 在构造时选定账号：键落到那个账号的袋里。
 //
 // 这里曾经有一份手工分键（`sessionKey(store)` = `mcloud.session.<账号 id>`）。
 // 那样做的问题是**每个调用点都得记得用它** —— 而"记得"是纪律，不是结构；

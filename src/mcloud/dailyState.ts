@@ -27,7 +27,7 @@ export const DAILY_DONE_KEY = 'mcloud.daily.done_date';
 /** 最近一次运行的**每一步结果**（见 `DailyRun`）的裸键。 */
 export const DAILY_LAST_KEY = 'mcloud.daily.last_run';
 
-// 注意：这两个键**按账号分** —— 但分法在 `store/scoped.ts`：`store` 本身就会把
+// 注意：这两个键**按账号分** —— 但分法在 `store/scope.ts`：构造出来的 account store 会把
 // 按账号的键落到当前账号的袋里。所以这里就是键名本身，不需要再包一层。
 // （曾经有 `dailyDoneKey(store)` 这种"拼账号 id"的助手，现在删掉了 ——
 // 留着会让"分账号"出现两个来源，而两个来源迟早不一致。）

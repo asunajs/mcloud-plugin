@@ -112,7 +112,8 @@ function pageAcct(page) {
     // 直播页是多选（一条任务跑哪些号）；探状态只要一个号，取第一个勾上的。
     const panel = $('live-acct-panel');
     const box = panel && panel.querySelector('input[data-pick]:checked:not(:disabled)');
-    return box ? String(box.dataset.pick) : '';
+    // `querySelector` 给的是 `Element`，`dataset` 挂在 `HTMLElement` 上 —— 取之前收窄。
+    return box && 'dataset' in box ? String(/** @type {HTMLElement} */ (box).dataset.pick) : '';
   }
   return '';
 }

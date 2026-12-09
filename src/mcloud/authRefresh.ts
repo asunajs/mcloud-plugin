@@ -36,9 +36,9 @@
 
 import { fromBase64, fromUtf8, toBase64, utf8 } from '../crypto/bytes.ts';
 import { callRawText } from './client.ts';
-import { STATE_AUTH, jwtUserDomainId, loadAuthRaw, loadJwt, startExchange } from './sessionExchange.ts';
-import { currentAccount, currentAccountDomain, loadAccounts, setAccountAuth } from './accounts.ts';
-import { scopedAccountOf } from '../store/scoped.ts';
+import { jwtUserDomainId, loadAuthRaw, loadJwt, startExchange } from './sessionExchange.ts';
+import { accountById, setAccountAuth } from './accounts.ts';
+import { accountIdOf } from '../store/scope.ts';
 import type { TaskDeps, TaskOutcome } from './tasks/base.ts';
 import type { BuiltRequest } from './h5.ts';
 
@@ -281,30 +281,17 @@ export function assertUsable(raw: string): { ok: true } | { ok: false; error: st
 export const STATE_LAST = 'mcloud.auth.refresh.last';
 
 /**
- * 这一枪刷**谁**。
- * 注意：两个字段都是必要的：`auth` 决定"拿哪串去刷"，`accountId` 决定"刷完写回哪一条"。
- * 只传一个（或者都不传、靠 `scoped()` 猜）会出两种错：
- * ① 刷的是**当前**账号、提示写的却是被点的那一条（刷错人）；
- * ② 新串写进账号袋/`STATE_AUTH`，而 `loadAuthRaw` 读的是 `Account.auth`
- * ⇒ 卡片上的天数**永远不变**（F-077 验证：「点了没变化啊」）。
+ * 续期一次。`force` 跳过判据（对应 mcloud CLI 的 `--force`）。
+ * 刷哪个账号由 `deps.store` 决定（构造时已绑定），这里不猜。
  */
-export interface RefreshTarget {
-  /** 要刷的那串凭据（不传 ⇒ 当前账号 / 单账号那格）。 */
-  auth?: string;
-  /** 刷完写回哪个账号（不传 ⇒ 当前账号）。 */
-  accountId?: string;
-}
-
-/** 续期一次。`force` 跳过判据（对应 mcloud CLI 的 `--force`）。 */
 export async function runAuthRefresh(
   deps: TaskDeps,
   force = false,
   leadDays = DEFAULT_LEAD_DAYS,
-  target: RefreshTarget = {},
 ): Promise<TaskOutcome & { raw?: string }> {
-  const raw = target.auth ?? loadAuthRaw(deps.store);
+  const raw = loadAuthRaw(deps.store);
   if (raw === '') {
-    return { ok: true, skipped: true, note: '还没有账号 —— 先加一个' };
+    return { ok: true, skipped: true, note: '这个账号还没有凭据 —— 先登录一次' };
   }
   const nowMs = Date.parse(deps.nowIso);
   const expireMs = credentialExpireMs(raw);
@@ -341,16 +328,13 @@ export async function runAuthRefresh(
   // "缺 userDomainId"，可它其实并不需要。验证：「刷新不需要这个 id，
   // 或者如果需要这个 id 的唯一源也不是 jwt」—— 两条都对。
   const jwt = loadJwt(deps.store);
-  // 账号身份优先取 scoped：多账号循环里 `currentAccount()` 读的是全局「当前账号」，
-  // 用它会把 B 的续期结果写进 A，A 的记录变成 B 的凭据。
-  const acctId = target.accountId ?? scopedAccountOf(deps.store);
-  const targetAccount = acctId === undefined ? undefined : loadAccounts(deps.store).find((a) => a.id === acctId);
-  const targetDomain = targetAccount?.userDomainId ?? null;
+  const acctId = accountIdOf(deps.store);
+  if (acctId === null) throw new Error('续期需要 accountStore —— 账号只能在构造时选定');
+  const targetAccount = accountById(deps.store, acctId);
   const domain =
-    targetDomain ??
-    (target.accountId === undefined ? currentAccountDomain(deps.store) : null) ??
-    (jwt ? jwtUserDomainId(jwt.jwt) : null) ??
-    '';
+    (targetAccount?.userDomainId ?? null)
+    ?? (jwt ? jwtUserDomainId(jwt.jwt) : null)
+    ?? '';
 
   const seg = parseAuthorization(raw)!;
   const req = refreshRequest(raw, domain, seg.platform);
@@ -364,15 +348,9 @@ export async function runAuthRefresh(
   const usable = assertUsable(applied.raw);
   if (!usable.ok) return { ok: false, note: `没存下来：${usable.error}` };
 
-  // 注意： 写回**账号记录**（`Account.auth`）—— `loadAuthRaw` 读的就是它。
-  // 原来只写 `STATE_AUTH`：那张卡读的是账号列表 ⇒ 提示说"续期成功"、
-  // 卡片上还是原来的天数，点几次都一样（F-077）。没有账号时才落到单账号那格。
-  const who =
-    target.accountId !== undefined
-      ? loadAccounts(deps.store).find((a) => a.id === target.accountId)
-      : targetAccount ?? currentAccount(deps.store);
+  // 写回**这个账号**的 `Account.auth` —— `loadAuthRaw` 读的就是它。
+  const who = accountById(deps.store, acctId);
   if (who !== undefined) setAccountAuth(deps.store, who.id, applied.raw, deps.nowIso);
-  else deps.store.setState(STATE_AUTH, applied.raw, deps.nowIso);
   deps.store.setState(STATE_LAST, JSON.stringify({
       at: deps.nowIso,
       expireSeconds: parsed.result.expireSeconds ?? null,

@@ -12,7 +12,7 @@ import { appendRun } from '../../mcloud/runLog.ts';
 import { labelOf, shortLabel } from '../../mcloud/taskAccounts.ts';
 import { blockersFor, setTaskBlockers, setTaskSummary } from '../../mcloud/taskReadiness.ts';
 import { lineLevel, lineText, onceHint, stepTally } from '../../mcloud/tasks/stepLog.ts';
-import { rawStoreOf, scoped } from '../../store/scoped.ts';
+
 import type { TaskPayload } from '../../ports/panel.ts';
 import type { DailyCtx } from './ctx.ts';
 import { TASK_SWITCH_BY_ID, parseTaskRunParams } from '../../mcloud/tasks/taskSwitches.ts';
@@ -89,7 +89,7 @@ export async function runDailyTask(ctx: DailyCtx, p: TaskPayload): Promise<void>
     );
     // 注意：这里**没有**整趟硬截止：插件不再自己叠时间限制。
     // 运行时长由面板的执行预算管（`budget_ms`），超了是面板的事，日志也看得见。
-    const runs = await forEachTaskAccount(store, '日常', p, transport, async (deps, acctId) => {
+    const runs = await forEachTaskAccount(ctx.hub, '日常', p, transport, async (deps, acctId) => {
       const who = labelOf(store, acctId);
       const tag = `[${shortLabel(who)}]`;
       // 账号头在**开跑前**打：多账号时一眼看出现在轮到谁。
@@ -170,6 +170,13 @@ export async function runDailyTask(ctx: DailyCtx, p: TaskPayload): Promise<void>
         ok: r.ok,
         note,
       });
+      // 每个号自己的「上次跑成什么样」—— 读数页按账号读它。
+      ctx.hub.account(one.acctId).setState(LAST_KEY, JSON.stringify({
+        at: nowIso,
+        ok: r.ok,
+        note: r.note,
+        steps: r.steps,
+      }), nowIso);
 
       // 同时进**运行记录**（留最近 N 次）。`LAST_KEY` 只有最后一次，
       // 覆盖掉之后"上次明明好的"这类问题就查不了了。
@@ -188,7 +195,7 @@ export async function runDailyTask(ctx: DailyCtx, p: TaskPayload): Promise<void>
         // 注意：标记落在**这一条自己的袋里**（`deps.store` 已经按账号路由过了）
         // 注意：标记必须落在**这一条自己的袋里** —— `deps.store` 已经按账号路由过了，
         // 但它在闭包里，所以这里现取一个"作用在指定账号上"的 store。
-        scoped(rawStoreOf(store), one.acctId).setState(DONE_KEY, today, nowIso);
+        ctx.hub.account(one.acctId).setState(DONE_KEY, today, nowIso);
       }
       // 日志照 `mcloud-sign`：账号头/步骤已经在 `runDaily` 里边跑边打，
       // 这里只补段尾结论。
@@ -224,13 +231,6 @@ export async function runDailyTask(ctx: DailyCtx, p: TaskPayload): Promise<void>
       results.length === 1
         ? results[0]!.result!.note
         : `${results.length} 个账号：${results.filter((x) => x.result!.ok).length} 成功 / ${results.filter((x) => !x.result!.ok).length} 失败`;
-    store.setState(LAST_KEY, JSON.stringify({
-        at: nowIso,
-        ok: okAll,
-        note: summary,
-        steps: results.flatMap((x) => x.result!.steps),
-      }), nowIso);
-
     // 面板卡片上的“这次跑成什么样”。账号可能在运行期间被删/停用，
     // 所以 blockers 也同时重算一次（不然卡片会一直停在旧的就绪状态）。
     setTaskBlockers('日常', blockersFor(store, '日常'));

@@ -1,8 +1,8 @@
 // 直播：按时间窗清池子 + 「谁验的」 + 界面读对袋。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memStore } from '../src/store/memory.ts';
-import { rawStoreOf, scoped } from '../src/store/scoped.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, accountStore } from '../src/store/scope.ts';
 import { saveAccounts } from '../src/mcloud/accounts.ts';
 import { saveTaskAccounts } from '../src/mcloud/taskAccounts.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
@@ -71,7 +71,7 @@ test('「谁验的」落进池子、能存能读', async () => {
 });
 
 test('界面读「上一轮领取」要读第一个任务账号的袋（不是当前查看的号）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   saveAccounts(
     store,
@@ -83,7 +83,7 @@ test('界面读「上一轮领取」要读第一个任务账号的袋（不是�
   );
   // 任务只勾了 a ⇒ 任务是往 a 的袋里写
   saveTaskAccounts(store, '直播', { all: false, ids: ['a'] }, NOW, 'auto');
-  scoped(rawStoreOf(store), 'a').setState(
+  accountStore(rawStoreOf(store), 'a').setState(
     STATE_DRAW,
     JSON.stringify({
       step: 'done',

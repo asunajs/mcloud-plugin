@@ -98,7 +98,7 @@ App 任务的 `asign-*.bin`，而任务拓展记的是另一个 fileId —— �
 | `mcloud.upload.state` | App 任务（历史数据也在这格，没动） |
 | `mcloud.upload.state.expansion` | 任务拓展（`STATE_UPLOAD_EXPANSION`） |
 
-`key` 本身是**账号袋里的键** ⇒ 账号那一维仍由 `scoped()` 管，这里只多出"任务"这一维。
+`key` 本身是**账号袋里的键** ⇒ 账号那一维仍由 `accountStore()` 管，这里只多出"任务"这一维。
 前缀 `mcloud.upload.state.` 在 `store/keys.ts` 里登记成 `account`。
 
 ## 八、证据在哪

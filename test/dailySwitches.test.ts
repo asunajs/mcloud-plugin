@@ -10,7 +10,8 @@ import { runDaily } from '../src/mcloud/dailyRun.ts';
 import { setTaskOn } from '../src/mcloud/tasks/taskSwitches.ts';
 import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { memStore } from '../src/store/memory.ts';
+import { memAccountStore } from '../src/store/memory.ts';
+import { rawStoreOf, storeHub } from '../src/store/scope.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
 
@@ -21,7 +22,7 @@ const NOW = '2026-11-25T00:00:00.000Z';
  * 而是让整趟快速走到尾，插件只关心"某一族发没发"。
  */
 function depsFor(off: string[]): { deps: TaskDeps; sent: BuiltRequest[] } {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -161,7 +162,7 @@ test('⚠ 调试日志打的是**账号名**，不是 id（id 可能是 `anon-�
   const { runDailyTask } = await import('../src/app/daily/run.ts');
   const { readRing } = await import('../src/mcloud/logRing.ts');
   const { upsertAccount } = await import('../src/mcloud/accounts.ts');
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(
     SESSION_KEY,
@@ -171,11 +172,13 @@ test('⚠ 调试日志打的是**账号名**，不是 id（id 可能是 `anon-�
   store.setState(STATE_JWT, JSON.stringify({ at: NOW, jwt: 'JWT', referer: '', fingerprint: 'f' }), NOW);
   // 一个"从凭据里认不出手机号"的号：id 退化成 `anon-…`，label 是人给的「移动」
   const made = upsertAccount(store, 'Basic cGM6dG9rZW4=', NOW, '移动');
+  const hub = storeHub(rawStoreOf(store));
   assert.match(made.account.id, /^anon-/, '这个夹具要的就是退化 id');
   const sent: BuiltRequest[] = [];
   await runDailyTask(
     {
-      store,
+      hub,
+      store: hub.global,
       transport: ((req: BuiltRequest) => {
         sent.push(req);
         return { status: 200, headers: {}, body: JSON.stringify({ code: 90001, msg: '未登录' }) };

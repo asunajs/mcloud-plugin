@@ -31,8 +31,8 @@ import {
   validCount,
 } from '../src/mcloud/koulingPool.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
-import { testDeps } from './helpers.ts';
-import { memStore } from '../src/store/memory.ts';
+import { setTestAuth, testDeps } from './helpers.ts';
+import { memAccountStore } from '../src/store/memory.ts';
 import { startMock } from '../mock/upstream.mjs';
 import type { Transport } from '../src/mcloud/client.ts';
 
@@ -54,7 +54,7 @@ function transportReturning(body: string, status = 200): { transport: Transport;
 }
 
 test('只读且**不需要凭据**：store 里没有会话也照样抓（第一条这样的任务）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema(); // 注意：故意**不**写 SESSION_KEY
   const { transport, sent } = transportReturning(bigPage('小红花口令：最新一期口令在此'));
 
@@ -74,7 +74,7 @@ test('只读且**不需要凭据**：store 里没有会话也照样抓（第一�
 });
 
 test('没读到口令**不算失败**，但要把两种可能都说出来', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { transport } = transportReturning(bigPage('今天的云盘真好看'));
 
@@ -86,7 +86,7 @@ test('没读到口令**不算失败**，但要把两种可能都说出来', asyn
 });
 
 test('页面小得可疑时给**标注为猜测**的提示（不是判据）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { transport } = transportReturning('<html><body>请开启 JavaScript</body></html>');
 
@@ -98,7 +98,7 @@ test('页面小得可疑时给**标注为猜测**的提示（不是判据）', a
 });
 
 test('网络失败：如实失败，且**不写读数**（免得界面上出现一份假读数）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const transport = (() => ({ error: '请求失败: http status: 403' })) as unknown as Transport;
 
@@ -109,7 +109,7 @@ test('网络失败：如实失败，且**不写读数**（免得界面上出现�
 });
 
 test('HTTP 非 200 也算失败，且把正文留在日志里', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { transport } = transportReturning('被挡了', 403);
   const out = await runLiveRoom({ store, transport, nowIso: NOW });
@@ -121,7 +121,7 @@ test('HTTP 非 200 也算失败，且把正文留在日志里', async () => {
 // 输入口（人给的口令）
 
 test('输入口：存进去能读回；解析失败时**什么都不写**（半截数据比没有更难查）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
 
   const bad = saveLiveCodes(store, '口令是什么', NOW);
@@ -144,12 +144,13 @@ async function callRoute(deps: Parameters<typeof mcloudRoutes>[0], method: strin
   const key = `${method} ${path}`;
   const entry = mcloudRoutes(deps).find((r) => `${r.method} ${r.path}` === key);
   assert.ok(entry, `没有这条路由：${key}`);
-  return await entry.handler({ method, path, query: '', headers: {}, body: body === undefined ? '' : JSON.stringify(body) });
+  return await entry.handler({ method, path, query: 'account=test', headers: {}, body: body === undefined ? '' : JSON.stringify(body) });
 }
 
 test('路由 GET /api/live：把读数、口令、以及"口令要人给"那句话都给界面', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   const deps = testDeps(store, { now: NOW });
 
   const r = await callRoute(deps, 'GET', '/plugins/mcloud/api/live');
@@ -162,7 +163,7 @@ test('路由 GET /api/live：把读数、口令、以及"口令要人给"那句�
 });
 
 test('路由 POST /api/live/codes：存 / 清空 / 拒绝提问', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const logged: string[] = [];
   const deps = testDeps(store, { now: NOW, log: (m) => logged.push(m) });
@@ -184,7 +185,7 @@ test('路由 POST /api/live/codes：存 / 清空 / 拒绝提问', async () => {
 });
 
 test('路由 POST /api/live/codes：贴纯文本 body 也能存（少一步转换）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const deps = testDeps(store, { now: NOW });
 
@@ -195,8 +196,9 @@ test('路由 POST /api/live/codes：贴纯文本 body 也能存（少一步转�
 });
 
 test('路由 GET /api/live：读数落库后能读回（界面卡片靠这个）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   const { transport } = transportReturning(bigPage('小红花口令：云盘AI高效复盘'));
   await runLiveRoom({ store, transport, nowIso: NOW });
 
@@ -208,7 +210,7 @@ test('路由 GET /api/live：读数落库后能读回（界面卡片靠这个）
 });
 
 test('读数与输入口是两个键 —— 抓主页不会把人给的口令冲掉', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   saveLiveCodes(store, '云盘AI高效复盘', NOW);
   const { transport } = transportReturning(bigPage('小红花口令：另一条'));
@@ -227,7 +229,7 @@ test('⚠ 小红书请求必须显式压掉 Accept-Encoding：宿主会自动补
 });
 
 test('主页地址可改：指到哪就抓哪（CI 靠这个口子不碰外站）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   assert.equal(loadLiveUrl(store), XIAOHONGSHU_KOULING_PROFILE_URL, '默认是发布方的主页');
 
@@ -244,8 +246,9 @@ test('主页地址可改：指到哪就抓哪（CI 靠这个口子不碰外站�
 });
 
 test('改口令主页**不会**把上游基址一起抹掉（配置项互相踩是最难查的一类错）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   const deps = testDeps(store, { now: NOW });
 
   await callRoute(deps, 'POST', '/plugins/mcloud/api/config', { baseUrl: 'http://127.0.0.1:19040' });
@@ -267,8 +270,9 @@ test('改口令主页**不会**把上游基址一起抹掉（配置项互相踩�
 });
 
 test('路由 GET /api/live：主页地址取的是**当前配置**，不是写死的常量', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   const deps = testDeps(store, { now: NOW });
 
   saveLiveUrl(store, 'http://127.0.0.1:19040/xhs/profile', NOW);
@@ -279,7 +283,7 @@ test('路由 GET /api/live：主页地址取的是**当前配置**，不是写�
 // 口令池（业务档）：两条口径 + 一处真 bug 的修复
 
 test('⚠ 两次抓主页之间至少隔 30 分钟（抓太勤会被风控挡成空壳，而那与"没发"长得一样）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { transport, sent } = transportReturning(bigPage('小红花口令：云盘AI高效复盘'));
 
@@ -301,7 +305,7 @@ test('⚠ 两次抓主页之间至少隔 30 分钟（抓太勤会被风控挡成
 });
 
 test('⚠ 够 2 条**有效** ⇒ 停止抓取（这一场只发那么几条，继续抓只会重复撞同一批）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { pool } = loadPoolFrom(store);
   note(pool, ['甲', '乙'], 'xiaohongshu', Date.parse(NOW));
@@ -317,7 +321,7 @@ test('⚠ 够 2 条**有效** ⇒ 停止抓取（这一场只发那么几条，�
 });
 
 test('抓到的口令**进池**（状态是"未知"：抓到了 ≠ 验过了）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { transport } = transportReturning(bigPage('小红花口令：云盘AI高效复盘'));
   await runLiveRoom({ store, transport, nowIso: NOW });
@@ -329,7 +333,7 @@ test('抓到的口令**进池**（状态是"未知"：抓到了 ≠ 验过了）
 });
 
 test('⚠ 人贴进来的一栏文本：**空白也算分隔符**（原先会被当成一条口令发上去）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
 
   // 这条是 mcloud 吃过的亏：「用户已经填了两条，怎么只领了一条还说口令错」
@@ -351,8 +355,9 @@ test('⚠ 人贴进来的一栏文本：**空白也算分隔符**（原先会被
 });
 
 test('路由 GET /api/live：带上池快照（界面要能看见"够没够两条""还要等多久"）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, 'Basic bW9iaWxlOjEzODAwMDEzODAwOnRva2Vu', NOW);
   const deps = testDeps(store, { now: NOW });
 
   const d = JSON.parse((await callRoute(deps, 'GET', '/plugins/mcloud/api/live')).body) as {
@@ -379,7 +384,7 @@ test('③ 线上层：mock 上的"主页"真发一次，解析出的就是夹具
     assert.equal(resp.status, 200);
     assert.match(resp.headers.get('content-type') ?? '', /text\/html/);
 
-    const store = memStore();
+    const store = memAccountStore('test');
     store.ensureSchema();
     saveLiveUrl(store, url, NOW);
 
