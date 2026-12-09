@@ -159,3 +159,12 @@ test('⚠ 失败句子里没有坏消息词时，靠文本猜会漏判 —— �
   pkLine(st2 as never, 'c', 'success');
   assert.deepEqual(st2.lineLevels, ['fail', '', 'success'], '没给级别的要占位');
 });
+
+test('⚠「门没问出来」要判成错误，不是正常收尾', async () => {
+  // 门问不出"现在谁在播"，后面就抓不到任何有效口令 —— 那是环境/上游问题，
+  // 不是"今天没播"这种正常收尾。判成 other 会被涂成白字，而它最该被看见。
+  assert.equal(idleReason('门没问出来：② 换门户票：{}'), 'none');
+  assert.notEqual(idleReason('门没问出来：超时'), 'other');
+  // 对照：「今天没播」仍是正常收尾，不能被这条吃掉
+  assert.equal(idleReason('没在播 —— 不听，也不看小红书'), 'other');
+});
