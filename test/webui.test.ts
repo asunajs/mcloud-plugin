@@ -1404,9 +1404,11 @@ test('⚠ 直播收口令读**第一个账号的袋**，不能读模块级 store
   const body = live.slice(start, end);
   // 模块级 store 是 default 袋；直播读数/池子写在 159 的袋里。
   // 读错袋的实拍：159 的读数 active=true，日志却报「2 间福建移动」然后跳过。
-  assert.ok(/readGateReading\(deps\.store\)/.test(body), '门读数必须从 deps.store 读');
+  // 必须带 `nowIso`：过期的读数（跨天）要当没有，否则昨天的 active=true
+  // 会让"今天没播"被判成"开播了"。
+  assert.ok(/readGateReading\(deps\.store, deps\.nowIso\)/.test(body), '门读数要从 deps.store 读，并判过期');
   assert.ok(/loadPoolFrom\(deps\.store\)/.test(body), '池子必须从 deps.store 读');
-  assert.ok(!/readGateReading\(store\)/.test(body), '不许再读模块级 store');
+  assert.ok(!/readGateReading\(store[,)]/.test(body), '不许再读模块级 store');
   assert.ok(!/loadPoolFrom\(store\)/.test(body), '不许再读模块级 store');
 });
 
@@ -1458,12 +1460,21 @@ test('⚠ 先验开播再决定要不要听（参考 mcloud `live_room.rs:1603`�
   assert.ok(!/'\*\/5 \* \* \* \*'/.test(live), '每 5 分钟太频繁');
 });
 
-test('⚠ 门失败 ≠ 今天没直播（参考 mcloud-sign `hasActiveLiveRoom`：警告一句、继续试）', async () => {
+test('⚠ 门问不出来就**到此为止**：不去小红书、不听弹幕', async () => {
+  // 以前是"警告一句、继续试"（照参考实现 `hasActiveLiveRoom`，怕偶发失败丢掉整场）。
+  // 代价：门都问不出来时，后面照样打小红书、照样听弹幕 —— 一串注定拿不到东西的请求，
+  // 而真正的原因（门为什么失败）被埋在后面那堆噪声里。
+  // 判据：没有"现在在播"这个前提，抓到的东西一定无效。
   const live = liveSource();
   assert.ok(/if \(!gateOut\.ok\) \{/.test(live), '门失败要单独一条路');
-  assert.ok(/（继续试一次）/.test(live), '一天两次机会，偶发失败别丢掉整场');
-  assert.ok(live.indexOf('if (!gateOut.ok) {') < live.indexOf('if (gate === null || gate.active !== true)'),
-    '先判门失败，再判没开播');
+  assert.ok(/return done\(false, `门没问出来/.test(live), '门失败要当场收尾');
+  assert.ok(!/（继续试一次）/.test(live), '不再"继续试"');
+  // 门失败那一支必须在小红书之前返回
+  const gateFail = live.indexOf('if (!gateOut.ok) {');
+  const xhs = live.indexOf("'小红书：开始看口令发布方主页'");
+  assert.ok(gateFail > 0 && xhs > gateFail, '门失败要排在小红书之前');
+  const tail = live.slice(gateFail, gateFail + 400);
+  assert.ok(/return done\(/.test(tail), '门失败那一支要直接 return，不能落下去');
 });
 
 

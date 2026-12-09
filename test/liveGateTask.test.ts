@@ -14,6 +14,7 @@
 // 两个页签里的同一间房）。
 
 import { test } from 'node:test';
+import { memAccountStore } from '../src/store/memory.ts';
 import assert from 'node:assert/strict';
 
 import {
@@ -26,7 +27,6 @@ import {
   runLiveGate,
   saveGateBase,
 } from '../src/mcloud/tasks/liveGateTask.ts';
-import { STATE_AUTH } from '../src/mcloud/sessionExchange.ts';
 import {
   POOL_KEY,
   codeState,
@@ -40,8 +40,7 @@ import {
   validCount,
 } from '../src/mcloud/koulingPool.ts';
 import { mcloudRoutes } from '../src/mcloud/routes.ts';
-import { testDeps } from './helpers.ts';
-import { memStore } from '../src/store/memory.ts';
+import { testDeps, setTestAuth } from './helpers.ts';
 import { KOULING_ANCHOR } from '../src/mcloud/koulingPool.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 
@@ -104,12 +103,12 @@ function fakeUpstream(
   return { transport, sent };
 }
 
-function deps(store: ReturnType<typeof memStore>, transport: Transport) {
+function deps(store: ReturnType<typeof memAccountStore>, transport: Transport) {
   return { store, transport, nowIso: NOW };
 }
 
 /** 把两步都推完（一次调用一步 —— 这是纪律，测试里也照做）。 */
-async function runRound(store: ReturnType<typeof memStore>, transport: Transport) {
+async function runRound(store: ReturnType<typeof memAccountStore>, transport: Transport) {
   const a = await runLiveGate(deps(store, transport));
   const b = await runLiveGate(deps(store, transport));
   return { a, b };
@@ -118,7 +117,7 @@ async function runRound(store: ReturnType<typeof memStore>, transport: Transport
 // handshake 步
 
 test('没有原生凭据 ⇒ 如实失败，并且**一发请求都不发**（别拿空 Authorization 去撞上游）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   const { transport, sent } = fakeUpstream();
 
@@ -129,9 +128,9 @@ test('没有原生凭据 ⇒ 如实失败，并且**一发请求都不发**（�
 });
 
 test('handshake：两发同一次调用，顺序是 ①换 SSO → ②换 JWT，且 SSO 是**①回来的那个**', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport, sent } = fakeUpstream();
 
   const out = await runLiveGate(deps(store, transport));
@@ -151,9 +150,9 @@ test('handshake：两发同一次调用，顺序是 ①换 SSO → ②换 JWT，
 });
 
 test('handshake：① `success !== true` ⇒ 失败，**不发第二发**（别拿没换到的票去换 JWT）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport, sent } = fakeUpstream({ ssoFails: true });
 
   const out = await runLiveGate(deps(store, transport));
@@ -165,9 +164,9 @@ test('handshake：① `success !== true` ⇒ 失败，**不发第二发**（别�
 });
 
 test('handshake：② 的 rtnCode 不是 "0" ⇒ 失败并带上游原话', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream({ cmpassCode: '1001' });
 
   const out = await runLiveGate(deps(store, transport));
@@ -180,9 +179,9 @@ test('handshake：② 的 rtnCode 不是 "0" ⇒ 失败并带上游原话', asyn
 // rooms 步
 
 test('rooms：两个页签各一发（127 先、129 后），都带 JWT，且**合并去重**', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport, sent } = fakeUpstream();
 
   await runLiveGate(deps(store, transport)); // handshake
@@ -203,9 +202,9 @@ test('rooms：两个页签各一发（127 先、129 后），都带 JWT，且**�
 });
 
 test('rooms：门开着 = 有「中国移动云盘」在播；`liveCount` 把两种"没有"分开', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
   await runRound(store, transport);
 
@@ -217,9 +216,9 @@ test('rooms：门开着 = 有「中国移动云盘」在播；`liveCount` 把两
 });
 
 test('rooms：结果落**池**（日程 + 门 + 场次），「下一场」当场可读', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
   await runRound(store, transport);
 
@@ -237,9 +236,9 @@ test('rooms：结果落**池**（日程 + 门 + 场次），「下一场」当�
 });
 
 test('rooms：**JWT 用完就抹**，而且读数里没有它（凭据不许进界面那条路）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
   await runRound(store, transport);
 
@@ -256,9 +255,9 @@ test('rooms：**JWT 用完就抹**，而且读数里没有它（凭据不许进�
 });
 
 test('rooms：③ 失败 ⇒ **丢掉 JWT** 退回第一步（留坏票会让"票坏了"表现成"门一直关着"）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream({ failTab: '129' });
 
   await runLiveGate(deps(store, transport)); // handshake
@@ -276,7 +275,7 @@ test('rooms：③ 失败 ⇒ **丢掉 JWT** 退回第一步（留坏票会让"�
 });
 
 test('rooms：盘上没有 JWT（被手清过）⇒ 退回第一步，**不发请求**', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
   store.setState(STATE_GATE, JSON.stringify({ step: 'rooms', startedAt: NOW }), NOW);
   const { transport, sent } = fakeUpstream();
@@ -288,9 +287,9 @@ test('rooms：盘上没有 JWT（被手清过）⇒ 退回第一步，**不发�
 });
 
 test('一轮 done 之后再触发 = **新的一轮**（直播会开始，门要反复看）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport, sent } = fakeUpstream();
 
   await runRound(store, transport);
@@ -306,9 +305,9 @@ test('一轮 done 之后再触发 = **新的一轮**（直播会开始，门要�
 // base 口子（CI 不碰外站）────────────────────────────────────────────
 
 test('base 口子：一个值同时替换**两台主机**（user-njs 与 v.cmcc-cs.cn）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   saveGateBase(store, 'http://127.0.0.1:19000/', NOW);
   assert.equal(loadGateBase(store), 'http://127.0.0.1:19000', '存的时候去掉尾斜杠');
 
@@ -327,14 +326,14 @@ async function callRoute(
   body?: unknown,
 ) {
   const entry = mcloudRoutes(d).find((r) => `${r.method} ${r.path}` === `${method} ${path}`)!;
-  const req = { method, path, body: body === undefined ? undefined : JSON.stringify(body) };
+  const req = { method, path, query: 'account=test', body: body === undefined ? undefined : JSON.stringify(body) };
   return await entry.handler(req as never);
 }
 
 test('路由 POST /api/live/gate/step：一步一发（两步推完），读数跟着回来', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
   const logged: string[] = [];
   const d = testDeps(store, { transport, now: NOW, log: (m) => logged.push(m) });
@@ -364,9 +363,9 @@ test('路由 POST /api/live/gate/step：一步一发（两步推完），读数�
 });
 
 test('路由 GET /api/live：带上门的读数（界面那一行）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
   const d = testDeps(store, { transport, now: NOW });
   await runRound(store, transport);
@@ -379,8 +378,9 @@ test('路由 GET /api/live：带上门的读数（界面那一行）', async () 
 });
 
 test('路由 POST /api/config：`gateBase` 与 `baseUrl` **互不影响**（只改传了的那个）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
+  setTestAuth(store, AUTH, NOW);
   const d = testDeps(store, { now: NOW });
 
   await callRoute(d, 'POST', '/plugins/mcloud/api/config', { baseUrl: 'http://127.0.0.1:19000' });
@@ -400,9 +400,9 @@ test('路由 POST /api/config：`gateBase` 与 `baseUrl` **互不影响**（只�
 });
 
 test('池里的口令状态**不受门影响**（门只写日程与门开没开）', async () => {
-  const store = memStore();
+  const store = memAccountStore('test');
   store.ensureSchema();
-  store.setState(STATE_AUTH, AUTH, NOW);
+  setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
   // 先往池里放一条"抓到的口令" —— 注意：用池**自己的**构造器播种，
   // 别手写那份 JSON：字段名一改，手写的夹具会**静默**变成一份空池（插件自身就已知问题）
@@ -415,4 +415,28 @@ test('池里的口令状态**不受门影响**（门只写日程与门开没开�
   const { pool } = loadPoolFrom(store);
   assert.equal(codeState(pool, '云盘AI高效复盘'), 'unknown', '门不改口令状态（唯一的验证途径是拿去领）');
   assert.equal(validCount(pool), 0);
+});
+
+test('⚠ 门读数**跨天就作废**：昨天 active=true 不能当今天开播', async () => {
+  // 现场：`gate.reading` 停在 12-08 的 active=true，12-09 那趟门在第 ② 步失败
+  // （没有新读数），判据却拿旧那条当"开播了"，照着不存在的场次去听、去领。
+  const store = memAccountStore('test');
+  const old = {
+    at: '2026-12-08T08:12:51.987Z',
+    active: true,
+    liveCount: 3,
+    rooms: [],
+    note: '',
+    target: '中国移动云盘',
+  };
+  store.setState('mcloud.live.gate.reading', JSON.stringify(old), '2026-12-08T08:12:51.987Z');
+
+  // 不给 nowIso：原样返回（界面/调试要能看"上次读到什么"）
+  assert.ok(readGateReading(store), '不传 nowIso 时照旧返回');
+
+  // 同一天：仍然有效
+  assert.ok(readGateReading(store, '2026-12-08T15:30:00.000Z'), '同一天内还算数');
+
+  // 跨天：作废
+  assert.equal(readGateReading(store, '2026-12-09T15:30:00.000Z'), null, '跨天必须作废');
 });

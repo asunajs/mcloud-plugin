@@ -75,7 +75,7 @@ import {
 } from '../liveGate.ts';
 import type { LiveRoom } from '../liveGate.ts';
 import { parseSsoToken } from '../h5session.ts';
-import { STATE_AUTH, loadAuthRaw } from '../sessionExchange.ts';
+import { loadAuthRaw } from '../sessionExchange.ts';
 import { KOULING_ANCHOR, loadPoolFrom, noteProbe, normalize, poolSummary, savePoolTo } from '../koulingPool.ts';
 import type { PoolSummary, ProbeRoom } from '../koulingPool.ts';
 import type { Store } from '../../store/types.ts';
@@ -141,8 +141,41 @@ export function loadGateState(store: Pick<Store, 'getState'>): GateState | null 
   return parseJson<GateState>(store.getState(STATE_GATE));
 }
 
-export function readGateReading(store: Pick<Store, 'getState'>): GateReading | null {
-  return parseJson<GateReading>(store.getState(STATE_READING));
+/**
+ * 上一次的门读数，**过期的当没有**。
+ *
+ * # 为什么要过期
+ *
+ * 读数是「那一刻谁在播」的快照，用途只有一个：回答"现在值不值得去听"。
+ * 而直播每天开、每天关 —— 昨天的 `active: true` 今天原样读出来，就会把
+ * 「今天没播」判成「开播了」，然后照着一条不存在的场次去听弹幕、去领口令。
+ *
+ * 现场：`gate.reading` 停在 12-08 的 `active: true`，12-09 那趟门在第 ② 步
+ * 失败（没有新读数），判据却拿旧的那条当"开播了"。
+ *
+ * 所以按**跨天即失效**：本地日期一变就当没读过。不用"N 小时"是因为任务
+ * 一天只跑两次（10:30 / 15:30），小时级的窗口会让 10:30 的读数在 15:30
+ * 还"有效"，而中间那场早散了。
+ *
+ * @param nowIso 当前时刻（`deps.nowIso`）。给了才判过期；不给就原样返回
+ *   （给"只是想看看上次读到什么"的界面/调试用）。
+ */
+export function readGateReading(
+  store: Pick<Store, 'getState'>,
+  nowIso?: string,
+): GateReading | null {
+  const r = parseJson<GateReading>(store.getState(STATE_READING));
+  if (r === null || nowIso === undefined) return r;
+  if (!sameLocalDay(r.at, nowIso)) return null;
+  return r;
+}
+
+/** 两个 ISO 时刻是不是**本地同一天**。解析不出来就当不同天（宁可重探一次）。 */
+function sameLocalDay(a: string, b: string): boolean {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return false;
+  return new Date(ta).toLocaleDateString('sv') === new Date(tb).toLocaleDateString('sv');
 }
 
 /**

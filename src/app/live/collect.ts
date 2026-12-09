@@ -146,14 +146,24 @@ export async function collectOnce(
   // 模块级是 `default` 袋，直播检查/池子都写在第一个账号的袋里；读错袋
   // 就会拿旧读数说「没有一间是目标」—— 2026-10-20 实拍：159 的读数已经
   // active=true，日志却还在报 2 间福建移动。
-  const gate = readGateReading(deps.store);
+  // 传 `nowIso`：过期的读数（跨天）当没有 —— 否则昨天的 `active: true`
+  // 会让"今天没播"被判成"开播了"，然后照一条不存在的场次去听、去领。
+  const gate = readGateReading(deps.store, deps.nowIso);
   const liveCount = gate === null ? 0 : gate.liveCount;
 
-  // 注意：**门自己失败 ≠ 今天没直播**（"插件凭据坏了"与"今天没开播"是两件事）。
-  // 参考实现这一支的做法是"警告一句、继续试"（`hasActiveLiveRoom`：验证失败返回 true，
-  // 避免因临时故障漏掉口令）。一天只有两次机会，为一次偶发失败丢掉整场不值。
+  // 门自己失败 ⇒ **这一趟到此为止**。
+  //
+  // 以前这里是"警告一句、继续试"（照参考实现 `hasActiveLiveRoom` 的写法：
+  // 验证失败返回 true，怕因临时故障漏掉口令）。代价是：门都问不出来的时候，
+  // 后面照样去打小红书、照样去听弹幕，日志上是一串注定拿不到东西的请求，
+  // 而真正的原因（门为什么失败）被埋在后面那堆噪声里。
+  //
+  // 判据只有一条：**没有"现在在播"这个前提，就不该去听**。抓到的口令一定无效
+  // （口令当场才有效），小红书也只是一次无谓的抓取。门失败要**说出来**，
+  // 不是拿下游的一堆空跑盖住它。
   if (!gateOut.ok) {
-    steps.push({ name: '有没有开播', ok: false, note: `${gateOut.note}（继续试一次）`, idle: false });
+    steps.push({ name: '有没有开播', ok: false, note: gateOut.note, idle: false });
+    return done(false, `门没问出来：${gateOut.note}`, true);
   } else if (gate === null || gate.active !== true) {
     steps.push({
       name: '有没有开播',

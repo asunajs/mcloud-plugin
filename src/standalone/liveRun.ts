@@ -98,7 +98,8 @@ async function collectOnce(
   const gateOut = await drain(runLiveGate, deps, {
     label: '有没有开播',
   });
-  const gate = readGateReading(deps.store);
+  // 过期的读数（跨天）当没有 —— 同 `app/live/collect.ts` 那条判据。
+  const gate = readGateReading(deps.store, deps.nowIso);
   const liveCount = gate === null ? 0 : gate.liveCount;
   if (!gateOut.ok) {
     steps.push({ name: '有没有开播', ok: false, note: `${gateOut.note}（继续试一次）`, idle: false });
