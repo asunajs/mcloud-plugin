@@ -66,7 +66,7 @@ import {
 } from '../exchangeTiming.ts';
 import type { Wait } from '../exchangeTiming.ts';
 import type { Store } from '../../store/types.ts';
-import { depsNowMs, hostBase } from './base.ts';
+import { depsNowMs, hostBase, waitMs } from './base.ts';
 import { callRawText } from '../client.ts';
 import { REFERER_SIGN_IN, SHOW_LOADING, buildH5Request, MCLOUD_HOST } from '../h5.ts';
 import { sessionHeaders } from './base.ts';
@@ -264,10 +264,9 @@ async function spinUntil(targetMs: number, deps: TaskDeps): Promise<number> {
     }
     // 一次最多睡 200ms：既不会把事件循环占住，也能及时响应时钟推进
     // （注入的假时钟要靠调用方推进，睡太久会让它多等很多轮）。
-    const left = Math.min(200, Math.max(1, targetMs - now));
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, left);
-    });
+    // 走 `waitMs`：它已经处理了「真时钟睡 / 假时钟推进」两种情形，
+    // 也把引擎计时器隔在领域层之外（R3：面板引擎里没有它）。
+    await waitMs(deps, Math.min(200, Math.max(1, targetMs - now)));
   }
 }
 

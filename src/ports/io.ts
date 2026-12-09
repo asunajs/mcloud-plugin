@@ -76,6 +76,11 @@ export interface Io {
   wsSend(id: number, text: string): Promise<true>;
   wsRecv(id: number, timeout_ms?: number): Promise<WsFrame>;
   wsClose(id: number): Promise<true>;
+  /**
+   * 睡一会儿。**领域层不许直接用引擎计时器**（R3：面板引擎里没有它），
+   * 所以计时这件事也走端口：面板侧接宿主的 `sleep`，Node 侧接自己的计时器。
+   */
+  sleep(ms: number): Promise<void>;
 }
 
 let installed: Io | null = null;

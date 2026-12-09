@@ -23,6 +23,7 @@ import type { SignInEnvelope } from '../envelope.ts';
  * 它描述的是宿主返回的形状，插件这边不自己另立一份（两处定义必然漂移）。
  */
 import type { WsFrame } from '../../ports/ws.ts';
+import { io } from '../../ports/io.ts';
 import { CLIENT_QUERY, EP_METHOD, REFERER_SIGN_IN, SHOW_LOADING, buildH5Request, resolveUrl } from '../h5.ts';
 import type { EndpointName } from '../h5.ts';
 import { SESSION_KEY, loadSession, saveSession } from '../../store/types.ts';
@@ -82,6 +83,12 @@ export interface TaskDeps {
    * 注入的理由同上：测试里换成"把假时钟往前推"。
   */
   spin?: (() => void) | undefined;
+  /**
+   * 睡一会儿（**异步**）。领域层不许直接用引擎的计时器（R3：面板引擎里没有它），
+   * 所以由组合根注入：面板侧接宿主的 `sleep`，Node 侧接自己的计时器。
+   * 没注入时退回推进时钟（见 `waitMs`）。
+   */
+  sleep?: ((ms: number) => Promise<void>) | undefined;
   /** 动作做完到复查上游之间等多久（毫秒）。默认 5 秒；测试传 0。 */
   settleMs?: number | undefined;
   /**
@@ -119,6 +126,23 @@ export interface TaskDeps {
   immediate?: boolean | undefined;
 }
 
+/**
+ * 睡一会儿（领域层唯一入口）。
+ *
+ * 走 `io().sleep`：那是**端口**，面板侧接宿主的 `sleep`、Node 侧接自己的计时器。
+ * 领域层不直接碰引擎计时器（R3：面板引擎里没有它）。
+ * 端口还没装（纯函数单测之类）时退化成"推进时钟"：等待变瞬时，而不是炸掉。
+ */
+async function hostSleep(ms: number): Promise<void> {
+  let impl: { sleep(ms: number): Promise<void> } | undefined;
+  try {
+    impl = io();
+  } catch {
+    impl = undefined; // 端口没装：不睡
+  }
+  if (impl !== undefined) await impl.sleep(ms);
+}
+
 /** 默认的任务间随机间隔（毫秒）。**至少 500ms，最多 2000ms**。 */
 export const DEFAULT_GAP_MS: readonly [number, number] = [500, 2000];
 
@@ -153,8 +177,8 @@ export function depsNowMs(deps: TaskDeps): number {
  * # 为什么不是忙等
  *
  * 早先这里（以及调用它的 `spin`）是 `while (Date.now() - t0 < 2) {}` 自旋，理由是
- * 「面板是同步沙箱，没有 setTimeout」—— 那适用于 llrt。现在插件跑 node/bun，
- * `setTimeout` 一直都有，而自旋会**占满事件循环**：host 的日志 flush 定时器停摆，
+ * 「面板是同步沙箱，没有计时器」—— 那适用于 llrt。现在插件跑 node/bun，
+ * 引擎的计时器一直都有，而自旋会**占满事件循环**：host 的日志 flush 定时器停摆，
  * 等待期间一条日志都发不出去，长任务看起来像卡死（2026-12-07 实测 9 秒自旋，
  * 400ms 的 flush 零次触发）。
  *
@@ -193,9 +217,13 @@ export async function waitMs(deps: TaskDeps, ms: number): Promise<void> {
       }
       continue;
     }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, Math.min(20, Math.max(1, end - depsNowMs(deps))));
-    });
+    const left = Math.min(20, Math.max(1, end - depsNowMs(deps)));
+    // 没注入 `sleep` ⇒ 退回**推进时钟**（`spin`）。
+    // 不在这里直接调引擎计时器：领域层碰它就是 R3 违规（面板引擎里没有它），
+    // 而"这一层不睡"比"这一层偷偷睡"更容易发现 —— 组合根漏注入时，
+    // 表现是等待变成瞬时返回，而不是某个引擎上炸掉。
+    if (deps.sleep !== undefined) await deps.sleep(left);
+    else await hostSleep(left);
   }
 }
 

@@ -106,6 +106,11 @@ export const panelIo: Io = {
   async wsClose(id) {
     return (await host.ws_close(id)) as true;
   },
+  // 宿主本来就提供 `sleep`（面板的 host 核心那个）。领域层碰不到它，
+  // 只能经这个端口取 —— 见 `ports/io.ts` 的说明。
+  async sleep(ms) {
+    await host.sleep(ms);
+  },
 };
 
 // 路由：面板只给「一个插件的兜底 handler」，路径分派在插件侧
