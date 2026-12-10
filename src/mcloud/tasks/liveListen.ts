@@ -177,6 +177,9 @@ export type ListenDeps = TaskDeps & {
   host: HostWs;
   /** 每读到一条弹幕就回调一次（界面日志用；测试不传）。 */
   onDanmaku?: (text: string) => void;
+  /** 有口令进池时回调一次（界面日志用；测试不传）。与 `onDanmaku` 分开：
+   *  那条只传弹幕原文，别把"进池"这种结论混进去。 */
+  onPoolNote?: (text: string) => void;
 };
 
 export interface ListenState {
@@ -981,9 +984,16 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
     // 注意：来源写 `danmaku` —— 池里这一档早就留好了（`xiaohongshu` 是另一档），
     // 它让"这条口令是从弹幕里听来的"与"从小红书主页抓来的"在池里分得开。
     const { pool } = loadFreshPool(deps.store, Date.now());
+    const before = pool.codes.length;
     note(pool, found, 'danmaku', Date.now());
     savePoolTo(deps.store, pool, deps.nowIso);
     for (const code of found) if (!st.codes.includes(code)) st.codes.push(code);
+    // 进池要说一声：界面上的口令池只在 `load()` 里重画，任务跑的那几十秒里
+    // 不会重新拉读数 —— 只听得到「弹幕：小红花口令 X」，看不出它到底进没进池。
+    // 注意：**不能借 `onDanmaku`**：那个回调的契约是"弹幕原文"，调用方拿它当
+    // 界面日志的正文（测试也按这个断言）。这里走单独的一格。
+    const added = pool.codes.length - before;
+    if (added > 0) deps.onPoolNote?.(`口令进池：${found.join('、')}（池里现在 ${pool.codes.length} 条）`);
   }
 
   // 心跳：**每一拍都要看一眼**它到点没（15 秒一拍，而插件的调用间隔是 10 秒）

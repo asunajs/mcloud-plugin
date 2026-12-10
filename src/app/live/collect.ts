@@ -57,6 +57,8 @@ function listenDeps(ctx: LiveCtx, deps: TaskDeps): ListenDeps {
     // 照 mcloud-sign：`[WS] 弹幕: ...` 只放 debug —— 用户能看到听到了什么，
     // 又不至于把正常日志刷成 info。
     onDanmaku: (text) => logBoth(ctx.store, 'debug', `弹幕：${text}`, new Date().toISOString()),
+    // 进池是一条**结论**（比弹幕原文有用）：用 info，让它在日志里看得见。
+    onPoolNote: (text) => logBoth(ctx.store, 'info', text, new Date().toISOString()),
   };
 }
 
@@ -250,6 +252,14 @@ export async function collectOnce(
   let listenStop = '';
   /** 本次运行已经拿去验过的口令（同一个口令不重复验：重复领只会回 200112）。 */
   const verified = new Set<string>();
+  /**
+   * 正在后台验证的口令。**验证与听弹幕并行**：验一条要十几秒（读余额→埋点→
+   * 进房→口令→复活花→回读），串着等就是十几秒不收弹幕 —— 而那正是口令
+   * 一条接一条发的时候，串行等于主动丢帧。
+   *
+   * 这里只记"谁在跑"，收尾时统一等；验出结论就写进池（`verifyCode` 自己写）。
+   */
+  const pending: Array<Promise<void>> = [];
   // **新的一趟，从头听**：清掉上一次留下的进度。
   //
   // 进度只活在进程内存里（见 `liveListen.loadListenState` 那段说明），但同一进程
@@ -303,26 +313,44 @@ export async function collectOnce(
     );
     if (fresh !== undefined) {
       verified.add(fresh.value);
-      logBoth(store, 'start', `听到口令「${fresh.value}」—— 立刻去验证（不等窗口）`, deps.nowIso);
-      // 和小红书那条同一个函数（口径：听到的与主页给的**一样对待**）。
-      const v = await verifyCode(deps, liveAccounts, fresh.value);
-      noteClaimed(claimed, v, fresh.value);
-      const by = v.by === '' ? '' : `（${labelOf(store, v.by)} 验的）`;
-      const say = v.state === 'valid' ? '有效' : v.state === 'invalid' ? '无效' : '没结论';
-      logBoth(
-        store,
-        v.state === 'invalid' ? 'warn' : v.state === 'valid' ? 'success' : 'info',
-        `验证「${fresh.value}」：${say}${by} —— ${v.note}`,
-        deps.nowIso,
-      );
-      // 追踪环里记**脱敏**的：口令原文会留在池里（那是业务数据），
-      // 环是"上一趟走到哪"的快照，没必要再存一份明文。
-      traceStep(
-        deps.store,
-        new Date().toISOString(),
-        'collect/verify',
-        maskCode(fresh.value) + ' → ' + say + by,
-        { ok: v.state === 'valid' },
+      logBoth(store, 'start', `听到口令「${fresh.value}」—— 后台去验证，继续听`, deps.nowIso);
+      // **不 await**：验证那十几秒里监听要接着跑（口令往往一条接一条发）。
+      // 结论由 `verifyCode` 自己写回池子，这里只负责把日志说清楚。
+      const code = fresh.value;
+      pending.push(
+        (async () => {
+          try {
+            // 和小红书那条同一个函数（口径：听到的与主页给的**一样对待**）。
+            const v = await verifyCode(deps, liveAccounts, code);
+            noteClaimed(claimed, v, code);
+            const by = v.by === '' ? '' : `（${labelOf(store, v.by)} 验的）`;
+            const say = v.state === 'valid' ? '有效' : v.state === 'invalid' ? '无效' : '没结论';
+            logBoth(
+              store,
+              v.state === 'invalid' ? 'warn' : v.state === 'valid' ? 'success' : 'info',
+              `验证「${code}」：${say}${by} —— ${v.note}`,
+              deps.nowIso,
+            );
+            // 追踪环里记**脱敏**的：口令原文会留在池里（那是业务数据），
+            // 环是"上一趟走到哪"的快照，没必要再存一份明文。
+            traceStep(
+              deps.store,
+              new Date().toISOString(),
+              'collect/verify',
+              maskCode(code) + ' → ' + say + by,
+              { ok: v.state === 'valid' },
+            );
+          } catch (e) {
+            // 一条验失败不该把整趟拖垮：它没验成，池里那条还是 unknown，
+            // 收尾时按"待验证"如实说。
+            logBoth(
+              store,
+              'warn',
+              `验证「${code}」没跑完：${e instanceof Error ? e.message : String(e)}`,
+              deps.nowIso,
+            );
+          }
+        })(),
       );
       // 注意：这里**不 break**：继续听，直到"够 2 条有效"或听满窗口。
       continue;
@@ -345,6 +373,12 @@ export async function collectOnce(
       note: listenStop !== '' ? `${listenStop}（听了 ${frames} 拍）` : listenNote || `听了 ${frames} 轮`,
       idle: false,
     });
+  }
+  // 收尾前把后台那几条验证等完 —— 不等的话，"池里有几条有效的"会读到半截：
+  // 验证刚打出去、结论还没写回池子。等待本身不占日志，也不重发请求。
+  if (pending.length > 0) {
+    logBoth(store, 'debug', `等 ${pending.length} 条后台验证收尾`, deps.nowIso);
+    await Promise.all(pending);
   }
   const after = loadPoolFrom(deps.store).pool;
   const valid = validCount(after);

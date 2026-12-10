@@ -257,8 +257,21 @@ async function runTaskAndWait(key, btn, params) {
     );
     // 面板**立刻**回 `run_id`（它只是把这次派发出去），拿它去取那一条记录 —— 最准。
     const runId = queued && queued.run_id;
+    // 跑的过程中也要刷新**读数**：日志是实时推的，但口令池 / 门 / 领奖那几块
+    // 只在 `load()` 里重画 —— 于是一趟跑 70 秒，池子里已经进了口令，
+    // 界面上那块还停在开跑前的空快照（「还没有口令」）。
+    //
+    // 为什么这里不会撞「正忙」：面板是**一条任务一个子进程**，任务不占插件界面的
+    // 执行位（`Loaded::busy` 只在插件自己的 web 调用之间互斥）。任务跑着的时候
+    // 插件界面的请求照常直接执行。
+    let lastRefresh = Date.now();
     const one = await waitRun(pair[0], pair[1], t0, (ms) => {
       btn.textContent = `跑着呢 ${Math.round(ms / 1000)}s`;
+      if (Date.now() - lastRefresh >= 5000) {
+        lastRefresh = Date.now();
+        // 不 await：刷新慢一点不该拖住等待；失败自己会 toast。
+        void load();
+      }
     }, runId);
     if (one === null) {
       toast('还没跑完 —— 日志里能看到它走到哪了', true);

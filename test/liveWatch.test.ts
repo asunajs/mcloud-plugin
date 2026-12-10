@@ -17,15 +17,30 @@ test('听弹幕：每拍都判"够了没有 / 有没有新口令"，够了立刻
   // 注意：听到新的口令是**去验证**，不是收工：万一口令是废的，收工就白听了
   assert.match(d, /firstSeenMs >= runStartMs && !verified\.has\(c\.value\)/, '新的没验过的才验');
   // 和小红书那条走**同一个函数**（verifyCode），口径是「听到的与主页给的一样对待」
-  assert.match(d, /verifyCode\(deps, liveAccounts, fresh\.value\)/, '当场拿这一条去领（领就是验证）');
+  assert.match(d, /verifyCode\(deps, liveAccounts, code\)/, '当场拿这一条去领（领就是验证）');
+  // **并行**：验证不许 await 在监听循环里 —— 验一条十几秒，串着等就是十几秒不收弹幕，
+  // 而口令往往一条接一条发，串行等于主动丢帧。
+  assert.match(d, /pending\.push\(/, '验证要挂到后台，不占监听循环');
+  // 后台那段**内部**是 `await verifyCode(...)`（那是对的）；不许的是**监听循环直接等它**。
+  // 注意：小红书那条（另一处 `await verifyCode`）本来就是串行的，它在循环之外 ——
+  // 所以判据要落在"监听循环里那一处"，不能拿全文件的第一次出现去比。
+  const loop = d.slice(d.indexOf('while (Date.now() < listenDeadline)'));
+  const loopBody = loop.slice(0, loop.indexOf('const after = loadPoolFrom'));
+  assert.ok(
+    !/^\s{4}const v = await verifyCode\(/.test(loopBody),
+    '⚠ 监听循环不许直接等验证（那样听弹幕会被堵住）',
+  );
+  assert.match(loopBody, /pending\.push\(/, '验证要挂到后台');
+  // 收尾要等后台那几条跑完，否则"池里有几条有效的"会读到半截。
+  assert.match(d, /await Promise\.all\(pending\)/, '收尾要等后台验证落定');
   // 窗口是"这一句到 continue 之间"，中间可以夹别的（追踪环就插在那里）——
   // 判据只有一条：**不许 break**。窗口给到 900 字是因为中间现在多了一段 traceStep。
   assert.ok(
-    /验证「\$\{fresh\.value\}」[\s\S]{0,900}continue;/.test(d),
+    /验证「\$\{code\}」[\s\S]{0,900}continue;/.test(d),
     '验完要**接着听**（continue），不许 break',
   );
   assert.ok(
-    !/验证「\$\{fresh\.value\}」[\s\S]{0,900}break;/.test(d),
+    !/验证「\$\{code\}」[\s\S]{0,900}break;/.test(d),
     '⚠ 验完不许 break（万一口令是废的，收工就白听了）',
   );
   // 停下要有话说，别让用户以为被截断
