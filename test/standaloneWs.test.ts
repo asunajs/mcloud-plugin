@@ -30,14 +30,15 @@ wss.on('listening', () => console.log(wss.address().port));
     });
     const b = makeWsBridge({ insecure: false, timeoutMs: 3000 });
     try {
-      const id = b.open(`ws://127.0.0.1:${port}`, { timeout_ms: 3000 });
-      assert.deepEqual(b.recv(id, 1000), { type: 'text', data: 'hello' });
-      assert.deepEqual(b.recv(id, 1000), { type: 'text', data: 'queued' });
-      b.send(id, 'x');
-      const echo = b.recv(id, 1000);
+      // 桥是**异步**的（`Atomics.wait` 会钉死 node 的事件循环，见 wsBridge 的说明）。
+      const id = await b.open(`ws://127.0.0.1:${port}`, { timeout_ms: 3000 });
+      assert.deepEqual(await b.recv(id, 1000), { type: 'text', data: 'hello' });
+      assert.deepEqual(await b.recv(id, 1000), { type: 'text', data: 'queued' });
+      await b.send(id, 'x');
+      const echo = await b.recv(id, 1000);
       assert.deepEqual(echo, { type: 'text', data: 'echo:x' });
-      assert.deepEqual(b.recv(id, 30), { type: 'timeout' });
-      b.close(id);
+      assert.deepEqual(await b.recv(id, 30), { type: 'timeout' });
+      await b.close(id);
     } finally {
       b.dispose();
     }

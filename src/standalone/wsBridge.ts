@@ -35,10 +35,10 @@ function wsWorkerUrl(): URL {
 }
 
 export interface WsBridge {
-  open(url: string, opts?: OpenOpts): number;
-  send(id: number, text: string): true;
-  recv(id: number, timeoutMs?: number): WsFrame;
-  close(id: number): true;
+  open(url: string, opts?: OpenOpts): Promise<number>;
+  send(id: number, text: string): Promise<true>;
+  recv(id: number, timeoutMs?: number): Promise<WsFrame>;
+  close(id: number): Promise<true>;
   dispose(): void;
 }
 
@@ -76,7 +76,21 @@ export function makeWsBridge(cfg: WsConfig): WsBridge {
     }
   };
 
-  const call = (cmd: Record<string, unknown>, waitMs: number): WorkerReply => {
+  /**
+   * 发一条命令给 worker，**异步**等结果。
+   *
+   * # 为什么不能用 `Atomics.wait`
+   *
+   * 那是**同步阻塞**：主线程停在 `Atomics.wait` 上时，整个 node 事件循环停摆 ——
+   * 日志 flush 定时器不跑、HTTP 请求的回调进不来、`setTimeout` 全部冻结。
+   * 插件跑在 node 里，表现就是"任务一直在跑、界面一条日志都没有"，
+   * 而 CPU 是 0%（它在等条件变量，不是在算）。
+   *
+   * 所以这里用轮询 + `await`：每 2ms 看一眼 worker 有没有写回响应文件，
+   * 期间事件循环照常转。worker 那侧仍然用 `Atomics.notify` 叫人，
+   * 只是主线程改成"等一小会儿再看一眼"，不再把自己钉死。
+   */
+  const call = async (cmd: Record<string, unknown>, waitMs: number): Promise<WorkerReply> => {
     if (dead !== undefined) throw new Error(dead);
     seq += 1;
     const reqPath = join(dir, `req-${seq}.json`);
@@ -84,11 +98,16 @@ export function makeWsBridge(cfg: WsConfig): WsBridge {
     writeFileSync(reqPath, JSON.stringify(cmd));
     Atomics.store(signal, 0, 0);
     worker.postMessage({ ...cmd, reqPath, resPath });
-    const r = Atomics.wait(signal, 0, 0, waitMs);
     try {
-      if (r === 'timed-out') {
-        restart();
-        throw new Error('WebSocket worker 超时（已重启）');
+      const deadline = Date.now() + waitMs;
+      // 轮询：`Atomics.load` 是**非阻塞**读，看一眼就走。
+      while (Atomics.load(signal, 0) === 0) {
+        if (Date.now() >= deadline) {
+          restart();
+          throw new Error('WebSocket worker 超时（已重启）');
+        }
+        // 让出事件循环：日志能 flush、别的请求能回调。
+        await new Promise<void>((r) => setTimeout(r, 2));
       }
       const reply = JSON.parse(readFileSync(resPath, 'utf8')) as WorkerReply;
       if (!reply.ok) throw new Error(reply.error ?? 'WebSocket 操作失败');
@@ -100,9 +119,9 @@ export function makeWsBridge(cfg: WsConfig): WsBridge {
   };
 
   return {
-    open(url, opts = {}) {
+    async open(url, opts = {}) {
       const timeout = opts.timeout_ms ?? cfg.timeoutMs;
-      const r = call(
+      const r = await call(
         {
           cmd: 'open',
           url,
@@ -115,17 +134,17 @@ export function makeWsBridge(cfg: WsConfig): WsBridge {
       if (typeof r.id !== 'number') throw new Error('WebSocket worker 没返回句柄');
       return r.id;
     },
-    send(id, text) {
-      call({ cmd: 'send', id, text }, 10_000);
+    async send(id, text) {
+      await call({ cmd: 'send', id, text }, 10_000);
       return true;
     },
-    recv(id, timeoutMs = 1000) {
-      const r = call({ cmd: 'recv', id, timeoutMs }, timeoutMs + 10_000);
+    async recv(id, timeoutMs = 1000) {
+      const r = await call({ cmd: 'recv', id, timeoutMs }, timeoutMs + 10_000);
       if (r.frame === undefined) throw new Error('WebSocket worker 没返回帧');
       return r.frame;
     },
-    close(id) {
-      call({ cmd: 'close', id }, 10_000);
+    async close(id) {
+      await call({ cmd: 'close', id }, 10_000);
       return true;
     },
     dispose() {

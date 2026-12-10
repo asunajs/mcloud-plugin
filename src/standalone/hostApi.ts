@@ -71,10 +71,10 @@ export function smtp_send(..._args: unknown[]): never {
 }
 
 // WebSocket：由 wsBridge 在 runtime 里注入 ──
-type WsOpen = (url: string, opts: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' }) => number;
-type WsSend = (id: number, text: string) => true;
-type WsRecv = (id: number, timeoutMs?: number) => unknown;
-type WsClose = (id: number) => true;
+type WsOpen = (url: string, opts: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' }) => Promise<number>;
+type WsSend = (id: number, text: string) => Promise<true>;
+type WsRecv = (id: number, timeoutMs?: number) => Promise<unknown>;
+type WsClose = (id: number) => Promise<true>;
 
 let wsOpenImpl: WsOpen = () => {
   throw new Error('独立版 WebSocket 还没初始化');
@@ -96,15 +96,15 @@ export function installWs(impl: { open: WsOpen; send: WsSend; recv: WsRecv; clos
   wsCloseImpl = impl.close;
 }
 
-export function ws_open(url: string, opts: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' }): number {
+export function ws_open(url: string, opts: { headers?: Record<string, string>; timeout_ms?: number; tls?: 'rustls' | 'native' }): Promise<number> {
   return wsOpenImpl(url, opts);
 }
-export function ws_send(id: number, text: string): true {
+export function ws_send(id: number, text: string): Promise<true> {
   return wsSendImpl(id, text);
 }
-export function ws_recv(id: number, timeoutMs?: number): unknown {
+export function ws_recv(id: number, timeoutMs?: number): Promise<unknown> {
   return wsRecvImpl(id, timeoutMs);
 }
-export function ws_close(id: number): true {
+export function ws_close(id: number): Promise<true> {
   return wsCloseImpl(id);
 }

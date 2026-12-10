@@ -179,7 +179,7 @@ export const panelIo: Io = {
     return wsBridge().send(id, t);
   },
   async wsRecv(id, timeout_ms) {
-    return wsBridge().recv(id, timeout_ms) as WsFrame;
+    return wsBridge().recv(id, timeout_ms);
   },
   async wsClose(id) {
     return wsBridge().close(id);
