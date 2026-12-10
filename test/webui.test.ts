@@ -1531,15 +1531,11 @@ test('⚠ 级别下拉每次进页面都回「全部」（浏览器会恢复上�
   assert.ok(!/autocomplete="off"/.test(srcOf('webui/index.html')), 'HTML 里不许出现');
 });
 
-test('⚠ 自检要探「宿主有没有 native TLS」——直播那条链全靠它', async () => {
+test('自检不再探 native TLS（0.10：面板不提供网络，那条探测没有对象了）', async () => {
   const st = srcOf('src/selftest.ts');
-  // 面板被重编成不带 `--features legacy-tls` 时，直播第一步就 warn「没成」，
-  // 而自检那时候是绿的 —— 真撞到过。
-  assert.ok(/宿主支持 native TLS（直播那条链要它）/.test(st), '要有一条检查');
-  assert.ok(/tls: 'native'/.test(st), '探法要真的用 native');
-  // 注意：http_fetch 失败是**返回 {error}**，不是抛 —— 只写 catch 会永远判 false
-  assert.ok(/\{ error\?: string \}\)\.error/.test(st), '要读 {error} 字段');
-  assert.ok(/!\/legacy-tls\/\.test\(err\)/.test(st), '判据是"错误里没有 legacy-tls 那句"');
+  // 直播那条链现在用插件自己的 WS（ws 包 / OpenSSL，能谈 CBC），没有「宿主支不支持」可探。
+  assert.ok(!/tls: 'native'/.test(st), '自检里不该再有 tls:native 探测');
+  assert.ok(!/宿主支持 native TLS/.test(st), '不该再有那条检查项');
 });
 
 test('⚠ 票的事内部处理：界面不提"手机端凭据几点过期"（用户不关心）', async () => {

@@ -25,6 +25,7 @@
 // 3. **不 minify** —— 面板的「插件源码」页面会把产物显示给用户看（还能编辑）。
 
 import { build } from 'esbuild';
+import { workerSources } from './build-standalone.mjs';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,9 +44,15 @@ export const ENTRIES = {
   'mcloud-live': 'src/entries/live.ts',
 };
 
-/** 产物里不该出现的东西。抽出来给 build 与 check-build 共用。 */
+/** 产物里不该出现的东西。抽出来给 build 与 check-build 共用。
+ *  0.10 起插件只跑 node/bun：Buffer / process.env 是合法的 node 全局，
+ *  留守的只剩 require( —— 产物是 ESM，混进 CJS require 就是运行时炸。 */
 export function forbidden(text) {
-  return ['process.env', 'Buffer.', 'require('].filter((bad) => text.includes(bad));
+  // 内嵌 WS worker（__MCLOUD_WS_WORKER__ 那行巨长的字符串）是独立 bundle 出来的：
+  // 里面 ws 的可选原生依赖兜底含 createRequire —— 合法 node 代码，别把字符串当代码查。
+  // 只查**自己的代码行**（短行）；嵌入行一行上万字符，按长度剔除。
+  const own = text.split('\n').filter((l) => l.length <= 5000).join('\n');
+  return ['require('].filter((bad) => own.includes(bad));
 }
 
 /**
@@ -54,6 +61,9 @@ export function forbidden(text) {
  */
 export async function bundleAll() {
   const out = {};
+  // WS worker 内嵌：直播监听那条链用插件自己的 WS（ws 包打进 worker），
+  // 运行时经 data: URL 起线程 —— 与 standalone 同一机制。
+  const workers = await workerSources();
   for (const [name, entry] of Object.entries(ENTRIES)) {
     const r = await build({
       // 源码写 `panel:host`（有 d.ts 类型），产物里换成相对路径 `./panel-host.mjs`：
@@ -79,6 +89,7 @@ export async function bundleAll() {
       minify: false,
       legalComments: 'none',
       charset: 'utf8',
+      define: { __MCLOUD_WS_WORKER__: JSON.stringify(workers.ws) },
       banner: {
         js: [
           `// 由 ${entry} 打包生成 —— **不要手改这个文件**。`,

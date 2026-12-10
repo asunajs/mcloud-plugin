@@ -29,7 +29,7 @@ const WORKER_BANNER = {
 };
 
 /** 两个 worker 的源码：一份写盘（多文件版），一份内嵌进每个入口（单文件版）。 */
-async function workerSources() {
+export async function workerSources() {
   const wr = await build({
     entryPoints: [join(ROOT, 'src/standalone/wsWorker.mjs')],
     bundle: true,

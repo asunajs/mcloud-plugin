@@ -60,7 +60,11 @@ export async function probeNativeTls(transport: Transport): Promise<{ verdict: C
   });
   if (isFetchError(r)) {
     const msg = r.error ?? '';
-    return { verdict: /legacy-tls/.test(msg) ? 'no' : 'yes', why: msg };
+    // 两种"不支持"的文案都要认：
+    // · 老宿主：`… 需要 legacy-tls 构建`（功能没编进去）
+    // · 0.10.1+：`tls 指定为 native 已移除`（这个选项被删了）
+    // 只认前一种会让后者判成"支持"，然后所有带 `tls:'native'` 的请求一起失败。
+    return { verdict: /legacy-tls|已移除|只认 rustls/.test(msg) ? 'no' : 'yes', why: msg };
   }
   // 真连通了（不该发生）⇒ 显然支持
   return { verdict: 'yes', why: '' };

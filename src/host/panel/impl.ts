@@ -12,6 +12,7 @@
 import panelHost from 'panel:host';
 import type { Io, FetchOutcome, SmtpOptions, WsFrame } from '../../ports/io.ts';
 import { isNotLoadedYet } from '../../ports/panel.ts';
+import { makeWsBridge } from '../../standalone/wsBridge.ts';
 import type { PanelEvent, PanelHost, RouterRequest, TaskDef, TaskHandler } from '../../ports/panel.ts';
 import type { LogLevel } from '../../ports/log.ts';
 
@@ -70,16 +71,35 @@ export function panelLogger(level: LogLevel, msg: string): void {
 
 // I/O（同步 op；P3/P4 会缩到只剩 ws + smtp）────────────────────────
 
+/** 插件进程自己的 WS 桥（懒建：不用 WS 的任务不白起 worker 线程）。 */
+let _ws: ReturnType<typeof makeWsBridge> | undefined;
+function wsBridge() {
+  if (_ws === undefined) _ws = makeWsBridge({ insecure: false, timeoutMs: 15000 });
+  return _ws;
+}
+
 export const panelIo: Io = {
   async fetch(url, opts) {
+    // 0.10 起面板不向插件提供网络：直接用 node 的原生 fetch（undici）。
+    // 以前的 tls 选项随面板的 TLS 栈一起没了 —— node 自带 OpenSSL，
+    // 能谈 rustls 谈不了的 CBC 套件，这个选项不再有任何存在理由。
+    const o = opts ?? {};
+    const ms = typeof o.timeout_ms === 'number' && o.timeout_ms > 0 ? o.timeout_ms : 20_000;
     try {
-      // options 整包透传：tls:'native' 会走面板的平台 TLS（只有它能谈 CBC 套件）。
-      // 注意：用**异步** op fetch（rquickjs 的 Async），不是 http_fetch ——
-      // 后者背后是 sync_bridge（新起线程 + 新 runtime，并阻塞整个插件线程）。
-      const r = await host.fetch(url, opts ?? {});
-      return { status: r?.status ?? 0, headers: r?.headers ?? {}, body: r?.body ?? '' } as FetchOutcome;
+      const init: {
+        method?: string;
+        headers?: Record<string, string>;
+        body?: string;
+        signal?: AbortSignal;
+      } = { method: o.method ?? 'GET', headers: o.headers ?? {} };
+      if (o.body !== undefined && o.body !== '') init.body = o.body;
+      init.signal = AbortSignal.timeout(ms);
+      const r = await fetch(url, init);
+      const headers: Record<string, string> = {};
+      r.headers.forEach((v, k) => { headers[k] = v; });
+      return { status: r.status, headers, body: await r.text() } as FetchOutcome;
     } catch (e) {
-      // 面板失败时返回 {error}（不是抛）—— 业务侧到处在判 res.error
+      // 失败返回 {error}（不是抛）—— 业务侧到处在判 res.error
       return { error: text(e) } as FetchOutcome;
     }
   },
@@ -94,17 +114,20 @@ export const panelIo: Io = {
     const r = await host.smtp_send(opts as SmtpOptions);
     return { ok: r?.ok === true, response: String(r?.response ?? '') };
   },
+  // WS：面板代管的那条也删了（面板不再向插件提供网络）。
+  // 用插件进程自己的 WS（standalone 同款：worker 里跑 ws 包，主线程 Atomics.wait）。
+  // 连接的生命周期 = 插件进程的生命周期：直播听窗口跑多久连接活多久，够用。
   async wsOpen(url, opts) {
-    return (await host.ws_open(url, opts ?? {})) as number;
+    return wsBridge().open(url, opts ?? {});
   },
   async wsSend(id, t) {
-    return (await host.ws_send(id, t)) as true;
+    return wsBridge().send(id, t);
   },
   async wsRecv(id, timeout_ms) {
-    return (await host.ws_recv(id, timeout_ms)) as WsFrame;
+    return wsBridge().recv(id, timeout_ms) as WsFrame;
   },
   async wsClose(id) {
-    return (await host.ws_close(id)) as true;
+    return wsBridge().close(id);
   },
   // 宿主本来就提供 `sleep`（面板的 host 核心那个）。领域层碰不到它，
   // 只能经这个端口取 —— 见 `ports/io.ts` 的说明。

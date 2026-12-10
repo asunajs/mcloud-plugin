@@ -1,9 +1,9 @@
 {
   "name": "mcloud-plugin",
-  "version": "3.9.4",
+  "version": "3.9.5",
   "private": true,
   "type": "module",
-  "description": "mcloud 的 JS/TS 重写版 —— panel-llrt 的四个插件 + 一个 Node CLI（共用一份核心）",
+  "description": "mcloud \u7684 JS/TS \u91cd\u5199\u7248 \u2014\u2014 panel-llrt \u7684\u56db\u4e2a\u63d2\u4ef6 + \u4e00\u4e2a Node CLI\uff08\u5171\u7528\u4e00\u4efd\u6838\u5fc3\uff09",
   "bin": {
     "mcloud": "./dist/standalone/mcloud-sign.mjs",
     "mcloud-sign": "./dist/standalone/mcloud-sign.mjs"

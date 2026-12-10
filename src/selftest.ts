@@ -82,28 +82,9 @@ export function selftest(store: Store): SelftestResult {
 
   // ⑤ 宿主的 **native TLS** 后端在不在。
   //
-  // 注意：这条是**真的会坏**的：直播那一链（换门户票 / 门 / WS）走 `tls:"native"`，
-  // 而面板默认构建里只有 rustls ⇒ 整个「直播」会在第一步就 warn「没成」，
-  // 而自检那时候是绿的。用户看到的是"日志里一句 warn，其余全好"。
-  // （真撞到：面板被重编成不带 `--features legacy-tls`，直播就废了。）
-  //
-  // 探法不连网：TLS 选项在**连接之前**解析 —— 不支持会立刻回那句
-  // 「需要 `--features legacy-tls`」，支持则走到"连不上"（说明后端存在）。
-  let nativeTls = false;
-  let tlsWhy = '';
-  try {
-    // 注意：失败时是**返回** `{error}`，不是抛（见 ports/io.ts 的 FetchError）
-    const r = io().fetch('https://127.0.0.1:9/', { tls: 'native', timeout_ms: 2000 });
-    const err = (r as unknown as { error?: string }).error ?? '';
-    nativeTls = !/legacy-tls/.test(err);
-    if (!nativeTls) tlsWhy = err;
-  } catch (e) {
-    const m = e instanceof Error ? e.message : String(e);
-    nativeTls = !/legacy-tls/.test(m);
-    if (!nativeTls) tlsWhy = m;
-  }
-  checks.push(['宿主支持 native TLS（直播那条链要它）', nativeTls]);
-
+  // ⑤'（旧 ⑤ 已删）：tls:"native" 探测随面板的网络 op 一起没了 ——
+  // 现在直播那条链用插件自己的 WS（ws 包 / OpenSSL），没有「宿主支不支持」可探。
+  // node 的 OpenSSL 能谈 CBC（实测 v.cmcc-cs.cn 直接握上），不存在这条死路了。
   // ⑥ 沙箱能力探测（只报告、不判失败；探的每一项决定后面哪条链能做 —— 见 caps.ts）
   const caps = sandboxCaps();
 
@@ -113,7 +94,6 @@ export function selftest(store: Store): SelftestResult {
     detail:
       (bad.length === 0 ? `${checks.length}/${checks.length} 通过` : `：${bad.join('、')}`) +
       (storeWhy === '' ? '' : `（状态存储：${storeWhy}）`) +
-      (tlsWhy === '' ? '' : `（tls：${tlsWhy}）`) +
       ` · ${caps}`,
     checks: checks.map(([name, ok]) => ({ name, ok })),
     caps,

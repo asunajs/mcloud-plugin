@@ -33,8 +33,6 @@ export interface FetchOptions {
   headers?: Record<string, string>;
   body?: string;
   timeout_ms?: number;
-  /** 只对 https 生效（面板先校验选项再发请求，见 client.ts 的说明） */
-  tls?: 'rustls' | 'native';
   binary?: boolean;
 }
 
@@ -67,8 +65,18 @@ export interface Io {
    * 每次调用新起一个线程 + 新 runtime，而且**阻塞整个插件线程**：上游一慢，
    * 这个插件的日志/界面/别的任务全排在后面。异步之后同一个线程可以继续干活。
   */
+  /**
+   * 发一个 HTTP 请求 —— **插件自己的网络**（node 18+ 的原生 fetch，undici/OpenSSL）。
+   *
+   * 0.10 立项时就定了「面板不向插件提供网络」：host.fetch / http_fetch / ws_* 都删了。
+   * 顺带消灭了 tls 选项：以前面板用 rustls 谈不了 CBC 套件，直播那两台主机
+   * （v.cmcc-cs.cn、videoim.cmcc-cs.cn）必须走 fetchNative 那条口子；
+   * node 的 OpenSSL 谈 CBC 毫无问题（实测直接握上），这个选项连同 fetchNative 一起删。
+   *
+   * 失败形状：{error} —— **不是**异常（F-006），调用方判 res.error。
+   */
   fetch(url: string, opts?: FetchOptions): Promise<FetchOutcome>;
-  /** 查询：行数组；宿主出错时给 `{error}`（保持宿主的形状，由调用方判） */
+/** 查询：行数组；宿主出错时给 `{error}`（保持宿主的形状，由调用方判） */
   sql(sql: string, params?: unknown[]): Promise<unknown>;
   exec(sql: string, params?: unknown[]): Promise<unknown>;
   smtp(opts: SmtpOptions): Promise<{ ok: boolean; response: string }>;

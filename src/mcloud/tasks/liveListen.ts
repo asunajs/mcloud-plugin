@@ -737,15 +737,12 @@ async function openStep(deps: ListenDeps, st: ListenState, nowMs: number): Promi
   }
 
   const url = liveWsUrl(loadWsBase(deps.store), randomServerId(), sockjsSessionId());
-  const opts: { headers: Record<string, string>; timeout_ms: number; tls?: 'native' } = {
+  // WS 用插件自己的实现（ws 包 / node 的 OpenSSL，CBC 套件谈得下来）——
+  // tls 选项随面板的网络 op 一起删了，这里不再有「宿主支不支持」的问题。
+  const opts: { headers: Record<string, string>; timeout_ms: number } = {
     headers: wsHandshakeHeaders(),
     timeout_ms: WS_OPEN_TIMEOUT_MS,
   };
-  // 注意：这条守卫与 HTTP 那条（`hostFetchOptions`）**同一个理由**，别省：
-  // 宿主对 `tls:"native"` 是**先校验选项再连接** ⇒ 给 `ws://`（CI 的 mock 就是这个）
-  // 填它，在没有 `legacy-tls` 的宿主上会**直接报错**，连"反正明文用不上"的机会都没有。
-  // 有它，e2e 才能在**默认构建**的面板上跑（否则每次 e2e 都得挂一个 feature 构建）。
-  if (url.startsWith('wss:')) opts.tls = 'native'; // 真主机只给 CBC 套件 ⇒ 必须平台 TLS
   let handle: number;
   try {
     handle = await deps.host.wsOpen(url, opts);

@@ -381,7 +381,8 @@ test('收到 SockJS 的 `o` 之后才发 PROVISION（command=3），而且**只�
   const open = f.opened[0];
   assert.ok(open, '该开过 WS');
   assert.match(open.url, /^wss:\/\/videoim\.cmcc-cs\.cn:20102\/ws\/\d+\/[a-z0-9]{8}\/websocket$/);
-  assert.equal(open.opts.tls, 'native', '真主机只给 CBC 套件 ⇒ 必须平台 TLS');
+  // tls 断言随面板的网络 op 删除：WS 现在是插件自己的实现（ws/OpenSSL），没有这个选项。
+  assert.equal(open.opts.tls, undefined);
   assert.equal(open.opts.headers?.['origin'], 'https://v.cmcc-cs.cn');
 
   const first = f.sent[0];

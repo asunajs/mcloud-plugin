@@ -3,7 +3,7 @@
   "version": "3.9.4",
   "order": 13,
   "description": "直播：日程、口令池、领小红花",
-  "min_panel": "0.10.0",
+  "min_panel": "0.10.10",
   "capabilities": [
     "http",
     "sqlite",
