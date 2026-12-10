@@ -60,22 +60,12 @@ export interface SmtpOptions {
 
 export interface Io {
   /**
-   * 发一个请求。**异步**（P3）：面板侧是 `host.fetch`，Node 侧是 `fetch`。
-   * 注意：为什么必须是异步：同步 op（`http_fetch`）背后是 `sync_bridge` ——
-   * 每次调用新起一个线程 + 新 runtime，而且**阻塞整个插件线程**：上游一慢，
-   * 这个插件的日志/界面/别的任务全排在后面。异步之后同一个线程可以继续干活。
-  */
-  /**
-   * 发一个 HTTP 请求 —— **插件自己的网络**（node 18+ 的原生 fetch，undici/OpenSSL）。
+   * 发一个 HTTP 请求 —— **插件自己的网络**（node 的原生 fetch，undici/OpenSSL）。
    *
-   * 0.10 立项时就定了「面板不向插件提供网络」：host.fetch / http_fetch / ws_* 都删了。
-   * 顺带消灭了 tls 选项：以前面板用 rustls 谈不了 CBC 套件，直播那两台主机
-   * （v.cmcc-cs.cn、videoim.cmcc-cs.cn）必须走 fetchNative 那条口子；
-   * node 的 OpenSSL 谈 CBC 毫无问题（实测直接握上），这个选项连同 fetchNative 一起删。
-   *
-   * 失败形状：{error} —— **不是**异常（F-006），调用方判 res.error。
+   * 失败形状：`{error}` —— **不是**异常（F-006），调用方判 `res.error`。
    */
   fetch(url: string, opts?: FetchOptions): Promise<FetchOutcome>;
+
 /** 查询：行数组；宿主出错时给 `{error}`（保持宿主的形状，由调用方判） */
   sql(sql: string, params?: unknown[]): Promise<unknown>;
   exec(sql: string, params?: unknown[]): Promise<unknown>;

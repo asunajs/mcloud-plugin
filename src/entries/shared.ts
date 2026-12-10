@@ -86,6 +86,9 @@ export function makeTransport(
     // client.ts 的 callOnce 负责认形状（验证已知问题，见 docs/findings.md F-006）
     // 纯策略在 `mcloud/timeoutPolicy.ts`（Node 里可测）；这里只做接线。
     const ms = typeof timeoutMs === 'number' ? timeoutMs : timeoutMs(r.url);
+    // 0.10 起请求走**插件自己的网络**（node 原生 fetch，OpenSSL）：它能谈 CBC 套件，
+    // 所以 `tls` 这个选项已经没有意义 —— 传下去只会被当成未知字段。
+    // 见 `ports/io.ts` 的 `fetch` 与 `host/panel/impl.ts` 的接线。
     return io().fetch(r.url, hostFetchOptions(r, ms));
   };
 }

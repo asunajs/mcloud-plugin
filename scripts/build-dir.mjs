@@ -76,7 +76,9 @@ function sources(dir) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) {
-      if (name === 'standalone' || name === 'cli') continue; // CLI 专属，不进插件
+      // `standalone` 里只有 WS 桥要进插件（见下面 `cliOnly` 那段说明），
+      // 所以这里不能整目录跳过 —— 跳了它就编不出来。
+      if (name === 'cli') continue; // CLI 专属，不进插件
       out.push(...sources(p));
     } else if (name.endsWith('.ts') && !name.endsWith('.d.ts')) {
       out.push(p);
@@ -127,7 +129,12 @@ let written = 0;
 let bytes = 0;
 for (const f of res.outputFiles) {
   const rel = relative(join(OUTDIR, 'mcloud', 'lib'), f.path);
-  if (rel.split(/[\\/]/).includes('standalone') || rel.startsWith('cli/')) continue;
+  // CLI 专属的不进插件，但 `standalone/wsBridge.ts` 是**例外**：
+  // 面板 0.10 起插件自己开 WS（`host/panel/impl.ts` 用它），它只依赖 node 内置
+  // 与 `ports/io.ts`，在面板里跑得动。整个目录一起排除会让 impl 找不到模块 ——
+  // 表现是插件加载失败（`Cannot find module .../standalone/wsBridge.js`）。
+  const cliOnly = rel.startsWith('standalone/') && !/^standalone\/ws(Bridge|Worker)/.test(rel);
+  if (cliOnly || rel.startsWith('cli/')) continue;
   if (rel.endsWith('.d.ts')) continue;
   const text = rewriteSpecifiers(f.text, rel);
   const bad = forbidden(text);
