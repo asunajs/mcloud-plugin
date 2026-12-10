@@ -1,6 +1,6 @@
 {
   "name": "mcloud-plugin",
-  "version": "3.9.5",
+  "version": "3.9.6",
   "private": true,
   "type": "module",
   "description": "mcloud \u7684 JS/TS \u91cd\u5199\u7248 \u2014\u2014 panel-llrt \u7684\u56db\u4e2a\u63d2\u4ef6 + \u4e00\u4e2a Node CLI\uff08\u5171\u7528\u4e00\u4efd\u6838\u5fc3\uff09",
