@@ -102,6 +102,8 @@ export async function drain(
   // 上一步的原始文本。摘要里要带上它 —— 「2 步走完」不告诉任何人发生了什么，
   // 而最后一步的原始文本（「签到完成（回查确认）」）才是那行日志的价值所在。
   let lastNote = '';
+  /** 各步带出来的读数（最后一个非空的胜出）。 */
+  let lastReading: unknown;
   /** 上一次真正回调出去的 note（连续重复的就不再刷屏）。 */
   let lastShown: string | undefined;
 
@@ -117,6 +119,7 @@ export async function drain(
         steps,
         note: brief(lastNote, opts.label),
         notes,
+        reading: lastReading,
       };
     }
     let r: TaskOutcome;
@@ -125,10 +128,11 @@ export async function drain(
     } catch (e) {
       // 状态机设计上不抛；真抛了就是插件自己的 bug，要说出来而不是吞掉
       notes.push(`抛异常：${e instanceof Error ? e.message : String(e)}`);
-      return { ok: false, idle: false, steps, note: `${opts.label}：第 ${steps + 1} 步抛异常`, notes };
+      return { ok: false, idle: false, steps, note: `${opts.label}：第 ${steps + 1} 步抛异常`, notes, reading: lastReading };
     }
     steps++;
     lastNote = r.note;
+    if (r.reading !== undefined && r.reading !== null) lastReading = r.reading;
     notes.push(r.note);
     // 连续重复的**同一句话**只回调一次。
     //
@@ -141,7 +145,7 @@ export async function drain(
       opts.onStep?.(r.note, steps);
     }
     if (!r.ok && r.pending !== true) {
-      return { ok: false, idle: false, steps, note: `${opts.label}：第 ${steps} 步失败 —— ${r.note}`, notes };
+      return { ok: false, idle: false, steps, note: `${opts.label}：第 ${steps} 步失败 —— ${r.note}`, notes, reading: lastReading };
     }
     if (r.idle || r.skipped) {
       // 两种「不用继续」：`idle`（没得做/已经走完）、`skipped`（条件不成立）。
@@ -167,6 +171,7 @@ export async function drain(
       // 没走完要**说出来**（不冒充成功），但说的是"没完"这件事，不是步数。
       note: `${opts.label}：还没完 —— 点「现在跑一次」可以接着走`,
       notes,
+      reading: lastReading,
     };
   }
 
@@ -181,6 +186,7 @@ export async function drain(
     // 但**截短**：这一格要进 runs 表当一行摘要，不能塞整段原始文本。
     note: brief(lastNote ?? '', opts.label),
     notes,
+    reading: lastReading,
   };
 }
 
@@ -199,6 +205,11 @@ function brief(s: string, label: string): string {
 
 export interface DrainResult {
   ok: boolean;
+  /**
+   * 各步返回值里带出来的 `reading`（取**最后一个非空**的）。
+   * 给"这一拍当场问到的读数"用：它不落盘，只能顺着返回值传到这里。
+   */
+  reading?: unknown;
   /** 状态机说「没得做 / 已经走完」 */
   idle: boolean;
   /** 动作做了、还在等服务端确认（不是失败） */

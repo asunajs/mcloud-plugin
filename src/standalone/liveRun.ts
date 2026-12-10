@@ -16,7 +16,7 @@ import {
 import { loadAccounts } from '../mcloud/accounts.ts';
 import { labelOf } from '../mcloud/taskAccounts.ts';
 import { runAuthRefresh } from '../mcloud/authRefresh.ts';
-import { runLiveGate, readGateReading } from '../mcloud/tasks/liveGateTask.ts';
+import { runLiveGate } from '../mcloud/tasks/liveGateTask.ts';
 import { runLiveRoom, STATE_CODES } from '../mcloud/tasks/liveRoom.ts';
 import { verifyCode } from '../mcloud/tasks/liveVerify.ts';
 import { runLiveListen, type ListenDeps } from '../mcloud/tasks/liveListen.ts';
@@ -98,11 +98,13 @@ async function collectOnce(
   const gateOut = await drain(runLiveGate, deps, {
     label: '有没有开播',
   });
-  // 过期的读数（跨天）当没有 —— 同 `app/live/collect.ts` 那条判据。
-  const gate = readGateReading(deps.store, deps.nowIso);
-  const liveCount = gate === null ? 0 : gate.liveCount;
+  // 门的结论只从这一拍的返回值取（不读任何存下来的副本）。
+  const gate = (gateOut.reading ?? null) as { active?: boolean; liveCount?: number } | null;
+  const liveCount = gate === null ? 0 : Number(gate.liveCount ?? 0);
   if (!gateOut.ok) {
-    steps.push({ name: '有没有开播', ok: false, note: `${gateOut.note}（继续试一次）`, idle: false });
+    // 门问不出来 ⇒ 到此为止：没有"现在在播"这个前提，抓到的口令一定无效。
+    steps.push({ name: '有没有开播', ok: false, note: gateOut.note, idle: false });
+    return done(false, `门没问出来：${gateOut.note}`, true);
   } else if (gate === null || gate.active !== true) {
     steps.push({
       name: '有没有开播',

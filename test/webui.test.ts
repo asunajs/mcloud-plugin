@@ -1404,11 +1404,11 @@ test('⚠ 直播收口令读**第一个账号的袋**，不能读模块级 store
   const body = live.slice(start, end);
   // 模块级 store 是 default 袋；直播读数/池子写在 159 的袋里。
   // 读错袋的实拍：159 的读数 active=true，日志却报「2 间福建移动」然后跳过。
-  // 必须带 `nowIso`：过期的读数（跨天）要当没有，否则昨天的 active=true
-  // 会让"今天没播"被判成"开播了"。
-  assert.ok(/readGateReading\(deps\.store, deps\.nowIso\)/.test(body), '门读数要从 deps.store 读，并判过期');
+  // 门读数**不落盘**：结论只从这一拍的返回值取（`gateOut.reading`），
+  // 不读任何存下来的副本 —— 那份迟早会过期。
+  assert.ok(/gateOut\.reading/.test(body), '门结论要从这一拍的返回值取');
   assert.ok(/loadPoolFrom\(deps\.store\)/.test(body), '池子必须从 deps.store 读');
-  assert.ok(!/readGateReading\(store[,)]/.test(body), '不许再读模块级 store');
+  assert.ok(!/readGateReading/.test(body), '不许再读存下来的门读数');
   assert.ok(!/loadPoolFrom\(store\)/.test(body), '不许再读模块级 store');
 });
 

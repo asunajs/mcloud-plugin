@@ -14,7 +14,7 @@ import { labelOf, resolveTaskAccounts } from '../../mcloud/taskAccounts.ts';
 import type { RunStep } from '../../mcloud/runLog.ts';
 import { rawStoreOf } from '../../store/scope.ts';
 import type { TaskDeps, TaskOutcome } from '../../mcloud/tasks/base.ts';
-import { readGateReading, runLiveGate } from '../../mcloud/tasks/liveGateTask.ts';
+import { runLiveGate } from '../../mcloud/tasks/liveGateTask.ts';
 import { clearListenCooldown, loadListenSeconds, runLiveListen } from '../../mcloud/tasks/liveListen.ts';
 import type { ListenDeps } from '../../mcloud/tasks/liveListen.ts';
 import { runLiveRoom } from '../../mcloud/tasks/liveRoom.ts';
@@ -142,14 +142,11 @@ export async function collectOnce(
   const gateOut = await drain(runLiveGate, deps, {
     label: '有没有开播',
   });
-  // 注意：必须读**这个账号**的袋（deps.store），不能读模块级 `store`：
-  // 模块级是 `default` 袋，直播检查/池子都写在第一个账号的袋里；读错袋
-  // 就会拿旧读数说「没有一间是目标」—— 2026-10-20 实拍：159 的读数已经
-  // active=true，日志却还在报 2 间福建移动。
-  // 传 `nowIso`：过期的读数（跨天）当没有 —— 否则昨天的 `active: true`
-  // 会让"今天没播"被判成"开播了"，然后照一条不存在的场次去听、去领。
-  const gate = readGateReading(deps.store, deps.nowIso);
-  const liveCount = gate === null ? 0 : gate.liveCount;
+  // 门的结论**只从这一拍的返回值取**（`gateOut.reading`）。
+  // 不读任何存下来的副本：那份迟早会过期，而"现在谁在播"是上游每刻都能现答的。
+  // 只有口令才落盘（那是用户自己攒的业务数据）。
+  const gate = (gateOut.reading ?? null) as { active?: boolean; liveCount?: number } | null;
+  const liveCount = gate === null ? 0 : Number(gate.liveCount ?? 0);
 
   // 门自己失败 ⇒ **这一趟到此为止**。
   //

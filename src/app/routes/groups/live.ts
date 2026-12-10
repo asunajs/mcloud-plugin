@@ -6,7 +6,7 @@ import { loadBaseUrl } from '../../../mcloud/session.ts';
 import { EMPTY_SHELL_HINT_CHARS, clearLiveCodes, loadLiveCodes, loadLiveUrl, readLiveReading, readPoolSummary, saveLiveCodes } from '../../../mcloud/tasks/liveRoom.ts';
 import { xiaohongshuProfileHeaders } from '../../../mcloud/liveKouling.ts';
 import { localStamp } from '../../../mcloud/koulingPool.ts';
-import { loadGateState, readGateReading, runLiveGate } from '../../../mcloud/tasks/liveGateTask.ts';
+import { loadGateState, runLiveGate } from '../../../mcloud/tasks/liveGateTask.ts';
 import { listenReadingLine, loadListenState, runLiveListen } from '../../../mcloud/tasks/liveListen.ts';
 import { claimEnabled, collectCodes, loadDrawState, probeLiveRoom, runLiveDraw, setClaimEnabled } from '../../../mcloud/tasks/liveDraw.ts';
 import { loadWakePlan, planTrusted } from '../../../mcloud/tasks/liveAutoTask.ts';
@@ -49,7 +49,11 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: (one: AccountS
             note: '先选一个账号，才能看这个号的直播读数。',
           });
         }
-        const gate = readGateReading(one);
+        // 门读数**不缓存**：这里不给任何"上次读到的那份"。
+        // 界面进页时会现问一次（`autoProbeGateOnce` → `/live/gate/step`），
+        // 那一次拿到的才是"现在"。给缓存等于给一个迟早过期的结论 ——
+        // 而"谁在播"是上游每刻都能现答的事实，没有存的意义。
+        const gate = null;
         const listen = loadListenState(one);
         const plan = loadWakePlan(one);
         const sum = readPoolSummary(global, localStamp(nowMs), nowMs);
@@ -180,7 +184,8 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: (one: AccountS
           note: out.note,
           done: st?.step === 'done' || out.idle === true,
           step: st?.step ?? 'handshake',
-          reading: readGateReading(one),
+          // 用**这一拍刚问到的**那份（`out.reading`），不读任何存下来的东西。
+          reading: (out as { reading?: unknown }).reading ?? null,
           pool: readPoolSummary(deps.store, localStamp(Date.parse(deps.now())), Date.parse(deps.now())),
         });
       },

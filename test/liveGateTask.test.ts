@@ -23,7 +23,6 @@ import {
   STATE_READING,
   loadGateBase,
   loadGateState,
-  readGateReading,
   runLiveGate,
   saveGateBase,
 } from '../src/mcloud/tasks/liveGateTask.ts';
@@ -196,7 +195,8 @@ test('rooms：两个页签各一发（127 先、129 后），都带 JWT，且**�
   assert.equal(tabs[0]!.headers['jwttoken'], undefined, '直播族用 Authorization，不是 jwttoken');
 
   // 147606 在两个页签里都有 ⇒ 合并后只算一间
-  const reading = readGateReading(store)!;
+  // 门读数不落盘：结论随返回值走，所以这里从这一拍的返回里取。
+  const reading = (out.reading ?? null) as { rooms: { roomId: number }[] };
   assert.deepEqual(reading.rooms.map((r) => r.roomId), [147490, 147606, 147608, 147609]);
   assert.equal(out.ok, true);
 });
@@ -206,9 +206,9 @@ test('rooms：门开着 = 有「中国移动云盘」在播；`liveCount` 把两
   store.ensureSchema();
   setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
-  await runRound(store, transport);
+  const { b } = await runRound(store, transport);
 
-  const reading = readGateReading(store)!;
+  const reading = (b.reading ?? null) as { active: boolean; liveCount: number; note: string };
   assert.equal(reading.active, true);
   // 147490「福建移动」也是 status==1 ⇒ liveCount 是 2，而 active 只认那一间
   assert.equal(reading.liveCount, 2);
@@ -220,7 +220,7 @@ test('rooms：结果落**池**（日程 + 门 + 场次），「下一场」当�
   store.ensureSchema();
   setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
-  await runRound(store, transport);
+  const { b } = await runRound(store, transport);
 
   const { pool } = loadPoolFrom(store);
   assert.equal(pool.schedule.length, 4, '日程（含预告/回放）要留在池里 —— "日程不能跟着丢"');
@@ -240,7 +240,7 @@ test('rooms：**JWT 用完就抹**，而且读数里没有它（凭据不许进�
   store.ensureSchema();
   setTestAuth(store, AUTH, NOW);
   const { transport } = fakeUpstream();
-  await runRound(store, transport);
+  const { b } = await runRound(store, transport);
 
   const st = loadGateState(store)!;
   assert.equal(st.step, 'done');
@@ -292,7 +292,7 @@ test('一轮 done 之后再触发 = **新的一轮**（直播会开始，门要�
   setTestAuth(store, AUTH, NOW);
   const { transport, sent } = fakeUpstream();
 
-  await runRound(store, transport);
+  const { b } = await runRound(store, transport);
   assert.equal(loadGateState(store)!.step, 'done');
 
   const again = await runLiveGate(deps(store, transport)); // 新一轮的 handshake
@@ -312,7 +312,7 @@ test('base 口子：一个值同时替换**两台主机**（user-njs 与 v.cmcc-
   assert.equal(loadGateBase(store), 'http://127.0.0.1:19000', '存的时候去掉尾斜杠');
 
   const { transport, sent } = fakeUpstream();
-  await runRound(store, transport);
+  const { b } = await runRound(store, transport);
   assert.equal(sent.length, 4);
   for (const s of sent) assert.match(s.url, /^http:\/\/127\.0\.0\.1:19000\//);
 });
@@ -362,7 +362,7 @@ test('路由 POST /api/live/gate/step：一步一发（两步推完），读数�
   assert.equal(second.pool.validCount, 0, '门是只读的：它不改口令的有效性');
 });
 
-test('路由 GET /api/live：带上门的读数（界面那一行）', async () => {
+test('路由 GET /api/live：**不回放**门读数，界面进页时自己现问一次', async () => {
   const store = memAccountStore('test');
   store.ensureSchema();
   setTestAuth(store, AUTH, NOW);
@@ -371,10 +371,11 @@ test('路由 GET /api/live：带上门的读数（界面那一行）', async () 
   await runRound(store, transport);
 
   const body = JSON.parse((await callRoute(d, 'GET', '/plugins/mcloud/api/live')).body) as {
-    gate: { active: boolean; rooms: unknown[] };
+    gate: unknown;
   };
-  assert.equal(body.gate.active, true);
-  assert.equal(body.gate.rooms.length, 4);
+  // 页面初始读数不携带"上次谁在播" —— 那一刻没现问过，就如实说没有。
+  // 界面进直播页会调 `/live/gate/step` 现问（`autoProbeGateOnce`）。
+  assert.equal(body.gate, null, '门读数不许回放');
 });
 
 test('路由 POST /api/config：`gateBase` 与 `baseUrl` **互不影响**（只改传了的那个）', async () => {
@@ -411,32 +412,32 @@ test('池里的口令状态**不受门影响**（门只写日程与门开没开�
   note(seeded, ['云盘AI高效复盘'], 'xiaohongshu', Date.parse(NOW));
   store.setState(POOL_KEY, serializePool(seeded), NOW);
 
-  await runRound(store, transport);
+  const { b } = await runRound(store, transport);
   const { pool } = loadPoolFrom(store);
   assert.equal(codeState(pool, '云盘AI高效复盘'), 'unknown', '门不改口令状态（唯一的验证途径是拿去领）');
   assert.equal(validCount(pool), 0);
 });
 
-test('⚠ 门读数**跨天就作废**：昨天 active=true 不能当今天开播', async () => {
-  // 现场：`gate.reading` 停在 12-08 的 active=true，12-09 那趟门在第 ② 步失败
-  // （没有新读数），判据却拿旧那条当"开播了"，照着不存在的场次去听、去领。
+test('⚠ 门读数**不落盘**：state 里不留副本，结论只随返回值走', async () => {
+  // 这个键曾经存在过（`mcloud.live.gate.reading`），先按"跨天作废"打补丁、
+  // 再按"当天有效"打补丁 —— 每次都在追同一个问题：存下来的那一刻已经过去了。
+  // 「现在谁在播」是上游每刻都能现答的事实，缓存它只会造出一个迟早错的副本。
+  // 只有口令值得落盘（那是用户自己攒的业务数据，重问拿不回来）。
   const store = memAccountStore('test');
-  const old = {
-    at: '2026-12-08T08:12:51.987Z',
-    active: true,
-    liveCount: 3,
-    rooms: [],
-    note: '',
-    target: '中国移动云盘',
-  };
-  store.setState('mcloud.live.gate.reading', JSON.stringify(old), '2026-12-08T08:12:51.987Z');
+  store.ensureSchema();
+  setTestAuth(store, AUTH, NOW);
+  const { transport } = fakeUpstream();
+  const { b } = await runRound(store, transport);
 
-  // 不给 nowIso：原样返回（界面/调试要能看"上次读到什么"）
-  assert.ok(readGateReading(store), '不传 nowIso 时照旧返回');
+  // 返回值里有这一拍的结论
+  const reading = (b.reading ?? null) as { active: boolean; liveCount: number } | null;
+  assert.ok(reading, '结论要随返回值带出来');
+  assert.equal(reading.active, true);
 
-  // 同一天：仍然有效
-  assert.ok(readGateReading(store, '2026-12-08T15:30:00.000Z'), '同一天内还算数');
-
-  // 跨天：作废
-  assert.equal(readGateReading(store, '2026-12-09T15:30:00.000Z'), null, '跨天必须作废');
+  // state 里**没有**这个键
+  assert.equal(
+    store.getState('mcloud.live.gate.reading'),
+    null,
+    '门读数不许落盘 —— 存下来就一定会有人读到过期的那份',
+  );
 });

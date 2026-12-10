@@ -141,42 +141,12 @@ export function loadGateState(store: Pick<Store, 'getState'>): GateState | null 
   return parseJson<GateState>(store.getState(STATE_GATE));
 }
 
-/**
- * 上一次的门读数，**过期的当没有**。
- *
- * # 为什么要过期
- *
- * 读数是「那一刻谁在播」的快照，用途只有一个：回答"现在值不值得去听"。
- * 而直播每天开、每天关 —— 昨天的 `active: true` 今天原样读出来，就会把
- * 「今天没播」判成「开播了」，然后照着一条不存在的场次去听弹幕、去领口令。
- *
- * 现场：`gate.reading` 停在 12-08 的 `active: true`，12-09 那趟门在第 ② 步
- * 失败（没有新读数），判据却拿旧的那条当"开播了"。
- *
- * 所以按**跨天即失效**：本地日期一变就当没读过。不用"N 小时"是因为任务
- * 一天只跑两次（10:30 / 15:30），小时级的窗口会让 10:30 的读数在 15:30
- * 还"有效"，而中间那场早散了。
- *
- * @param nowIso 当前时刻（`deps.nowIso`）。给了才判过期；不给就原样返回
- *   （给"只是想看看上次读到什么"的界面/调试用）。
- */
-export function readGateReading(
-  store: Pick<Store, 'getState'>,
-  nowIso?: string,
-): GateReading | null {
-  const r = parseJson<GateReading>(store.getState(STATE_READING));
-  if (r === null || nowIso === undefined) return r;
-  if (!sameLocalDay(r.at, nowIso)) return null;
-  return r;
-}
-
-/** 两个 ISO 时刻是不是**本地同一天**。解析不出来就当不同天（宁可重探一次）。 */
-function sameLocalDay(a: string, b: string): boolean {
-  const ta = Date.parse(a);
-  const tb = Date.parse(b);
-  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return false;
-  return new Date(ta).toLocaleDateString('sv') === new Date(tb).toLocaleDateString('sv');
-}
+// 门读数**没有读取函数**：它不落盘，结论随 `runLiveGate` 的返回值走。
+//
+// 这里曾经有 `readGateReading(store, nowIso?)`，先按"跨天作废"打补丁、
+// 再按"当天有效"打补丁 —— 每次都在追同一个问题：**存下来的那一刻已经过去了**。
+// 「现在谁在播」是上游每刻都能现答的事实，缓存它只会造出一个迟早错的副本。
+// 只有口令值得落盘（那是用户自己攒的业务数据，重问拿不回来）。
 
 /**
  * 推进一步（**一次调用最多两发上游请求** —— 见文件头）。
@@ -283,7 +253,9 @@ async function roomsStep(
     note,
     target: KOULING_ANCHOR,
   };
-  deps.store.setState(STATE_READING, JSON.stringify(reading), deps.nowIso);
+  // 注意：**不落盘**。门读数是「这一刻谁在播」，它只在本次运行里有意义 ——
+  // 存下来就一定会有人读到过期的那份（跨天/跨场），而"谁在播"是上游每刻都能
+  // 现问的事实，没有缓存的价值。只有口令可以缓存（那是用户自己攒的业务数据）。
 
   // 注意：**凭据抹掉**：该次用完了（见文件头）
   delete st.jwt;
@@ -296,7 +268,13 @@ async function roomsStep(
   // 注意：该次**到这就完了**（rooms 已经判完"在不在播"），带 `idle: true` 让 drain
   // 收手。不带的话，collect 那个 drain 会再走第三步：done → 新一轮 → **重新握手**
   // 两发 SSO/JWT —— 白打，还把刚抹掉的凭据又留进袋里（F-145）。
-  return { ok: true, idle: true, note: `${note}（页签 ${GATE_TAB_IDS.join('/')}，共 ${rooms.length} 间房）` };
+  return {
+    ok: true,
+    idle: true,
+    note: `${note}（页签 ${GATE_TAB_IDS.join('/')}，共 ${rooms.length} 间房）`,
+    // 本次的结论随返回值交给调用方 —— 不经过 state，所以不存在"读到上一次的"。
+    reading,
+  };
 }
 
 /**

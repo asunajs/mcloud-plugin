@@ -240,6 +240,14 @@ export interface TaskOutcome {
   idle?: boolean;
   /** 动作做了、但还在等服务端确认（不是失败，也不该染红整趟）。 */
   pending?: boolean;
+  /**
+   * 这一拍**当场问到**的读数（只在本次调用内有效）。
+   *
+   * 有些事实是"上游每刻都能现答"的（比如直播门：现在谁在播），把它们存进
+   * state 只会造出一个迟早过期的副本。这类结果就随返回值走 —— 谁要谁当场拿，
+   * 拿不到就是没问，而不是"上次读到的那份"。
+   */
+  reading?: unknown;
 }
 
 export interface TaskSpec {

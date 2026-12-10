@@ -19,7 +19,7 @@ import { VERDICT_TEXT, readExchangeList, readPickCache, readSubscriptions } from
 import { EMPTY_SHELL_HINT_CHARS, loadLiveCodes, loadLiveUrl, readLiveReading, readPoolSummary } from '../../mcloud/tasks/liveRoom.ts';
 import { XIAOHONGSHU_KOULING_PROFILE_URL } from '../../mcloud/liveKouling.ts';
 import { accountKey, loadFreshPool, localStamp } from '../../mcloud/koulingPool.ts';
-import { loadGateBase, readGateReading } from '../../mcloud/tasks/liveGateTask.ts';
+import { loadGateBase } from '../../mcloud/tasks/liveGateTask.ts';
 import { accountDomainOf, loadAccounts } from '../../mcloud/accounts.ts';
 import { listenReadingLine, loadImBase, loadListenRoom, loadListenSeconds, loadListenState, loadWsBase, loadWsHeartbeat } from '../../mcloud/tasks/liveListen.ts';
 import { loadWakePlan } from '../../mcloud/tasks/liveAutoTask.ts';
@@ -162,7 +162,10 @@ export function buildReadings(deps: RouteDeps, accountId: string): Record<string
     live: (() => {
       // 直播页看的是**界面选中的那个号**；共享口令/池仍是全局键。
       const liveOne = one;
-      const liveGate = readGateReading(liveOne);
+      // 门读数**不缓存也不回放**：这里是"页面初始读数"，那一刻没有现问过，
+      // 就如实给 `null`。界面进直播页时会现问一次（`autoProbeGateOnce`），
+      // 那一次的结果才代表"现在"。给一份旧的等于让页头说一件已经过去的事。
+      const liveGate = null;
       const liveListen = loadListenState(liveOne);
       return {
       reading: readLiveReading(liveOne),
