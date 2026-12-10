@@ -157,6 +157,10 @@ export async function drain(
         steps,
         note: brief(r.note, opts.label),
         notes,
+        // **这一格不能漏**：状态机常常"走完最后一步"就 `idle`（门的 rooms 步就是），
+        // 而结论正是那一步带回来的。漏了它，调用方拿到 `undefined`，
+        // 于是"门明明说在播"却被判成"没在播"。
+        reading: lastReading,
       };
     }
   }

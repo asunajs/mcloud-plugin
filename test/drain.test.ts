@@ -262,3 +262,19 @@ test('⚠ 走完的那句不带步数 —— 步数是实现细节，用户要�
   assert.doesNotMatch(r.note, /步走完/, `不许出现"步走完"：${r.note}`);
   assert.equal(r.note, '1 条口令领到 1 条，进账 10 朵', '要留最后一步的原话');
 });
+
+test('⚠ `idle` 收尾也要把 `reading` 带出来', async () => {
+  // 状态机常常"走完最后一步"就 idle（门的 rooms 步就是），结论正是那一步带回来的。
+  // 漏了它，调用方拿到 undefined —— 门明明说在播，却被判成"没在播"。
+  let n = 0;
+  const r = await drain(
+    async () => {
+      n += 1;
+      return { ok: true, idle: true, note: '开播了', reading: { active: true, liveCount: 1 } };
+    },
+    deps(),
+    { label: '有没有开播' },
+  );
+  assert.equal(r.idle, true);
+  assert.deepEqual(r.reading, { active: true, liveCount: 1 }, 'idle 那支也要带 reading');
+});
