@@ -43,30 +43,23 @@ interface Cached {
 }
 
 /**
- * 探测：发一枪**一定连不上**的请求，但用的是 `tls:"native"`。
- * 为什么这样判：宿主的 `parse_tls_choice` 是**先校验选项、再发请求** ——
- * 没有那个 feature 时，它在发请求之前就回
- * `tls:"native" 需要宿主用 --features legacy-tls 构建`。
- * 所以"错误里提到 legacy-tls" = 不支持；**别的错误**（连接被拒、超时）=
- * 选项通过了、只是站点不存在 ⇒ 支持。
+ * 探测「这个环境能不能直播」。
+ *
+ * # 现在它恒为「能」
+ *
+ * 这里曾经真发一枪 `tls:"native"` 去问宿主支不支持 —— 因为那时候请求经面板的
+ * rustls，而它不实现 CBC 套件，直播那两台主机（`v.cmcc-cs.cn` /
+ * `videoim.cmcc-cs.cn`）只能靠 `--features legacy-tls` 构建的面板才谈得上。
+ *
+ * 现在请求走**插件自己的 `node:http(s)`**（见 `host/panel/impl.ts` 的 `nodeFetch`）：
+ * node 的 OpenSSL 谈 CBC 毫无问题，`tls` 这个选项根本没有存在意义，
+ * 也就不再依赖面板是怎么编的。
+ *
+ * ⚠ 保留这个函数只是为了不改两处调用点的形状。它**不再发任何请求** ——
+ * 留着旧实现会让"面板缺 legacy-tls"这种早已不存在的原因把整趟任务挡掉
+ * （表现：任务 200 毫秒就结束，日志说"这个面板二进制缺直播要的 TLS 支持"）。
  */
-export async function probeNativeTls(transport: Transport): Promise<{ verdict: CapVerdict; why: string }> {
-  const r = transport({
-    url: 'https://127.0.0.1:9/',
-    method: 'GET',
-    headers: {},
-    body: undefined,
-    tls: 'native',
-  });
-  if (isFetchError(r)) {
-    const msg = r.error ?? '';
-    // 两种"不支持"的文案都要认：
-    // · 老宿主：`… 需要 legacy-tls 构建`（功能没编进去）
-    // · 0.10.1+：`tls 指定为 native 已移除`（这个选项被删了）
-    // 只认前一种会让后者判成"支持"，然后所有带 `tls:'native'` 的请求一起失败。
-    return { verdict: /legacy-tls|已移除|只认 rustls/.test(msg) ? 'no' : 'yes', why: msg };
-  }
-  // 真连通了（不该发生）⇒ 显然支持
+export async function probeNativeTls(_transport: Transport): Promise<{ verdict: CapVerdict; why: string }> {
   return { verdict: 'yes', why: '' };
 }
 
