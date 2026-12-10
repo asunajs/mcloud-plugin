@@ -15,7 +15,7 @@ import type { RunStep } from '../../mcloud/runLog.ts';
 import { rawStoreOf } from '../../store/scope.ts';
 import type { TaskDeps, TaskOutcome } from '../../mcloud/tasks/base.ts';
 import { runLiveGate } from '../../mcloud/tasks/liveGateTask.ts';
-import { clearListenCooldown, loadListenSeconds, runLiveListen } from '../../mcloud/tasks/liveListen.ts';
+import { clearListenCooldown, clearListenState, loadListenSeconds, runLiveListen } from '../../mcloud/tasks/liveListen.ts';
 import type { ListenDeps } from '../../mcloud/tasks/liveListen.ts';
 import { runLiveRoom } from '../../mcloud/tasks/liveRoom.ts';
 import { verifyCode } from '../../mcloud/tasks/liveVerify.ts';
@@ -250,6 +250,12 @@ export async function collectOnce(
   let listenStop = '';
   /** 本次运行已经拿去验过的口令（同一个口令不重复验：重复领只会回 200112）。 */
   const verified = new Set<string>();
+  // **新的一趟，从头听**：清掉上一次留下的进度。
+  //
+  // 进度只活在进程内存里（见 `liveListen.loadListenState` 那段说明），但同一进程
+  // 里连着跑两趟时它还在 —— 上一趟收尾在 `listen`/`done`，这一趟读回来就会
+  // 以为"已经在听"，然后一拍都不发。口令池该跨趟保留，执行状态不该。
+  clearListenState(deps.store);
   const ld = listenDeps(ctx, deps);
   // 听满用户设的窗口。**不按账号数扣减**：
   // 原来那套"25 秒/号 + 10 秒底"的预留，本意是给后面的领取留时间，代价却是

@@ -55,6 +55,7 @@ import { applyRoomRequest, parseApplyRoom } from '../liveIm.ts';
 import { wakeSleepMs } from './liveAutoTask.ts';
 import { parseSsoToken } from '../h5session.ts';
 import { loadAuthRaw } from '../sessionExchange.ts';
+import { accountIdOf } from '../../store/scope.ts';
 import { parseAuthorization } from '../authRefresh.ts';
 import { extractKouling, hasKouling, isKoulingHead, isKoulingMarker } from '../liveKouling.ts';
 import { KOULING_ANCHOR, loadFreshPool, note, savePoolTo } from '../koulingPool.ts';
@@ -252,8 +253,45 @@ const parseJson = <T,>(raw: string | null): T | null => {
   }
 };
 
+/**
+ * 听弹幕的进度：**只活在进程内存里，不落盘**。
+ *
+ * # 为什么不落盘
+ *
+ * 这份状态描述的是"**这一条连接现在走到哪一步**"：`jwt`、`accessToken`、
+ * `chatRoomId`、`handle`、收帧计数……它们全部与**当前这个进程里的那条 WS 连接**
+ * 绑着。连接一断、进程一重启，这些值就没有任何意义。
+ *
+ * 存进 SQLite 的后果是它会在下次启动时被**原样读回来**：`step` 还停在
+ * `handshake`（或者更糟，`listen`），而那条连接早没了 —— 于是
+ * "以为在听"、"永远卡在第一步"，而日志里看不出任何异常。
+ * 口令池才是业务数据（该落盘）；这是执行状态（不该落盘）。
+ *
+ * 按账号分键：多账号各有各的连接。
+ */
+const listenStates = new Map<string, ListenState>();
+
+/** 进程内的键：账号 id（拿不到就 `default`，与单账号那套一致）。 */
+function listenKey(store: Pick<Store, 'getState'>): string {
+  return accountIdOf(store) ?? 'default';
+}
+
 export function loadListenState(store: Pick<Store, 'getState'>): ListenState | null {
-  return parseJson<ListenState>(store.getState(STATE_LISTEN));
+  return listenStates.get(listenKey(store)) ?? null;
+}
+
+/**
+ * 写内存态（`persist` 的实现）。名字保留，是为了让 19 个调用点不用动。
+ * 导出是给**测试**用的：它要在两次调用之间改"开连接的时刻"这类字段，
+ * 而那份状态现在不在 store 里，`store.setState` 写不进去。
+ */
+export function saveListenState(store: Pick<Store, 'getState'>, st: ListenState): void {
+  listenStates.set(listenKey(store), st);
+}
+
+/** 清掉一个账号的进度（收尾/换号时用）。 */
+export function clearListenState(store: Pick<Store, 'getState'>): void {
+  listenStates.delete(listenKey(store));
 }
 
 export function loadWsBase(store: Pick<Store, 'getState'>): string {
@@ -331,7 +369,9 @@ export function clearListenCooldown(store: Store, nowIso: string): boolean {
   if (st === null || st.nextCheckAtMs === undefined) return false;
   const next: ListenState = { ...st };
   delete next.nextCheckAtMs;
-  store.setState(STATE_LISTEN, JSON.stringify(next), nowIso);
+  // 走内存（执行状态不落盘，见 `loadListenState` 那段说明）。
+  saveListenState(store, next);
+  void nowIso;
   return true;
 }
 
@@ -496,7 +536,8 @@ export function saveTaskListenSeconds(store: Store, seconds: number, nowIso: str
 }
 
 function persist(deps: ListenDeps, st: ListenState): void {
-  deps.store.setState(STATE_LISTEN, JSON.stringify(st), deps.nowIso);
+  // **只写内存**：见 `loadListenState` 那段说明（执行状态不落盘）。
+  saveListenState(deps.store, st);
 }
 
 function stepFail(deps: ListenDeps, st: ListenState, note: string): TaskOutcome {

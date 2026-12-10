@@ -23,6 +23,8 @@ import {
   DEFAULT_LISTEN_SECONDS,
   EMPTY_GIVEUP_MS,
   IDLE_RECHECK_MS,
+  clearListenState,
+  saveListenState,
   RECV_SLICE_MS,
   STATE_LISTEN,
   liveWsUrl,
@@ -277,6 +279,14 @@ function deps(store: ReturnType<typeof memAccountStore>, transport: Transport, h
  * 判据无关 —— 那种"改一处红一片"的测试很快就会被改成"随便多推几步"。
  * 这里按 `step` 判，`listen` / `done` 就停。
  */
+// 进度只活在进程内存里（见 `liveListen.loadListenState`），同一进程里
+// 各用例共用账号 id 会互相串 —— 每条用例开头清一次。
+function freshStore(id = 'test') {
+  const s = memAccountStore(id);
+  clearListenState(s);
+  return s;
+}
+
 async function advanceToListen(
   store: ReturnType<typeof memAccountStore>,
   transport: Transport,
@@ -296,7 +306,7 @@ async function advanceToListen(
 // ① 冷却：门关着时一发都不发
 
 test('门关着 ⇒ 记一次冷却，冷却期内**一发请求都不发**', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: false });
   const f = fakeHost([]);
@@ -320,7 +330,7 @@ test('门关着 ⇒ 记一次冷却，冷却期内**一发请求都不发**', as
 });
 
 test('冷却到点之后会重新检查（不是永远不看了）', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: false });
   const f = fakeHost([]);
@@ -338,7 +348,7 @@ test('冷却到点之后会重新检查（不是永远不看了）', async () =>
 // ② 没有聊天室就不开 WS
 
 test('`chatRoomId` 是空/null ⇒ **不开 WS**，如实说"没有聊天室"', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true, chatRoomId: null });
   const f = fakeHost([]);
@@ -356,7 +366,7 @@ test('`chatRoomId` 是空/null ⇒ **不开 WS**，如实说"没有聊天室"', 
 });
 
 test('roomBeat 是 **POST** 到 `/api/room/front/roomBeat`，房间号在 body 里', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost([]);
@@ -372,7 +382,7 @@ test('roomBeat 是 **POST** 到 `/api/room/front/roomBeat`，房间号在 body �
 // ③ `o` → PROVISION
 
 test('收到 SockJS 的 `o` 之后才发 PROVISION（command=3），而且**只发一次**', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost(['o', provisionAckFrame()]);
@@ -397,7 +407,7 @@ test('⚠ PROVISION 的 `auth` 必须是 ③ 换来的 WS 凭据，不是门的�
   // 拿门户票当 WS 凭据：连得上、心跳通、PROVISION 也回 —— 但服务端**不推房间消息**，
   // 表现是"一条弹幕都收不到"，和"这间房没人说话"一模一样。
   // 原来的测试只断言"发了一帧 command=3"，没看 auth 里装的是什么，所以这一条漏了过去。
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost(['o', provisionAckFrame()]);
@@ -416,7 +426,7 @@ test('⚠ PROVISION 的 `auth` 必须是 ③ 换来的 WS 凭据，不是门的�
 // ④ 弹幕文本进池
 
 test('弹幕帧 ⇒ 文本解出来、**口令进池且来源是 `danmaku`**、并且回了 ack', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost(['o', provisionAckFrame(), danmakuFrame('小红花口令：一键9图出圈')]);
@@ -441,7 +451,7 @@ test('弹幕帧 ⇒ 文本解出来、**口令进池且来源是 `danmaku`**、�
 });
 
 test('观众在问「口令是什么」⇒ **不进池**（它是提问，不是口令）', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost(['o', provisionAckFrame(), danmakuFrame('口令是什么？')]);
@@ -455,7 +465,7 @@ test('观众在问「口令是什么」⇒ **不进池**（它是提问，不是
 // ⑤ 结束条件
 
 test('窗口到点 ⇒ **主动** `ws_close`，并把状态收尾成 done', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost(['o', provisionAckFrame()], 'timeout');
@@ -479,7 +489,7 @@ test('窗口到点 ⇒ **主动** `ws_close`，并把状态收尾成 done', asyn
 test('⚠ 连着但一帧都不来（90 秒零心跳）⇒ 不等满窗口，如实报听不到', async () => {
   // 故障现场：9 分钟只收到 1 帧（SockJS 的 `o`），连 `h` 心跳都没有 ——
   // 连接在、但服务端不喂数据（那一趟 HTTP 门同时 401，同一张票被拒）。
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost(['o'], 'timeout');
@@ -488,11 +498,8 @@ test('⚠ 连着但一帧都不来（90 秒零心跳）⇒ 不等满窗口，如
   assert.ok(st);
 
   // 把"开这条连接的时刻"往前拨过观察期
-  store.setState(
-    STATE_LISTEN,
-    JSON.stringify({ ...st, openedAtMs: Date.now() - (EMPTY_GIVEUP_MS + 1000) }),
-    NOW,
-  );
+  // 进度在内存里，`store.setState` 写不进去 —— 用 `saveListenState`。
+  saveListenState(store, { ...st, openedAtMs: Date.now() - (EMPTY_GIVEUP_MS + 1000) });
   const out = await runLiveListen(deps(store, up.transport, f.host));
   assert.equal(out.ok, false, '听不到数据不能报「正在听」');
   assert.match(out.note, /听不到数据/);
@@ -502,33 +509,30 @@ test('⚠ 连着但一帧都不来（90 秒零心跳）⇒ 不等满窗口，如
 });
 
 test('句柄不在了（面板重启过）⇒ **重新走一遍门**，不假装还在听', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost([]);
   // 造一个"listen 阶段但句柄已失效"的状态（重启后就是这样）
-  store.setState(
-    STATE_LISTEN,
-    JSON.stringify({
-      step: 'listen',
-      windowStartMs: Date.parse(NOW),
-      frames: 3,
-      danmakuFrames: 1,
-      acks: 0,
-      codes: [],
-      jwt: 'LIVE-JWT-1',
-      chatRoomId: '123',
-      startedAt: NOW,
-    }),
-    NOW,
-  );
+  // 进度在内存里（`store.setState` 写不进去）。
+  saveListenState(store, {
+    step: 'listen',
+    windowStartMs: Date.parse(NOW),
+    frames: 3,
+    danmakuFrames: 1,
+    acks: 0,
+    codes: [],
+    jwt: 'LIVE-JWT-1',
+    chatRoomId: '123',
+    startedAt: NOW,
+  });
   const out = await runLiveListen(deps(store, up.transport, f.host));
   assert.match(out.note, /重新走一遍门|句柄/, out.note);
   assert.equal(loadListenState(store)?.step, 'handshake');
 });
 
 test('连上就断 ⇒ 只报"断了"，不把它当成"听完了"', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   // 第一读就 close（不是 `o`）
@@ -540,7 +544,7 @@ test('连上就断 ⇒ 只报"断了"，不把它当成"听完了"', async () =>
 // 口子与常量
 
 test('WS 口子：默认是真主机，配了就换（拼出来的形状照抓包 §一）', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   assert.equal(loadWsBase(store), BASE_VIDEO_IM_WS);
   saveWsBase(store, 'ws://127.0.0.1:19000/', NOW);
   assert.equal(loadWsBase(store), 'ws://127.0.0.1:19000');
@@ -548,7 +552,7 @@ test('WS 口子：默认是真主机，配了就换（拼出来的形状照抓�
 });
 
 test('`ws://` 的 mock **不填** `tls`（否则默认构建的面板会直接报错，e2e 就跑不动）', async () => {
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   saveWsBase(store, 'ws://127.0.0.1:19000', NOW);
   const up = fakeUpstream({ live: true });
@@ -571,7 +575,7 @@ test('一拍最多读 RECV_SLICE_MS 这么久（预算 2000ms 之内）', async 
 test('链的顺序照 mcloud：换票 → **取 WS 凭据** → 问聊天室 → **进房间** → 才连 WS', async () => {
   // 注意：该顺序来自实际环境验证：漏掉 userToken / member/apply 时
   // 「连得上、心跳通、就是没有弹幕」—— 而 permille 顺序错了就是这个现象。
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   const f = fakeHost(['o', provisionAckFrame()]);
@@ -599,7 +603,7 @@ test('诊断口子：指定房间号 ⇒ **不走主播昵称那套判据**，�
   // 注意：它存在的理由：`h`（SockJS 心跳）只在服务端静默满 25 秒后才发，正常那间房
   // 一直有人说话 ⇒ 那个分支**走不到**（F-039 就这么"没复现"过一次）。
   // 指定一间安静的房间就能把它逼出来 ⇒ 需要一个绕过"按昵称选房"的口子。
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   store.setState('mcloud.live.listen_room', '147849', NOW);
   const up = fakeUpstream({ live: false }); // 主播**没在播**（按昵称那套会判"门关着"）
@@ -615,7 +619,7 @@ test('诊断口子：指定房间号 ⇒ **不走主播昵称那套判据**，�
 test('收到 SockJS 心跳 `h` ⇒ **继续听**（不当收尾理由），并且记进读数', async () => {
   // 注意： 验证：安静的房里 90 秒来 6 拍 `h`，插件一次不回，连接一直活着
   // ⇒ 原来那版"收到 h 就收尾"是白白丢掉听的时间。
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
   // 脚本：o → PROVISION 响应 → h → 再一条弹幕（证明 h 之后机器照常工作）
@@ -644,7 +648,7 @@ test('门关着那条读数要带上"上次真探"的时刻（空闲日志去重
   // 注意： 实机 soak：`live-listen` 每 10 秒醒一次，空闲时读数**一模一样**，
   // 日志去重后一个 5 分钟窗口只剩一行 —— 如果那一行不带"真探时刻"，
   // "真探过"与"只是把旧读数重复一遍"在日志里**分不开**（当时是靠数 ①/② 才分清的）。
-  const store = memAccountStore('test');
+  const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: false }); // 主播没在播 ⇒ 门关着那条分支
   const f = fakeHost(['o']);
@@ -655,4 +659,23 @@ test('门关着那条读数要带上"上次真探"的时刻（空闲日志去重
   const line = listenReadingLine(st!);
   assert.match(line, /上次真探 \d\d:\d\d:\d\d/, `读数里要写出来：${line}`);
   void notes;
+});
+
+test('⚠ 听弹幕的进度**不落盘**：state 里不许出现这个键', async () => {
+  // 它是"这一条连接现在走到哪一步"：jwt / accessToken / chatRoomId / handle
+  // 全部与当前进程里的那条 WS 连接绑着。存进 SQLite 会在下次启动被原样读回来，
+  // 于是"以为在听"、"永远卡在 handshake"，而日志里看不出异常。
+  // 口令池才是业务数据（该落盘）。
+  const store = freshStore();
+  setTestAuth(store, AUTH, NOW);
+  const up = fakeUpstream({ live: true });
+  const f = fakeHost(['o', provisionAckFrame()]);
+  await advanceToListen(store, up.transport, f.host);
+
+  assert.ok(loadListenState(store), '内存里有进度');
+  assert.equal(
+    store.getState('mcloud.live.listen'),
+    null,
+    '不许写进 state —— 执行状态不落盘',
+  );
 });
