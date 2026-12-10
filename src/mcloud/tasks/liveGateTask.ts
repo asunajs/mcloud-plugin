@@ -8,7 +8,7 @@
 // 权威源：mcloud 的 `mcloud-tasks/src/live_room.rs::gate_jwt` / `gate_rooms`
 // （编排层那三步）+ `mcloud-upstream/src/live_room.rs`（协议层，见 `../liveGate.ts`）。
 //
-// # 门是**实证**的，不是"接线完成、实际环境未验证"
+// # 门是**实证**的
 //
 // mcloud 那边把证据等级分得很细，这一段是**实证**那一档：出处是抓包
 // `app-live-redflower-samples.txt` 的 §5.3（第 345–365 行）与证据等级表（第 466–475 行）。
@@ -53,7 +53,8 @@
 //
 // ```text
 // 池（koulingPool.noteProbe）：日程 + 门开没开 + 场次 —— 「下一场」与"封场"的判据来源
-// 读数（STATE_READING）：界面那张卡片要看的那几个数（门开没开、看到几间房）
+// 本次读数：**随返回值交给调用方**（`TaskOutcome.reading`），不落任何 state ——
+//   「现在谁在播」是上游每刻都能现答的，存一份下来只会造出一个迟早过期的副本
 // ```
 
 
@@ -82,8 +83,6 @@ import type { Store } from '../../store/types.ts';
 
 /** 一轮的状态（**含凭据** —— 见文件头"跑完就抹"）。 */
 export const STATE_GATE = 'mcloud.live.gate';
-/** 读数（界面用，**不含凭据**）。 */
-export const STATE_READING = 'mcloud.live.gate.reading';
 /** 门的上游基址（**CI 的口子**，见 [`loadGateBase`]）。 */
 export const STATE_GATE_BASE = 'mcloud.live.gate_base';
 
@@ -240,7 +239,7 @@ async function roomsStep(
   const note = gateReadingLine(rooms);
 
   // 落池：日程（含预告/回放）+ 门开没开（`noteProbe` 内部也会记门的状态）
-  const { pool } = loadPoolFrom(deps.store);
+  const { pool } = loadPoolFrom(deps.store, nowMs);
   normalize(pool, nowMs);
   noteProbe(pool, toProbeRooms(rooms), hit.length > 0, nowMs);
   savePoolTo(deps.store, pool, deps.nowIso);
@@ -302,7 +301,7 @@ export function gatePoolSummary(
   nowLocal: string,
   nowMs: number,
 ): PoolSummary {
-  const { pool } = loadPoolFrom(store);
+  const { pool } = loadPoolFrom(store, nowMs);
   return poolSummary(pool, nowLocal, nowMs);
 }
 

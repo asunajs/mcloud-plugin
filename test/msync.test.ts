@@ -340,7 +340,7 @@ test('identification(15) = ASCII `cmos_im2` + 8 字节；前缀与总长照实�
   assert.equal(toHex(f15.subarray(0, 8)), toHex(utf8('cmos_im2')), '前缀逐字节（⚠ 有那个 `2`）');
   assert.equal(toHex(f15.subarray(8)), CAPTURE_IDENT_TAIL_HEX, '后 8 字节按注入值原样写');
 
-  // 不注入时用 `nowMs` 的 64 位大端（确定性替代 —— 实拍那 8 字节的算式未判定）。
+  // 不注入时用 `nowMs` 的 64 位大端（确定性替代）。
   const auto = fieldBytes(encodeHeartbeat(CAPTURE_NOW_MS), 15).subarray(8);
   assert.equal(auto.length, 8);
   assert.equal(toHex(auto), '000001a0cd2024d8', 'BE64(1790147831000)：确定性、可断言（⚠ 与实拍值不同）');
@@ -514,7 +514,7 @@ test('msgId 是 19 位十进制 ⇒ 必须用 BigInt（`Number` 会悄悄改值�
 test('认不出的字段被跳过（proto3 前向兼容）', async () => {
   // 实拍那帧里就有一堆插件不读的字段（`payload.2.3` / `.4` / `.5`、`MessageBody.5` 的 ext…），
   // 解码照样拿到文本 ⇒ 这本身就是"跳过"的证据（上面那条已经覆盖）。
-  // 再补一条**没有实拍**的：未知的高编号字段 + packed（wire 2）的 encryptType(11)。
+  // 再补一条：未知的高编号字段 + packed（wire 2）的 encryptType(11)。
   const known = [...varField(8, 2), ...lenField(9, lenField(2, [...lenField(1, utf8('42')), ...lenField(6, lenField(4, lenField(2, utf8('口令是AAA'))))]))];
   const weird = new Uint8Array([
     ...varField(99, 7), // 未知字段（wire 0）

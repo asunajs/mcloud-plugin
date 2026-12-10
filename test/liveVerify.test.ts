@@ -5,13 +5,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memAccountStore } from '../src/store/memory.ts';
+import { accountStore, rawStoreOf } from '../src/store/scope.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
-import { emptyPool, loadPoolFrom, note, savePoolTo } from '../src/mcloud/koulingPool.ts';
+import { accountClaimed, emptyPool, loadPoolFrom, note, savePoolTo } from '../src/mcloud/koulingPool.ts';
 import { verifyCode } from '../src/mcloud/tasks/liveVerify.ts';
+import { accountOf } from '../src/mcloud/tasks/liveRoomRules.ts';
+import { setTestAuth } from './helpers.ts';
 import type { Transport } from '../src/mcloud/client.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 
 const NOW = '2026-11-17T02:00:00.000Z';
+const AUTH = `Basic ${Buffer.from('mobile:13800013800:token').toString('base64')}`;
 const SESSION = { cookie: 'c=1', jwt: 'JWT-1', deviceId: 'dev-1', savedAt: NOW };
 
 /** 记账的假上游：余额 100 → 110，口令按 `drawCode` 回。 */
@@ -77,4 +81,27 @@ test('口令不对（200108）⇒ 无效', async () => {
   const { transport } = fakeUpstream(200108);
   const out = await verifyCode({ store, transport, nowIso: NOW }, [], '丙');
   assert.equal(out.state, 'invalid');
+});
+
+test('验证成功后所有选中账号依次领：两个号各领一次', async () => {
+  const store = memAccountStore('test');
+  store.ensureSchema();
+  const raw = rawStoreOf(store);
+  const authB = `Basic ${Buffer.from('mobile:19900000000:token').toString('base64')}`;
+  const sa = accountStore(raw, 'a');
+  const sb = accountStore(raw, 'b');
+  setTestAuth(sa, AUTH, NOW);
+  setTestAuth(sb, authB, NOW);
+  for (const s of [sa, sb]) s.setState(SESSION_KEY, JSON.stringify(SESSION), NOW);
+  const pool = emptyPool();
+  note(pool, ['甲'], 'xiaohongshu', Date.parse(NOW));
+  savePoolTo(store, pool, NOW);
+
+  const { transport } = fakeUpstream();
+  const out = await verifyCode({ store, transport, nowIso: NOW }, ['a', 'b'], '甲');
+  assert.equal(out.state, 'valid');
+  assert.deepEqual(out.claims.map((c) => c.account), ['a', 'b'], '两个号都要领，不能只算验证那一个');
+  const after = loadPoolFrom(store).pool;
+  assert.ok(accountClaimed(after, accountOf(sa), '甲'), 'A 的领取记录');
+  assert.ok(accountClaimed(after, accountOf(sb), '甲'), 'B 的领取记录');
 });

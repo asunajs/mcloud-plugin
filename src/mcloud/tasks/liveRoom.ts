@@ -138,7 +138,7 @@ export interface LiveCodes {
 export async function runLiveRoom(deps: TaskDeps): Promise<TaskOutcome> {
   const url = loadLiveUrl(deps.store);
   const nowMs = Date.parse(deps.nowIso);
-  const loaded = loadPoolFrom(deps.store);
+  const loaded = loadPoolFrom(deps.store, nowMs);
   const pool = loaded.pool;
   normalize(pool, nowMs);
 
@@ -221,7 +221,7 @@ export function readPoolSummary(
   nowLocal: string,
   nowMs: number,
 ): PoolSummary {
-  const { pool } = loadPoolFrom(store);
+  const { pool } = loadPoolFrom(store, nowMs);
   return poolSummary(pool, nowLocal, nowMs);
 }
 

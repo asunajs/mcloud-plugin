@@ -280,7 +280,7 @@ test('一条 `a[...]` 里两条消息（SockJS 会缓冲）⇒ 两条文本、�
 
 test('cmd=2 但**没有 msgId** ⇒ 不 ack（不许编一个），也不因此判坏帧', async () => {
   const l = enteredRoom();
-  // 手拼一条只有 command=2、没有 payload 的报文（抓包没有这种样本 ⇒ 未判定那一支）。
+  // 手拼一条只有 command=2、没有 payload 的报文（抓包没有这种样本）。
   const noMsgId = new Uint8Array([...varint((8 << 3) | 0), 2]);
   assert.equal(decodeMsync(noMsgId).command, CMD_DANMAKU, '自检：它确实是 cmd=2');
 
@@ -364,9 +364,9 @@ test('`malformedLimit = 0` ⇒ 不因为坏帧收工（Rust 的 0 = 一直挂着
   assert.equal(l.state().closed, false);
 });
 
-// 八、`h`：未判定项
+// 八、`h`：不回帧、上报调用方
 
-test('`h`（SockJS 心跳）⇒ 抓包零样本，判为**未判定**：不回帧、上报给调用方', async () => {
+test('`h`（SockJS 心跳）⇒ 不回帧、上报给调用方', async () => {
   const l = enteredRoom();
 
   const act = l.onFrame(SOCKJS_HEARTBEAT, T0 + 4000);

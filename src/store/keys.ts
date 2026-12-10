@@ -180,7 +180,6 @@ export const KEY_SCOPE: Readonly<Record<string, KeyScope>> = {
   'mcloud.exchange.order.ordered_hour': 'account',
   'mcloud.exchange.order.last_wait': 'account',
   'mcloud.live.gate': 'account',
-  'mcloud.live.gate.reading': 'account',
   'mcloud.live.reading': 'account',
   'mcloud.live.draw': 'account',
   // 注意：手贴口令是**共享资源**（一次贴，全部账号各领一次；route/run/readings 三处

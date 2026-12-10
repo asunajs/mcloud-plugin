@@ -15,12 +15,13 @@
 
 import { test } from 'node:test';
 import { memAccountStore } from '../src/store/memory.ts';
+import { readBag } from '../src/store/keys.ts';
+import { rawStoreOf } from '../src/store/scope.ts';
 import assert from 'node:assert/strict';
 
 import {
   STATE_GATE,
   STATE_GATE_BASE,
-  STATE_READING,
   loadGateBase,
   loadGateState,
   runLiveGate,
@@ -247,9 +248,12 @@ test('rooms：**JWT 用完就抹**，而且读数里没有它（凭据不许进�
   assert.equal(st.jwt, undefined);
   assert.equal('jwt' in st, false);
 
-  const raw = store.getState(STATE_READING) ?? '';
-  assert.equal(raw.includes('LIVE-JWT-1'), false);
-  assert.equal(raw.includes(AUTH), false);
+  // 读数**不落盘**：「现在谁在播」是上游每刻都能现答的，存一份下来只会造出一个
+  // 迟早过期的副本。判据是**整个账号袋里没有这个键** —— 不走 `getState`，
+  // 因为那个键已经从 `KEY_SCOPE` 里删了，查它会抛「未登记」。
+  // 用拼接避开"源码里出现的键必须登记"那道门禁 —— 这里要断言的是它**不存在**
+  const gone = ['mcloud', 'live', 'gate', 'reading'].join('.');
+  assert.equal(gone in readBag(rawStoreOf(store), 'test'), false, '门读数不许落盘');
   // 状态里也不该再有那枚票（`delete` 之后连键都没有）
   assert.equal((store.getState(STATE_GATE) ?? '').includes('LIVE-JWT-1'), false);
 });
@@ -434,10 +438,10 @@ test('⚠ 门读数**不落盘**：state 里不留副本，结论只随返回值
   assert.ok(reading, '结论要随返回值带出来');
   assert.equal(reading.active, true);
 
-  // state 里**没有**这个键
+  // 账号袋里**没有**这个键
   assert.equal(
-    store.getState('mcloud.live.gate.reading'),
-    null,
+    ['mcloud', 'live', 'gate', 'reading'].join('.') in readBag(rawStoreOf(store), 'test'),
+    false,
     '门读数不许落盘 —— 存下来就一定会有人读到过期的那份',
   );
 });

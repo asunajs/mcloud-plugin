@@ -296,8 +296,10 @@ PY
 # —— 直播：口令笔记（公开 GET）+ 门 + 听窗口 ——
 # 口令笔记抓的是**第三方页面**，所以先把它指到 mock 的 /xhs/profile
 # —— 仓库唯一会打外站的一条链。CI 里不指走的话它会去敲小红书（不稳，也不该）。
+# 门也要先指到 mock：它现在是"问不出来就收手"，指着真主机会直接结束这一趟，
+# 后面那条"抓了一次主页"的断言就永远不成立。
 try_write /dev/null "${W[@]}" -X POST \
-  -d "{\"liveUrl\":\"http://127.0.0.1:$MOCK_PORT/xhs/profile\"}" \
+  -d "{\"liveUrl\":\"http://127.0.0.1:$MOCK_PORT/xhs/profile\",\"gateBase\":\"http://127.0.0.1:$MOCK_PORT\"}" \
   "$B/plugins/mcloud/api/config?account=$ACC" >/dev/null
 RUNS0=$(task_runs mcloud-live 直播)
 try_write "$TMP/live-run.json" "${W[@]}" -X POST "$B/api/tasks/mcloud-live/%E7%9B%B4%E6%92%AD/run"
@@ -800,6 +802,15 @@ for i in 1 2 3 4; do
 done
 
 curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/live-gate.json"
+# 门读数**不落盘也不回放**：`GET /api/live` 的 `gate` 恒为 null（那一刻没现问过）。
+# 要断言门看到了什么，用**这一拍刚问到的**那份 —— `/live/gate/step` 的 `reading`。
+python3 - "$TMP/gate.json" "$TMP/live-gate.json" <<'MERGE'
+import json, sys
+step = json.load(open(sys.argv[1]))
+live = json.load(open(sys.argv[2]))
+live['gate'] = step.get('reading')
+json.dump(live, open(sys.argv[2], 'w'), ensure_ascii=False)
+MERGE
 curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/requests" -o "$TMP/mock.json"
 python3 - "$TMP/live-gate.json" "$TMP/mock.json" <<'GATEPY'
 import json, sys
@@ -887,42 +898,48 @@ CFGWS
 curl -fsS "${W[@]}" -X POST "$B/_debug/requests/clear" > /dev/null 2>&1 || true
 # WS 那一段的请求记在 mock 自己的口子上；这里先清一遍，让"重新走门"的三发可数
 curl -fsS "${W[@]}" "http://127.0.0.1:$MOCK_PORT/_debug/requests/clear" > /dev/null
-# 链是 6 步（handshake/rooms/**userToken**/roomBeat/**apply**/open）⇒ 最多 8 次尝试
-for i in 1 2 3 4 5 6 7 8; do
-try_write "$TMP/listen-$i.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step?account=$ACC"
-  if python3 -c "import json,sys; s=json.load(open('$TMP/listen-$i.json')); sys.exit(0 if s.get('step') in ('listen','done') else 1)"; then break; fi
-  if [ "$i" = 8 ]; then echo "❌ 8 步还没进到 listen/打开 WS" >&2; cat "$TMP/listen-1.json" >&2; exit 1; fi
+
+# **走真实任务路径**：一次任务进程里跑完整个监听循环（`collect.ts` 的 while）。
+# WS 连接活在插件进程内存里，只有"一个进程跑到底"才活得下来 —— 这正是生产的跑法；
+# 反过来"一次 HTTP 推进一步"会在每步之间换进程，句柄随之失效。
+#
+# 听弹幕时长给 45 秒：窗口从**任务开始**算（`runStartMs`），前面过门/小红书要先花掉几秒。
+try_write /dev/null "${W[@]}" -X POST \
+  -d '{"seconds":45}' "$B/plugins/mcloud/api/listen-seconds"
+# 关掉 mock 的自动随机弹幕流（它会在 1.5~4 秒推一条，混入闲聊 ⇒ 下面"恰好这一条"的断言不稳）
+curl -fsS -X POST -d '{"enabled":false}' "http://127.0.0.1:$MOCK_PORT/_debug/ws/auto" > /dev/null
+
+RUNS1=$(task_runs mcloud-live 直播)
+try_write "$TMP/live-listen-run.json" "${W[@]}" -X POST "$B/api/tasks/mcloud-live/%E7%9B%B4%E6%92%AD/run" &
+RUN_PID=$!
+# 等 mock 侧看到连接建立（最多 25 秒：任务要先过门、小红书、再建 WS）
+for _ in $(seq 1 50); do
+  if curl -fsS "http://127.0.0.1:$MOCK_PORT/_debug/ws" 2>/dev/null | grep -q '"connected": true'; then break; fi
+  sleep 0.5
 done
+# 推一条弹幕（`command=2`，文本在 MSync.9→.2→.6→.4→.2）—— 插件该解出文本、回 ack、把口令落池
+curl -sS "${W[@]}" -X POST -d '{"text":"小红花口令：一键9图出圈"}' \
+  "http://127.0.0.1:$MOCK_PORT/_debug/ws/danmaku" -o "$TMP/pushed.json" || true
+wait $RUN_PID 2>/dev/null || true
+wait_task_done mcloud-live 直播 "$RUNS1"
+# 还原听弹幕时长，别把后面的用例拖慢
+try_write /dev/null "${W[@]}" -X POST -d '{"seconds":600}' "$B/plugins/mcloud/api/listen-seconds"
 
 curl -fsS "${W[@]}" "http://127.0.0.1:$MOCK_PORT/_debug/ws" -o "$TMP/ws.json"
-rm -f "$TMP/ws-open"
-python3 - "$TMP/ws.json" "$TMP/ws-open" <<'WSPY'
+python3 - "$TMP/ws.json" <<'WSPY'
 import json, sys
 ws = json.load(open(sys.argv[1]))
-# 升级与 PROVISION 是产品行为；“句柄能不能跨 HTTP 调用活下来”取决于宿主。
 assert any(f['command'] == 3 for f in ws['frames']), ws.get('frames')
 h = ws['upgradeHeaders']
 assert 'cmcc-cs.cn' in json.dumps(h.get('origin', '')), h.get('origin')
 ua = h.get('user-agent', '')
 assert 'MCloudApp' in ua, ua
 assert 'systemmd5' not in h and 'tokenmd5' not in h, 'WS 升级请求不该带签名头（抓包 §一 判据 1）'
-if ws['connected']:
-    open(sys.argv[2], 'w').write('1')
-    assert ws['provisioned'], '该收到 PROVISION 了'
-    print('   ✅ WS：连上、PROVISION 已发、升级头形状照抓包')
-else:
-    print('   · 这个宿主没有跨请求保持 WS 句柄；升级 + PROVISION 已覆盖，后续弹幕帧断言跳过')
+assert ws['connected'], 'WS 该连上（真实任务路径一个进程跑到底）'
+assert ws['provisioned'], '该收到 PROVISION 了'
+print('   ✅ WS：连上、PROVISION 已发、升级头形状照抓包')
 WSPY
 
-if [ -f "$TMP/ws-open" ]; then
-# 注意： 关掉 mock 的**自动随机弹幕流**：它默认开（像真直播间），会在 1.5~4 秒推一条，
-# 混入闲聊/随机口令 ⇒ 下面「恰好这一条口令入池」的断言就不稳。e2e 要确定性。
-curl -fsS -X POST -d '{"enabled":false}' "http://127.0.0.1:$MOCK_PORT/_debug/ws/auto" > /dev/null
-
-# 推一条弹幕（`command=2`，文本在 MSync.9→.2→.6→.4→.2）—— 插件该解出文本、回 ack、把口令落池
-curl -fsS "${W[@]}" -X POST -d '{"text":"小红花口令：一键9图出圈"}' \
-  "http://127.0.0.1:$MOCK_PORT/_debug/ws/danmaku" -o "$TMP/pushed.json"
-try_write "$TMP/listen-after.json" "${W[@]}" -X POST "$B/plugins/mcloud/api/live/listen/step?account=$ACC"
 curl -fsS "${W[@]}" "http://127.0.0.1:$MOCK_PORT/_debug/ws" -o "$TMP/ws2.json"
 curl -fsS "${H[@]}" "$B/plugins/mcloud/api/live?account=$ACC" -o "$TMP/live-listen.json"
 python3 - "$TMP/ws2.json" "$TMP/live-listen.json" <<'DANPY'
@@ -938,9 +955,7 @@ assert '一键9图出圈' in lis['codes'], lis
 code = [c for c in live['pool']['codes'] if c['value'] == '一键9图出圈']
 assert code and code[0]['source'] == 'danmaku', code
 print('   ✅ 弹幕：文本解出来、回了 ack、口令落池（来源 danmaku）')
-
 DANPY
-fi
 
 # ── ⑨ 直播自动定时（mcloud 的 `live_auto`）：时刻 = 「下一场」+ 1 小时 ──────────
 # 注意： 这条判据只靠读数就能核：`live-auto` 每 5 分钟算一次、**零上游请求**，

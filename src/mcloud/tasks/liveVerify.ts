@@ -1,13 +1,11 @@
 // 拿到口令就验：拿它去「领」一次 —— 领就是验（已使用也算有效）。
 //
-// 两条口径：
+// 三条口径：
 // ① 「获取到口令就用账号验证是否可用」—— 不许攒着等窗口结束；
-// ② 「应该记录操作者账号或者干脆全操作，避免漏掉」—— 所以这里**依次试**账号：
-// 第一个号能给结论就用它（并把 id 记进池里的 `validatedBy`），给不出就换下一个。
-//
-// 注意：为什么不是「所有号都跑一遍」：一条口令每个号都要各领一次，那是 ② 领取那段的活；
-// 这里只求**先有一个结论**好判「够 2 条了没有」。3 个号 × 每条 9+ 步 = 三倍请求，
-// 而结论一样。真正要「不漏」的是领取（② 本来逐号跑），不是验证。
+// ② **验证成功后，所有选中账号依次领**（每个号用自己的凭据、串行）：验证那一次只是
+//    第一个号的领取，不能拿它替别的号；领取记录按账号各记各的。
+// ③ 默认账号不是唯一账号：它登录失败/给不出结论 ⇒ 顺延下一个号重试；
+//    口令被判无效（200108）就停，不必再打别的号。
 
 import { drain } from '../../drain.ts';
 import { accountStore, rawStoreOf } from '../../store/scope.ts';
@@ -15,25 +13,32 @@ import { loadFreshPool } from '../koulingPool.ts';
 import type { TaskDeps } from './base.ts';
 import { loadDrawState, runLiveDraw } from './liveDraw.ts';
 
+/** 一个账号对一条口令的领取结果。 */
+export interface VerifyClaim {
+  /** 账号 id（空串 = 没有账号维度的调试袋）。 */
+  account: string;
+  state: 'valid' | 'invalid' | 'unknown';
+  /** 这个号这次真领到几朵；`undefined` = 没走完，算不出差值。 */
+  gained?: number;
+}
+
 export interface VerifyOutcome {
   code: string;
   /** `unknown` = 试遍了也没结论（票坏了/上游回了没见过的码）—— 不当判据。 */
   state: 'valid' | 'invalid' | 'unknown';
-  /** 谁验出来的（账号 id，落进池里的 `validatedBy`）。空串 = 没结论。 */
+  /** 第一个验出结论的账号（空串 = 没结论）。 */
   by: string;
   note: string;
-  /**
-   * 这一次验证**真领到**的朵数（`balanceAfter - balanceBefore`）。
-   * `0` = 领过（200112）或没领到；`undefined` = 该次没走完，算不出差值。
-   * 注意：必须交出去：验证就是领取（领就是验），收尾那一句「本次运行领到几朵」
-   * 要把它算进去。 故障现场：小号验证时领了 2 次共 10 朵，
-   * 收尾只报最后一次的 5 朵，还算成「2/3 个账号好了」。
-  */
+  /** `by` 那个号这次真领到几朵。 */
   gained?: number;
+  /** 每个真发过请求的账号的结果 —— 收尾按账号记账要用。 */
+  claims: VerifyClaim[];
 }
 
 /**
- * 验一条口令。`accounts` 是**依次试**的顺序（一般是任务里勾的那几个号）。
+ * 验一条口令：按 `accounts` 的顺序**逐个号去领**（领就是验）。
+ * 验出有效就继续把后面的号也领一遍（验证成功后全员依次领）；判无效（200108）就停；
+ * 某个号给不出结论（没票/没见过的码）就顺延下一个号。
  * 注意：`maxSteps` / `gap` 必须给足：一条口令的链是「读余额 → 埋点 → 进房 → 领 → 回读余额」，
  * 掐在半路会让下一轮拿旧基准算差值，进账数字是废的（F-137 / F-145 的教训）。
  */
@@ -44,6 +49,10 @@ export async function verifyCode(
 ): Promise<VerifyOutcome> {
   const baseStore = rawStoreOf(base.store);
   const order = accounts.length > 0 ? accounts : [''];
+  const claims: VerifyClaim[] = [];
+  let best: 'valid' | 'invalid' | 'unknown' = 'unknown';
+  let by = '';
+  let gained: number | undefined;
   let last = '';
   for (const id of order) {
     const deps = id === '' ? base : { ...base, store: accountStore(baseStore, id) };
@@ -76,13 +85,25 @@ export async function verifyCode(
     // 该次真领到几朵：余额差是唯一可信的数（`flowerNum` 只是奖品面额，
     // 而且 200110/200112 那几支根本没有）。没走完就不给数，别拿半路的值充数。
     const st = loadDrawState(deps.store);
-    const gained =
+    const got =
       st !== null && st.step === 'done' && st.balanceBefore !== undefined && st.balanceAfter !== undefined
         ? st.balanceAfter - st.balanceBefore
         : undefined;
-    if (state === 'valid' || state === 'invalid') return { code, state, by: id, note: r.note, gained };
+    claims.push({ account: id, state, gained: got });
+    if (state === 'invalid') {
+      // 口令不存在（200108）⇒ 再打别的号也是同一个结论。
+      best = 'invalid';
+      if (by === '') by = id;
+      break;
+    }
+    if (state === 'valid' && best !== 'valid') {
+      best = 'valid';
+      by = id;
+      gained = got;
+    }
+    // `unknown` ⇒ 这个号给不出结论，顺延下一个号重试。
   }
-  return { code, state: 'unknown', by: '', note: last };
+  return { code, state: best, by, note: last, gained, claims };
 }
 
 /** 一批口令逐个验。返回每条的结论（顺序与入参一致）。 */

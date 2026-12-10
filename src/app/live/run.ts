@@ -58,7 +58,10 @@ export async function runLive(ctx: LiveCtx, p: TaskPayload): Promise<void> {
       | null = null;
     // 第一段（获取口令）要求停止领取时，后面的账号**一个请求都不发**：
     // 否则没开播也会每个号打一次「领小红花没开」，再给每个号印一句「都成了」。
+    // 默认号不是唯一号：它换不到票时，收集顺延下一个号重试（R8）。
     let stopAll = false;
+    /** 收集阶段是否已有结论（没开播 / 口令够了 / 非凭据类失败）。默认号换不到票不算结论。 */
+    let collectSettled = manual;
     const runs = await forEachTaskAccount(ctx.hub, '直播', p, transport, async (deps, _acct, index) => {
       // ⓪ 每趟先算一次「下一场几点醒」（**零上游请求**，只读池里那份日程）。
       //
@@ -69,11 +72,17 @@ export async function runLive(ctx: LiveCtx, p: TaskPayload): Promise<void> {
         const auto = runLiveAuto(deps, { windowMs: loadListenSeconds(deps.store) * 1000 });
         logTo('debug', `自动定时：${auto.note}`);
       }
-      if (index === 0 && !manual) {
+      if (!manual && !collectSettled) {
         // 与 `forEachTaskAccount` 同一档（它按 `manual` / `lateMs<0` 判），
         // 否则验口令用的账号和收尾的账号 id 对不上（见 collectOnce 的参数说明）。
         const one = await collectOnce(ctx, deps, startedMs, p.manual === true || p.lateMs < 0 ? 'manual' : 'auto');
         collected = one;
+        const authFailed = one.steps.some((s) => s.name === '凭据续期' && s.ok === false);
+        if (authFailed) {
+          // 这个号连票都换不到 ⇒ 别拿它去听/去领，顺延下一个选中账号重试。
+          return { steps: [] as RunStep[], detail: [] as string[], ok: true, note: '这个号换不到票，换下一个号' };
+        }
+        collectSettled = true;
         if (one.stopped) stopAll = true;
       }
       if (stopAll) return { steps: [] as RunStep[], detail: [] as string[], ok: true, note: '没在播，跳过' };

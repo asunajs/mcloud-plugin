@@ -159,7 +159,7 @@ async function collectOnce(
   if (frames > 0) {
     steps.push({ name: '听弹幕', ok: true, note: listenNote || `听了 ${frames} 轮`, idle: false });
   }
-  const after = loadPoolFrom(deps.store).pool;
+  const after = loadPoolFrom(deps.store, Date.parse(deps.nowIso)).pool;
   return done(true, `池里现在有 ${validCount(after)} 条能用的口令`);
 }
 
@@ -226,7 +226,7 @@ export async function autoDrawRedFlower(rt: Runtime): Promise<void> {
   if (collected.stopped) return;
 
   // 照 mcloud-sign：把本次运行**所有**口令都列出来（不只是计数）。
-  const pool = loadPoolFrom(rt.rawStore).pool;
+  const pool = loadPoolFrom(rt.rawStore, Date.now()).pool;
   const codes = pool.codes.filter((c) => c.state !== 'invalid').map((c) => c.value);
   if (codes.length > 0) log.info(`共提取 ${codes.length} 个口令: ${codes.join(', ')}`);
 

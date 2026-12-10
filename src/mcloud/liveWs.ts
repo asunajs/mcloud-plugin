@@ -22,7 +22,7 @@
 // | 3 | 心跳的**第一拍紧跟 PROVISION ack**（抓包 +608 ms，ack 在 +515 ms） | 抓包 §四 |
 // | 4 | PROVISION 的 `resource` = **`webim_<毫秒>`**（Rust 是 `js_<毫秒>`） | 抓包 §5.5 |
 // | 5 | `deviceUuid` **由调用方给**（实拍是**空串**；Rust 写毫秒十进制串） | 抓包 §5.5 |
-// | 6 | 收到 SockJS 心跳 `h` ⇒ **不许猜**，报「未判定」交给调用方 | 抓包 §四 4.1（全程零样本） |
+// | 6 | 收到 SockJS 心跳 `h` ⇒ **不许猜**，报「未判定」交给调用方 | 抓包 §四 4.1（133 帧里没出现） |
 //
 // # 状态机的形状（照 Rust）
 //
@@ -40,22 +40,20 @@
 // 注意：Rust 的 `FrameKind` / `Outbound::Binary` **本文件没做**：调用方给的
 // `ListenerActions` 只有 `outbound` / `texts` / `closed` 三个字段，没有「这一帧归成哪一类」
 // 的通道（多塞一个字段会让调用方的 `deepEqual` 断言莫名其妙地红）。归类只在本文件内部
-// 用于「连续坏帧计数要不要清零」。见文件尾「未判定 / 没做」。
+// 用于「连续坏帧计数要不要清零」。见文件尾「没做」与 `docs/live-spec.md` §6。
 //
 // # 关闭原因的文本是**契约**（调用方靠前缀区分三档）
 //
 // ```text
 // '服务端关闭帧 c[' … 服务端关了这条连接（Rust: kind=Closed，close=None）
 // '连续 N 帧解不开' … 插件这侧放弃（Rust: CloseReason::TooManyMalformed）
-// '收到 SockJS 心跳帧 h' … 注意：未判定项，见下
+// '收到 SockJS 心跳帧 h' … 本层不猜，报到调用方（见 `docs/live-spec.md` §6）
 // ```
-//
-// 未判定（抓包答不了，所以不猜）
 //
 // `h`（SockJS 心跳）在 133 帧里**一次都没出现**：`h` 只在连接**静默满 25 秒**后才发，
 // 而那条连接 73.6 秒发了 133 帧（业务帧每 1–2 秒一条）⇒ 从未静默到 25 秒。
-// 于是「收到 `h` 该回 `h` 还是回 `[""]`」**该次无样本 ⇒ 判为未判定**。
-// 本层**不猜、不回帧**，而是把这件事报到 `closed` 上让调用方决定。
+// 本层**不猜、不回帧**，把这件事报到 `closed` 上让调用方决定；要不要回、回什么由
+// `sockjsHeartbeatReply` 给（默认不回；实机测过回 `h` 之后连接继续可用）。
 
 import { fromBase64, toBase64 } from '../crypto/bytes.ts';
 import {
@@ -74,7 +72,7 @@ import {
 /** SockJS 的「连接已打开」帧 —— 收到它才发 PROVISION。 */
 export const SOCKJS_OPEN = 'o';
 
-/** SockJS 的「心跳」帧 —— 注意：**未判定**，本层不猜（见文件头）。 */
+/** SockJS 的「心跳」帧 —— 本层不猜（见文件头与 `docs/live-spec.md` §6）。 */
 export const SOCKJS_HEARTBEAT = 'h';
 
 /**
@@ -115,8 +113,8 @@ export interface ListenerOptions {
   malformedLimit?: number;
   /**
    * 收到 SockJS 心跳帧 `h` 时**回什么**。
-   * 注意：抓包答不了这件事（§四 4.1：`h` 只在连接静默满 25 秒后才发，而那次 73.6 秒里
-   * 发了 133 帧、从未静默满 25 秒 ⇒ **零样本**）。
+   * 注意：抓包 §四 4.1 里它没出现过（`h` 只在连接静默满 25 秒后才发，而那次 73.6 秒里
+   * 发了 133 帧、从未静默满 25 秒）。
    * * 不传（默认）= 不猜、不回帧，把这件事报到 `closed` 上一句人话（调用方决定）。
    * * 传字符串（例如 `'h'`）= 原样回那一帧 —— 这条是**实机测出来的**（2026-10-14：
    * 房间安静 25 秒，服务端真的发了 `h`；回 `h` 之后连接继续可用，见 docs/findings.md F-032）。
@@ -286,12 +284,12 @@ export function createListener(o: ListenerOptions): Listener {
   };
 
   const onFrameInner = (text: string, nowMs: number): Handled => {
-    // `h`：SockJS 心跳 ⇒ 注意：**未判定，不许猜**（抓包 §四 4.1 全程零样本）
+    // `h`：SockJS 心跳 ⇒ 抓包 §四 4.1 里没出现过，不许猜
     //
     // Rust 回一个 `h`（`SOCKJS_HEARTBEAT` 原样回）。抓包**答不了**这件事
     // ——`h` 只在连接静默满 25 秒后才发，而那次 73.6 秒发了 133 帧、从未静默满 25 秒。
     // 所以这里**不猜、不回帧**，把这件事报到 `closed` 上（一句人话）：
-    // 回 `h`、回 `[""]`、还是干脆断开，交给调用方 —— 无样本时"选一个"就是编。
+    // 回 `h`、回 `[""]`、还是干脆断开，交给调用方。
     //
     // 注意：它**不**置 `st.closeReason`：状态机自己没被这件事关掉，调用方若选择继续
     // （例如它另有判据），后续帧照常工作。每收到一次 `h` 就重新报一次。
@@ -421,7 +419,7 @@ export function createListener(o: ListenerOptions): Listener {
           // 「与 Go 实现的差异汇总」第 2 条里的一条真实行为差异。
           if (msgId === undefined) {
             // 注意：无 msgId 就**不能** ack —— 不许编一个（抓包里每条 cmd=2 都带 19 位
-            // msgId，所以这一支**没有样本**，标成未判定）。也不计入坏帧：这一帧确实
+            // msgId）。也不计入坏帧：这一帧确实
             // 解开了，只是缺字段，「对面不是插件以为的端点」那个判据不成立。
             break;
           }
@@ -435,7 +433,7 @@ export function createListener(o: ListenerOptions): Listener {
           // 服务端对心跳的回应（抓包 §四 那 87 B）⇒ 不回（回了就是回环）。
           break;
         default:
-          // 别的 command（4 LOGOUT / 5 / 6 ROUTE / 7 …）：当前零样本，安静丢掉。
+          // 别的 command（4 LOGOUT / 5 / 6 ROUTE / 7 …）：抓包没出现过，安静丢掉。
           break;
       }
     }
@@ -485,7 +483,7 @@ export function createListener(o: ListenerOptions): Listener {
     }
 
     // 注意：`h`（kind === 'heartbeat'）那一支**故意不封口**：状态机没被它关掉，
-    // 只是把「未判定」这件事报出去（见 onFrameInner 里那段注释）。
+    // 只是把这件事报出去（见 onFrameInner 里那段注释）。
     return { outbound: r.outbound, texts: r.texts, closed: r.closed };
   };
 
@@ -519,14 +517,13 @@ export function createListener(o: ListenerOptions): Listener {
   return { onFrame, state, dueHeartbeat };
 }
 
-// 未判定 / 没做（别当抄漏）
+// 没做 / 不在本层（别当抄漏）
 //
-// 1. **`h` 该回什么 —— 未判定**（抓包 §四 4.1 全程零样本）。本层报到 `closed` 上，
-// 不猜、不回帧。要拍它得让连接**真的静默 25 秒以上**。
-// 2. **`command=2` 里没有 msgId 时怎么办 —— 未判定**。抓包里每条 cmd=2 都带 msgId
-// ⇒ 这一支无样本。本层的处置是「不 ack（不许编一个）且不计坏帧」。
-// 3. **`c[…]` 在本次抓包里没出现过**（§二 那 133 帧是 `o`1 + `a[`85 + `[`46 + `""`1）。
-// 形状按 Rust 的前缀 `c[` 认；本次那场是**客户端**主动发空串关的。
+// 1. **`h` 的处置**：本层报到 `closed` 上，不猜、不回帧；回不回由调用方给
+// （`sockjsHeartbeatReply`）。抓包 §四 4.1 里它没出现过（133 帧里没静默满 25 秒）。
+// 2. **`command=2` 里没有 msgId 时**：不 ack（不许编一个）且不计坏帧。
+// 3. **`c[…]` 的形状**按 Rust 的前缀 `c[` 认（§二 那 133 帧是 `o`1 + `a[`85 + `[`46 + `""`1，
+// 本次那场是**客户端**主动发空串关的）。
 // 4. **事件消息（`ext.msgType` 2 入场 / 5 点赞 / 6 系统 / 7 礼物）的过滤不在本文件**：
 // Rust 的 `is_event_message` 在 MSync 那一层，本层的 `decodeMsync` 只回
 // `command` / `msgId` / `texts` ⇒ 过滤由 msync.ts 负责（本文件只把 texts 上抛）。
@@ -537,3 +534,5 @@ export function createListener(o: ListenerOptions): Listener {
 // （见文件头）。归类只在本文件内部活着，用于坏帧计数。
 // 7. **IO 一律不在本文件**：连、发、收、超时、重连、`ws_recv` 的 timeout 语义都在调用方；
 // 本层不读时钟（`nowMs` 由调用方给，单测才能钉住时序）。
+//
+// 还没实证的帧与语义见 `docs/live-spec.md` §6。

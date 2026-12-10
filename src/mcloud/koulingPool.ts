@@ -13,7 +13,8 @@
 // `mcloud-core/src/kouling.rs`（池本身）与 `mcloud-tasks/src/live_room.rs`（池的调用方），
 // **不是** mcloud-sign —— 那边根本没有这一层（它的口令池是单进程里一个
 // `let sharedKouling: {codes, at}` 加一个 `SHARED_KOULING_TTL = 5h`）。
-// 那条 5 小时 TTL 本文件继承下来了，理由是它已经被验证过（见 [`CYCLE_TTL_MS`]）。
+// 本文件**不继承**那条 5 小时：按业务要求收到 2.5 小时（见 [`CYCLE_TTL_MS`]），
+// 上午场的口令不能留到下午场。
 //
 // # 它解决什么问题
 //
@@ -25,13 +26,13 @@
 // ```text
 // ① 这一批口令里哪些**还能用**（unknown / valid / invalid，只有 valid 算数）
 // ② 什么时候**停止抓取**（够 2 条有效就停，见 VALID_ENOUGH）
-// ③ 什么时候**换新周期**（5 小时兜底 / 判定门关上 + 宽限，见 isStale）
+// ③ 什么时候**换新周期**（2.5 小时兜底 / 判定门关上 + 宽限，见 isStale）
 // ④ 哪一条**该投给哪个账号**（这个账号领过的、判过无效的都不再投）
 // ```
 //
 // # 三条规则（沿用参考实现的处理方式）
 //
-// 1. **按周期划界**：5 小时 TTL 兜底；另外"判定门关上之后再等一段"就封场
+// 1. **按周期划界**：2.5 小时 TTL 兜底；另外"判定门关上之后再等一段"就封场
 // （见 [`GATE_CLOSE_GRACE_MS`]）—— 门会因网络抖动"闪"一下，立刻封场会把
 // 一场直播从中间劈开。
 // 2. **够 2 条有效就全场停止抓取**（[`stopScraping`]）。
@@ -57,7 +58,7 @@
 // # 纯逻辑：不 import host-api、不发请求、不读时钟
 //
 // 时刻一律由调用方给（`nowMs`，毫秒 —— 与 mcloud 的 `i64` 同一口径，
-// **不是** ISO 串：这个池要在"5 小时""10 分钟""180 秒"这些量上做减法）。
+// **不是** ISO 串：这个池要在"2.5 小时""10 分钟""180 秒"这些量上做减法）。
 // 只有最底下那两个 `loadPoolFrom` / `savePoolTo` 碰 `Store`，它们是薄适配层。
 //
 // # 方法是**就地改**（照 mcloud 的 `&mut self`）
@@ -73,11 +74,13 @@ import type { Store } from '../store/types.ts';
 // 常量（数值全部照 mcloud，不自己定）══════════════════════════
 
 /**
- * 周期的兜底长度：**5 小时** —— 与 mcloud（以及它之前那份 TS）**同值**。
+ * 周期的兜底长度：**2.5 小时**。
+ * 为什么不是 mcloud 的 5 小时：上午场（10:30）的口令按 5 小时会活到 15:30，
+ * 正好压住下午场；2.5 小时到 13:00 就没了，下一场从空池开始。
  * 为什么不改成"自然日"：直播会跨零点，按日切会把一场直播从中间劈开，
  * 于是后半场又要重新抓一遍 —— 那正是这一层要消灭的事。
  */
-export const CYCLE_TTL_MS = 5 * 60 * 60 * 1000;
+export const CYCLE_TTL_MS = 2.5 * 60 * 60 * 1000;
 
 /**
  * 判定门关上之后再等多久才封场。
@@ -139,7 +142,7 @@ export const KOULING_ANCHOR = '中国移动云盘';
 /**
  * 直播的**已知时间窗**。
  * 日期不可知 ⇒ 只按**本地时刻**切：同一个日期 + 同一个窗 = 同一场。
- * 注意：这是池子的**第一清理判据**（比 5 小时 TTL 更贴业务）：上午场的口令不许留到下午场，
+ * 注意：这是池子的**第一清理判据**（比 TTL 更贴业务）：上午场的口令不许留到下午场，
  * 否则下午那趟会拿着上午的两条「有效」直接判定「够了，不用听」，新口令全错过
  */
 export const LIVE_WINDOWS: readonly { from: number; to: number }[] = [
@@ -375,7 +378,7 @@ export function closeOpenSession(pool: KoulingPool): void {
 export function normalize(pool: KoulingPool, nowMs: number): void {
   // ① **场次变了就清**（「口令池不允许长期保留，否则会污染池子」）。
   // 上午场的口令留到下午场，下午那趟就会拿着它判「够 2 条了，不用听」——
-  // 新口令全错过。这是比 5 小时 TTL 更贴业务的判据。
+  // 新口令全错过。这是比 TTL 更贴业务的判据。
   const key = sessionKeyOf(nowMs);
   if (pool.sessionKey !== key) {
     if (pool.sessionKey !== '') {
@@ -385,7 +388,7 @@ export function normalize(pool: KoulingPool, nowMs: number): void {
     }
     pool.sessionKey = key;
   }
-  // ② 兜底判据照旧（5 小时 TTL / 门关宽限）：它们管的是「同一场里也太久了」。
+  // ② 兜底判据照旧（2.5 小时 TTL / 门关宽限）：它们管的是「同一场里也太久了」。
   if (isStale(pool, nowMs)) {
     closeOpenSession(pool);
     startCycle(pool, nowMs);
@@ -702,8 +705,14 @@ export function serializePool(pool: KoulingPool): string {
 }
 
 /** 从 state 表里读池。 */
-export function loadPoolFrom(store: Pick<Store, 'getState'>): PoolLoad {
-  return parsePool(store.getState(POOL_KEY));
+/**
+ * 读池。给了 `nowMs` 就先判过期（每次读都要判；不传只有测试用）。
+ * 注意：判过期只改内存，落盘由调用方的 [`savePoolTo`] 决定。
+ */
+export function loadPoolFrom(store: Pick<Store, 'getState'>, nowMs?: number): PoolLoad {
+  const got = parsePool(store.getState(POOL_KEY));
+  if (nowMs !== undefined && Number.isFinite(nowMs)) normalize(got.pool, nowMs);
+  return got;
 }
 
 /**
@@ -716,13 +725,13 @@ export function loadPoolFrom(store: Pick<Store, 'getState'>): PoolLoad {
  * 抓取间隔 —— 那两条是防封的节流，与场次无关。
  */
 export function loadFreshPool(store: Pick<Store, 'getState'>, nowMs: number): PoolLoad {
-  const got = loadPoolFrom(store);
-  normalize(got.pool, nowMs);
-  return got;
+  return loadPoolFrom(store, nowMs);
 }
 
-/** 写回 state 表。 */
+/** 写回 state 表。写之前再判一次过期：过期的东西不落盘。 */
 export function savePoolTo(store: Pick<Store, 'setState'>, pool: KoulingPool, nowIso: string): void {
+  const nowMs = Date.parse(nowIso);
+  if (Number.isFinite(nowMs)) normalize(pool, nowMs);
   store.setState(POOL_KEY, serializePool(pool), nowIso);
 }
 

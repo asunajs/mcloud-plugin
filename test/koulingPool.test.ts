@@ -10,7 +10,7 @@
 // ```
 //
 // 注意：时刻一律是**毫秒数**（与 mcloud 的 `i64` 同口径），不是 ISO 串：
-// 这个池要在"5 小时""10 分钟""180 秒"这些量上做减法。
+// 这个池要在"2.5 小时""10 分钟""180 秒"这些量上做减法。
 // 注意：所有断言都用**固定毫秒**（`T0 + n`），不依赖运行机器的时钟或时区（F-019 的教训）。
 
 import { test } from 'node:test';
@@ -163,7 +163,7 @@ test('池有上限（防呆：弹幕里什么都可能被当成口令）', async
 
 // 周期与门
 
-test('5 小时 TTL 到点翻篇：口令与领取记录**一起清**', async () => {
+test('2.5 小时 TTL 到点翻篇：口令与领取记录**一起清**', async () => {
   const pool = emptyPool();
   note(pool, codes(['甲']), 'xiaohongshu', T0);
   noteClaim(pool, ACC_A, '甲', 'claimed', T0);
@@ -210,7 +210,7 @@ test('场次的起止：门开 ⇒ 开场；散场时刻取"最后一次看到�
   normalize(pool, T0 + 120_000);
   assert.equal(pool.sessions[0]?.endedAtMs, undefined, '宽限期内不散场');
 
-  // 过了 5 小时 TTL + 宽限 ⇒ 翻篇 ⇒ 散场
+  // 过了 2.5 小时 TTL + 宽限 ⇒ 翻篇 ⇒ 散场
   const late = T0 + CYCLE_TTL_MS + GATE_CLOSE_GRACE_MS + 1000;
   normalize(pool, late);
   assert.equal(
@@ -327,7 +327,7 @@ test('翻篇**不重置**限速（那是防封的节流，不是这一场的数�
   normalize(pool, T0);
   noteXhs(pool, T0);
   noteScrape(pool, T0);
-  // 注意：这里**不能**用 5 小时 TTL 来验：那时候限速窗口（30 分钟）早就过了，
+  // 注意：这里**不能**用 2.5 小时 TTL 来验：那时候限速窗口（30 分钟）早就过了，
   // 无论清没清都是"可以请求" ⇒ 断言成了**恒真**。改用"门关 + 宽限"让它 ~10 分钟
   // 就翻篇 —— 此时仍在 30 分钟窗口内，才验得出来。（mcloud 的用例同款理由。）
   noteGate(pool, true, T0);
@@ -382,9 +382,33 @@ test('store 适配层：写进去能读回来', async () => {
   store.ensureSchema();
   const { pool } = loadPoolFrom(store);
   note(pool, codes(['甲']), 'manual', T0);
-  savePoolTo(store, pool, '2026-10-14T00:00:00.000Z');
+  savePoolTo(store, pool, new Date(T0).toISOString());
   assert.ok(store.getState(POOL_KEY), '确实落到了 state 表');
   assert.equal(codeState(loadPoolFrom(store).pool, '甲'), 'unknown');
+});
+
+test('读池就判过期：过了 2.5 小时再读，口令与领取记录已经清掉', async () => {
+  const store = memAccountStore('test');
+  store.ensureSchema();
+  const { pool } = loadPoolFrom(store);
+  note(pool, codes(['甲']), 'manual', T0);
+  noteClaim(pool, ACC_A, '甲', 'claimed', T0);
+  savePoolTo(store, pool, new Date(T0).toISOString());
+
+  const late = loadPoolFrom(store, T0 + CYCLE_TTL_MS + 1).pool;
+  assert.equal(late.codes.length, 0, '读的时候就该清掉');
+  assert.deepEqual(late.claims, {}, '领取记录一起清');
+});
+
+test('写池也判过期：过期的池不会把旧口令写回去', async () => {
+  const store = memAccountStore('test');
+  store.ensureSchema();
+  const { pool } = loadPoolFrom(store);
+  note(pool, codes(['甲']), 'manual', T0);
+
+  savePoolTo(store, pool, new Date(T0 + CYCLE_TTL_MS + 1).toISOString());
+  const raw = JSON.parse(store.getState(POOL_KEY) ?? '{}') as { codes?: unknown[] };
+  assert.deepEqual(raw.codes ?? [], [], '写之前就判过期，旧口令不落盘');
 });
 
 // 账号键

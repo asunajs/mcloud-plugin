@@ -12,7 +12,7 @@ const src = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.u
 test('听弹幕：每拍都判"够了没有 / 有没有新口令"，够了立刻停', async () => {
   const d = liveSource();
   // 循环体里必须有这两道提前退出
-  assert.match(d, /const tickPet = loadPoolFrom\(deps\.store\)\.pool;/, '每拍要读一次池子');
+  assert.match(d, /const tickPet = loadPoolFrom\(deps\.store, Date\.parse\(deps\.nowIso\)\)\.pool;/, '每拍要读一次池子（带时刻判过期）');
   assert.match(d, /if \(stopScraping\(tickPet\)\) \{/, '够 2 条有效就停');
   // 注意：听到新的口令是**去验证**，不是收工：万一口令是废的，收工就白听了
   assert.match(d, /firstSeenMs >= runStartMs && !verified\.has\(c\.value\)/, '新的没验过的才验');

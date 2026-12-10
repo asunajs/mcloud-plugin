@@ -65,7 +65,7 @@ export function refreshWakePlan(
   opts: { windowMs: number },
 ): { plan: WakePlan | null; why: string } {
   const nowMs = Date.parse(deps.nowIso);
-  const { pool } = loadPoolFrom(deps.store);
+  const { pool } = loadPoolFrom(deps.store, nowMs);
   const summary = poolSummary(pool, formatLocalMs(nowMs), nowMs);
   const trusted = planTrusted(summary.scheduleAtMs, nowMs);
   const fromStart = summary.nextStart ?? '';

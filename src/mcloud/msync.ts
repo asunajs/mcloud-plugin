@@ -6,7 +6,7 @@
 // ```text
 // ① 业务/协议逻辑 → 照 mcloud（Rust） ② 内容与判据 → 抓包（**冲突时以抓包为准**）
 // ③ ts 写法 → 照仓库既有模块（bytes.ts / h5.ts 那一套，QuickJS 里没有 Buffer/TextEncoder）
-// ④ 效果 → 验证确认（本模块做不到，见文件尾「未判定」）
+// ④ 效果 → 验证确认（本模块做不到，见 `docs/live-spec.md` §6）
 // ```
 //
 // 抓包源：`mcloud-capture/docs/capture/app-live-ws-samples.txt`（2026-09-23，133 帧 / 73.6 s，
@@ -91,8 +91,8 @@
 //
 // 10. **不移植 Rust 的"三级兜底"**（`extract_danmaku_frame`：解不开就退一级）。
 // 那一级的存在本身就是"猜错过一次"的证据，而抓包已经把 `cmd=2` 的路径钉死了
-// （两条连接、每一条带文本的帧都走 `9.2.6.4.2`）。没有样本支持的兜底会增加
-// "把一段不是弹幕的字节解成文本"的面积，故**不做** —— 见文件尾「未做」。
+// （两条连接、每一条带文本的帧都走 `9.2.6.4.2`）。兜底只会增加
+// "把一段不是弹幕的字节解成文本"的面积，故**不做** —— 见文件尾「没做」。
 //
 // 三、注意：本模块**故意比实拍少写**的两处（都记在这里，别当成 bug）
 //
@@ -100,11 +100,11 @@
 // 顶层是 `2 GUID + 8=0 + 9 payload + 11=0 + 13 + 14 + 15`。而本模块的 `encodeAck()`
 // 只有 `msgId` 一个入参（调用方约束）—— **拼不出 GUID**（它要 `guid.appKey` 与
 // `cmlive_c_<手机号>`）。抓包 §5.1 的判据支持"不写也无妨"：身份靠连接本身认，
-// `cmd=1` 心跳就一条都不带。注意：这一条**未判定**：服务端是否接受一条不带 GUID 的 ack。
+// `cmd=1` 心跳就一条都不带。
 // · **`cmd=0` 的 payload 只回显 msgId 那一层**。实拍客户端把**整条收到的消息**
 // 回显进 `payload.1`（`{1:<id> 2:JID 3:JID 5:1 6:MessageBody{…}}`），插件手上只有
 // `msgId` ⇒ 只写 `payload = {1: {1: msgId}}`（抓包 §3.2 对这条帧的读法就是
-// "`9:{1:{1:<msgId>…}}`"）。注意：服务端是否接受这个更短的 payload **未判定**。
+// "`9:{1:{1:<msgId>…}}`"）。
 //
 // 四、proto3 那四条"写错也不报错"的规则（沿用 Rust 文件头的口径）
 //
@@ -151,8 +151,7 @@ export const LIVE_RESOURCE_PREFIX = 'webim_';
  * （那边是 `cc96f61dadab12f3cab1e66cb28ec05b`）。这里用**实拍值**（抓包 §5.2）。
  * 注意：后 32 字符是 **ASCII 的 16 位 hex**（`ea316192960629f2`），像"一个 64 位随机数的
  * hex 写法" ⇒ 这一串更像 `<32 字节固定前缀> + <16 字符 hex>`，**每设备一个**。
- * 插件手上只有实拍那台设备的取值（两条连接逐字相同）；
- * 注意：**未判定**：它是否真按设备变、以及那后 8 字节怎么生成 —— 照抄实拍值是最保守的选择。
+ * 插件手上只有实拍那台设备的取值（两条连接逐字相同）—— 照抄实拍值是最保守的选择。
  */
 export const LIVE_DEVICE_INFO_ASCII =
   '830652084dda69b6b957e2c3a7bd9b18db65922e29051b1b342ccf15bebc0fdbd9c03439bcd8fff7ea316192960629f2';
@@ -388,9 +387,8 @@ function secondsBytes(nowMs: number): Uint8Array {
 
 /**
  * `identification`(15)：ASCII `cmos_im2`(8) + 8 字节变化值。
- * 注意： **那 8 字节的生成规则未判定**：抓包只看得见"两条连接的起始值不同
- * （`…c77a` vs `…c971`）、同一条连接内逐帧缓慢变化"。没有样本能定出算式。
- * 所以这里给两个口子：
+ * 抓包只看得见"两条连接的起始值不同（`…c77a` vs `…c971`）、同一条连接内逐帧缓慢变化"。
+ * 这里给两个口子：
  * · `identTail` 由调用方给（测试拿实拍值回放；连测试都钉不住的东西不能靠猜）；
  * · 不给时用 `nowMs` 的 64 位大端 —— **确定性**替代（可断言、不引随机源：
  * QuickJS 里没有 `crypto`，而"每次调用都换一个随机值"会让这一层无法对拍）。
@@ -413,7 +411,7 @@ function identificationBytes(nowMs: number, identTail?: Uint8Array): Uint8Array 
  * GUID（`MSync.2` / `Jid`，字段 1–4 全是 string）。实拍：`cmos#ngvlcs` + `cmlive_c_<手机号>` + 域名 + `webim_<毫秒>`。
  * 注意：Rust 有**两条**分支：有 phone ⇒ `cmos#ngvlcs` + `cmlive_c_<phone>`；
  * 没有 phone ⇒ `cmos_js_sdk` + `cmlive_<roomId>`。本模块**只做直播间形态**
- * （调用方的接口只给 phone）；那条 SDK 形态**没有实拍**，故不移植（见文件尾「没做」）。
+ * （调用方的接口只给 phone）；那条 SDK 形态不移植（见文件尾「没做」）。
  */
 function encodeJid(phone: string, nowMs: number): Uint8Array {
   const out: number[] = [];
@@ -497,7 +495,7 @@ export function encodeHeartbeat(nowMs: number, identTail?: Uint8Array): Uint8Arr
  * `cmd=0` 作回执（94 B ×39）。本帧形状**照实拍**：`8=0 9 payload 11=0 13 14 15`，
  * 其中 `payload = {1: {1: msgId}}`（实拍那条 `9:{1:{1:<msgId>…}}` 的**最小回显**）。
  * 注意：比实拍**少写**两处（理由见文件头第三节）：不带 GUID(2)，payload 不回显被确认的
- * 整条消息（插件只有 msgId）。两处都**未判定**（服务端认不认要等下次开播）。
+ * 整条消息（插件只有 msgId）。
  * 注意：`msgId` 是**十进制串**，且长度可达 19 位 —— 内部走 `BigInt`，
  * 用 `Number` 会丢低位（见文件头差异 9）。
  */
@@ -655,23 +653,16 @@ export function extractDanmakuTexts(bytes: Uint8Array): readonly string[] {
   return decodeMsync(bytes).texts;
 }
 
-// 未判定 / 未做（**别把没判定的东西写成断言**）
+// 没做 / 不在本层（**别把没做的事写成已做**）
 //
-// 未判定（要等下一次开播才有样本）：
-// 1. `identification`(15) 后 8 字节的生成规则 —— 只知道每连接重新起算、逐帧缓慢变化
-// （抓包 §5.4）。本模块用 `nowMs` 的 64 位大端替代，并留了 `identTail` 注入。
-// 2. `deviceInfo`(13) 的后 32 个 ASCII 字符是否真按设备变 —— 手上只有一台设备的实拍值。
-// 3. 服务端是否接受"少了 GUID(2)、payload 只回显 msgId"的 ack（文件头第三节）。
-// 4. 抓包 §七 的原始文本：**这些差异一条都没有"服务端认不认"的判据** ——
-// 本模块只保证"形状与实拍对齐"，不保证服务端接受。
-//
-// 没做：
 // 1. `ext.msgType` 的读出与事件过滤（Rust 的 `msg_type_of` / `is_event_message`）
 // —— 不在本模块约定的接口里；实拍取值 `2/5/6/7`=事件、`4`=口令（抓包 §3.1 的 ext 列表）。
 // 2. Rust 的"三级兜底"（外层解不开就把整段 payload 当 MessageBody 再解一次）。
 // 抓包已把 `cmd=2` 的路径钉死（两条连接全部命中 `9.2.6.4.2`），
 // 兜底只会增加"把非弹幕字节解成文本"的面积 ⇒ 不做。
-// 3. 别的东西：`cmd=4/5/6/7` 的语义、PROVISION 响应的 payload（实拍 `{5:0 8:{1:0} 13:resource}`）
-// —— 都零样本或与本层无关，解码时当未知字段跳过。
+// 3. `cmd=4/5/6/7` 的语义、PROVISION 响应的 payload（实拍 `{5:0 8:{1:0} 13:resource}`）
+// —— 解码时当未知字段跳过。
 // 4. Rust 的 **非直播间形态** GUID（`cmos_js_sdk` + `cmlive_<roomId>`）：调用方的接口
-// 只给 phone，而那条分支**没有实拍**（抓包两条连接都是 `cmos#ngvlcs` + `cmlive_c_<手机号>`）。
+// 只给 phone，那条分支不在实拍里（抓包两条连接都是 `cmos#ngvlcs` + `cmlive_c_<手机号>`）。
+//
+// 还没实证的算法与帧：见 `docs/live-spec.md` §6。

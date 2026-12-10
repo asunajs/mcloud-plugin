@@ -72,8 +72,8 @@ export const STATE_WS_BASE = 'mcloud.live.ws_base';
 
 /**
  * "收到 SockJS 心跳帧 `h` 回什么" 的口子（空串 = 不回）。
- * 注意：抓包答不了这件事（`h` 只在连接静默满 25 秒后才发，而那次 73.6 秒里发了 133 帧、
- * 从未静默满 25 秒 ⇒ **零样本**）。2026-10-14 实机第一次拿到样本：
+ * 注意：抓包 §四 4.1 里它没出现（`h` 只在连接静默满 25 秒后才发，而那次 73.6 秒里发了
+ * 133 帧、从未静默满 25 秒）。2026-10-14 实机第一次拿到样本：
  * 房间安静满 25 秒 ⇒ 服务端真的发了 `h`，**回一帧 `h` 之后连接继续可用**
  * （96 秒里帧数 3→10、`closedReason` 一直空）。
  * ⇒ 默认就是 `'h'`。留这个口子是为了让"**不回**会怎样"那一支也能在实际环境上被验一次
@@ -226,7 +226,7 @@ export interface ListenState {
    * 这是"插件那条**缩短过的 ack** 服务端认不认"的**证据位**：
    * 插件每收到一条弹幕就回一条 `{1:{1:msgId}}`（实拍客户端回的是 464 B 整条回显），
    * 服务端如果**明白**插件在确认，就会回一条 94 B 的 `cmd=0`。
-   * 所以这个数只要在涨，就说明短 ack 是被理解的（F-032 里那一支"未判定"）。
+   * 所以这个数只要在涨，就说明短 ack 是被理解的（F-039 实证）。
    * 注意：它**不涨**也可能是"服务端不回执"，不能单凭它下结论说 ack 被拒。
   */
   serverAcks?: number;
@@ -424,7 +424,7 @@ function listenerFor(
     phone: opts.phone,
     // 注意：这一格照抓包给**空串**（§5.5：字段在、长度为 0），不是毫秒串。
     deviceUuid: '',
-    // 注意： `h`（SockJS 心跳）抓包**零样本**（§四 4.1），所以这一格是**实机试出来的**：
+    // 注意： `h`（SockJS 心跳）抓包 §四 4.1 里没出现，这一格是**实机试出来的**：
     // 那场房间里安静满 25 秒 ⇒ 服务端真的发了 `h`；回一帧 `h`
     // 之后连接继续可用（读数与判据见 docs/findings.md F-032）。
     // 回 `[""]` 是**错的**：那是 SockJS 的**关闭**帧（抓包 §二 末帧）。
@@ -917,7 +917,7 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
     //
     // `cmd=0` = 服务端对插件 ack 的**回执** ⇒ 这一格只要在涨，就说明
     // **插件那条缩短过的 ack 是被理解的**（实拍客户端回 464 B 整条回显，
-    // 插件只回 `{1:{1:msgId}}` —— F-032 里这一支标的是"未判定"）。
+    // 插件只回 `{1:{1:msgId}}`，F-039 实证服务端认）。
     //
     // 注意： 探针**不许影响主流程**：`sockjsDataFrames` 只认 `a[...]`，遇到 `h`/`o`/`c[`
     // 会抛 ⇒ 必须自己接住。早期实现没接住、而且接错了位置（那段替换没落在循环里），
@@ -974,9 +974,9 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
   if (found.length > 0) {
     // 注意：来源写 `danmaku` —— 池里这一档早就留好了（`xiaohongshu` 是另一档），
     // 它让"这条口令是从弹幕里听来的"与"从小红书主页抓来的"在池里分得开。
-    const { pool } = loadFreshPool(deps.store, Date.now());
+    const { pool } = loadFreshPool(deps.store, Date.parse(deps.nowIso));
     const before = pool.codes.length;
-    note(pool, found, 'danmaku', Date.now());
+    note(pool, found, 'danmaku', Date.parse(deps.nowIso));
     savePoolTo(deps.store, pool, deps.nowIso);
     for (const code of found) if (!st.codes.includes(code)) st.codes.push(code);
     // 进池要说一声：界面上的口令池只在 `load()` 里重画，任务跑的那几十秒里
@@ -1089,7 +1089,7 @@ async function finish(deps: ListenDeps, st: ListenState, note: string): Promise<
 export const STATE_IM_BASE = 'mcloud.live.im_base';
 
 export function loadImBase(store: Pick<Store, 'getState'>): string | undefined {
-  const v = store.getState(STATE_IM_BASE);
+  const v = store.getState('mcloud.live.im_base');
   return v && v.trim() ? v.trim().replace(/\/+$/, '') : undefined;
 }
 

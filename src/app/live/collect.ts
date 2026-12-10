@@ -18,7 +18,7 @@ import { runLiveGate } from '../../mcloud/tasks/liveGateTask.ts';
 import { clearListenCooldown, clearListenState, loadListenSeconds, runLiveListen } from '../../mcloud/tasks/liveListen.ts';
 import type { ListenDeps } from '../../mcloud/tasks/liveListen.ts';
 import { runLiveRoom } from '../../mcloud/tasks/liveRoom.ts';
-import { verifyCode } from '../../mcloud/tasks/liveVerify.ts';
+import { verifyCode, type VerifyOutcome } from '../../mcloud/tasks/liveVerify.ts';
 import { userLine } from '../../mcloud/tasks/stepLog.ts';
 import { logTo } from '../../ports/log.ts';
 import type { LiveCtx } from './ctx.ts';
@@ -39,14 +39,16 @@ import type { LiveCtx } from './ctx.ts';
  */
 function noteClaimed(
   claimed: Map<string, { codes: string[]; gained: number }>,
-  v: { state: string; by: string; gained?: number },
+  v: VerifyOutcome,
   code: string,
 ): void {
-  if (v.state !== 'valid' || v.by === '') return;
-  const acc = claimed.get(v.by) ?? { codes: [], gained: 0 };
-  acc.codes.push(code);
-  acc.gained += v.gained ?? 0;
-  claimed.set(v.by, acc);
+  for (const c of v.claims) {
+    if (c.state !== 'valid' || c.account === '') continue;
+    const acc = claimed.get(c.account) ?? { codes: [], gained: 0 };
+    acc.codes.push(code);
+    acc.gained += c.gained ?? 0;
+    claimed.set(c.account, acc);
+  }
 }
 
 /** 听弹幕要的 deps：在 TaskDeps 上加**全局**的长连接与弹幕回调。 */
@@ -300,7 +302,7 @@ export async function collectOnce(
     // ① 已经有 2 条**验证过**的口令 ⇒ 再听只是重复撞同一批弹幕；
     // ② 出现了**新的、还没验过**的口令 ⇒ 立刻停下，拿去领就是验证，
     // 不用等窗口结束（「获取到一条口令就立刻测试」）。
-    const tickPet = loadPoolFrom(deps.store).pool;
+    const tickPet = loadPoolFrom(deps.store, Date.parse(deps.nowIso)).pool;
     if (stopScraping(tickPet)) {
       listenStop = `已经有 ${validCount(tickPet)} 条能用的口令，不再听`;
       break;
@@ -380,7 +382,7 @@ export async function collectOnce(
     logBoth(store, 'debug', `等 ${pending.length} 条后台验证收尾`, deps.nowIso);
     await Promise.all(pending);
   }
-  const after = loadPoolFrom(deps.store).pool;
+  const after = loadPoolFrom(deps.store, Date.parse(deps.nowIso)).pool;
   const valid = validCount(after);
   // 注意：未知 ≠ 无效：池里的 unknown 就是“抓到了但还没验过”，验证的唯一途径
   // 就是拿去领（mcloud-sign 也是这么做）。只要还有非无效候选，就该继续；

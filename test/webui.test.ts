@@ -1375,8 +1375,10 @@ test('⚠ 直播：口令只收**一次**（一个账号听到，所有账号都
   assert.ok(/function drawOnce\(/.test(live), '领取才是按账号的那一支');
   // 第 4 个参数是账号档位（auto/manual），要和 `forEachTaskAccount` 同一档，
   // 否则验口令用的号和收尾的账号 id 对不上（见 `collectOnce` 的参数说明）。
-  assert.ok(/if \(index === 0 && !manual\) \{[\s\S]{0,240}?collectOnce\(ctx, deps, startedMs(?:, [^)]+)?\)/.test(live),
-    '只有第一个账号去收，且人贴了口令就不收');
+  assert.ok(/if \(!manual && !collectSettled\) \{[\s\S]{0,320}?collectOnce\(ctx, deps, startedMs(?:, [^)]+)?\)/.test(live),
+    '人贴了口令就不收；默认号换不到票时顺延下一个号');
+  assert.ok(/const authFailed = one\.steps\.some\(\(s\) => s\.name === '凭据续期' && s\.ok === false\)/.test(live),
+    '默认号登录失败要能被认出来，好顺延');
   assert.ok(/return (?:await )?drawOnce\(ctx, deps, startedMs, manual \? manualCodes : null\);/.test(live), '每个账号都领（手动只领贴的那条）');
   // 听窗口不能再按账号摊预算
   assert.ok(!/runLive\(deps, startedMs\)/.test(live), '不再有"每账号跑一遍"');
@@ -1407,7 +1409,7 @@ test('⚠ 直播收口令读**第一个账号的袋**，不能读模块级 store
   // 门读数**不落盘**：结论只从这一拍的返回值取（`gateOut.reading`），
   // 不读任何存下来的副本 —— 那份迟早会过期。
   assert.ok(/gateOut\.reading/.test(body), '门结论要从这一拍的返回值取');
-  assert.ok(/loadPoolFrom\(deps\.store\)/.test(body), '池子必须从 deps.store 读');
+  assert.ok(/loadPoolFrom\(deps\.store[,)]/.test(body), '池子必须从 deps.store 读');
   assert.ok(!/readGateReading/.test(body), '不许再读存下来的门读数');
   assert.ok(!/loadPoolFrom\(store\)/.test(body), '不许再读模块级 store');
 });
