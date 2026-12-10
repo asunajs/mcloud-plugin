@@ -21,6 +21,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENTRIES, forbidden } from './build.mjs';
+import { workerSources } from './build-standalone.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUTDIR = process.env.PANEL_LLRT_PLUGINS ?? join(ROOT, 'dist', 'panel-llrt');
@@ -88,6 +89,12 @@ function sources(dir) {
 }
 
 console.log('→ 编译核心（自己的模块保持文件边界，npm 包就地内联）');
+// WS worker 必须**内嵌**进产物：目录式构建不写 `standalone/wsWorker.mjs`，
+// 而 `wsBridge` 回退到 `new URL('./wsWorker.mjs', import.meta.url)` 会指向一个
+// 不存在的文件 —— 表现是 worker 起不来、`Atomics.wait` 干等到超时，
+// 日志里只剩「开 WS 失败：WebSocket worker 超时（已重启）」。
+// 单文件那条（`build.mjs`）一直是内嵌的，这里跟它对齐。
+const workers = await workerSources();
 const res = await build({
   entryPoints: sources(join(ROOT, LIB_BASE)),
   outdir: join(OUTDIR, 'mcloud', 'lib'),
@@ -120,6 +127,7 @@ const res = await build({
   minify: false,
   legalComments: 'none',
   charset: 'utf8',
+  define: { __MCLOUD_WS_WORKER__: JSON.stringify(workers.ws) },
   logLevel: 'warning',
   // 只编面板要跑的那部分（CLI 的 src/standalone 与 src/cli 不进插件）
   entryNames: '[dir]/[name]',
