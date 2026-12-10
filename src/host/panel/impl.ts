@@ -78,26 +78,81 @@ function wsBridge() {
   return _ws;
 }
 
+/**
+ * 用**插件进程自己的** HTTP 栈发一个请求（`node:http(s)`，OpenSSL）。
+ *
+ * # 为什么不用全局 `fetch`
+ *
+ * runner 的 `load()` 会调 `installFetch()`，把全局 `fetch` 换成"走面板"的那一份。
+ * 面板侧是 rustls，**不实现 CBC 套件**；而移动云盘直播那两台主机
+ * （`v.cmcc-cs.cn`、`videoim.cmcc-cs.cn:20102`）只给 `ECDHE-RSA-AES128-SHA`。
+ * 面板 0.10.1 又把 `tls:"native"` 删了，于是那条链在面板里没有路可走 ——
+ * 表现是请求回一个空对象，日志里只剩 `② 换门户票：{}`。
+ *
+ * 插件本来就跑在 node 上，`node:https` 用 OpenSSL 谈 CBC 毫无问题。
+ *
+ * # 代价（必须知道）
+ *
+ * 这条路径**不读**面板的 `net.proxy`，也不受面板的出站规则约束 ——
+ * 这正是宿主默认把全局 `fetch` 换成"走面板"那一份的原因。
+ * 目前只有直播那两台 CBC 主机需要它；其它请求仍走 `fetch`（面板那条）。
+ */
+async function nodeFetch(
+  url: string,
+  o: { method?: string; headers?: Record<string, string>; body?: string | undefined },
+  ms: number,
+): Promise<FetchOutcome> {
+  const { request } = await import('node:https');
+  const { request: requestHttp } = await import('node:http');
+  const u = new URL(url);
+  const isHttps = u.protocol === 'https:';
+  const send = isHttps ? request : requestHttp;
+  const port = u.port === '' ? (isHttps ? 443 : 80) : Number(u.port);
+  return await new Promise<FetchOutcome>((resolve) => {
+    const req = send(
+      {
+        protocol: u.protocol,
+        hostname: u.hostname,
+        port,
+        path: `${u.pathname}${u.search}`,
+        method: o.method ?? 'GET',
+        headers: o.headers ?? {},
+        // 证书链必须验：不验等于把中间人放进来看账号密码
+        ...(isHttps ? { rejectUnauthorized: true } : {}),
+        timeout: ms,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v !== undefined) headers[k] = Array.isArray(v) ? v.join(', ') : String(v);
+          }
+          resolve({ status: res.statusCode ?? 0, headers, body: Buffer.concat(chunks).toString('utf8') });
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`超时（${ms}ms）`)));
+    req.on('error', (e: Error) => resolve({ error: e.message }));
+    if (o.body !== undefined && o.body !== '') req.write(o.body);
+    req.end();
+  });
+}
+
 export const panelIo: Io = {
   async fetch(url, opts) {
-    // 0.10 起面板不向插件提供网络：直接用 node 的原生 fetch（undici）。
-    // 以前的 tls 选项随面板的 TLS 栈一起没了 —— node 自带 OpenSSL，
-    // 能谈 rustls 谈不了的 CBC 套件，这个选项不再有任何存在理由。
+    // ⚠ **不能用全局 `fetch`**：runner 的 `load()` 会调 `installFetch()`，
+    // 把全局 fetch 换成"走面板"的那一份（面板侧是 rustls）。
+    // 写 `await fetch(...)` 看着像"插件自己发"，实际还是打面板 ——
+    // 而面板谈不了 CBC 套件，直播那两台主机（`v.cmcc-cs.cn` / `videoim.cmcc-cs.cn`）
+    // 的请求会被回一个空对象，最后表现成 `② 换门户票：{}`。
+    //
+    // 所以这里直接用 `node:http(s)`：那是插件进程自己的 OpenSSL，不经面板。
     const o = opts ?? {};
     const ms = typeof o.timeout_ms === 'number' && o.timeout_ms > 0 ? o.timeout_ms : 20_000;
     try {
-      const init: {
-        method?: string;
-        headers?: Record<string, string>;
-        body?: string;
-        signal?: AbortSignal;
-      } = { method: o.method ?? 'GET', headers: o.headers ?? {} };
-      if (o.body !== undefined && o.body !== '') init.body = o.body;
-      init.signal = AbortSignal.timeout(ms);
-      const r = await fetch(url, init);
-      const headers: Record<string, string> = {};
-      r.headers.forEach((v, k) => { headers[k] = v; });
-      return { status: r.status, headers, body: await r.text() } as FetchOutcome;
+      return await nodeFetch(url, o, ms);
     } catch (e) {
       // 失败返回 {error}（不是抛）—— 业务侧到处在判 res.error
       return { error: text(e) } as FetchOutcome;
