@@ -265,7 +265,7 @@ export async function collectOnce(
   // 进度只活在进程内存里（见 `liveListen.loadListenState` 那段说明），但同一进程
   // 里连着跑两趟时它还在 —— 上一趟收尾在 `listen`/`done`，这一趟读回来就会
   // 以为"已经在听"，然后一拍都不发。口令池该跨趟保留，执行状态不该。
-  clearListenState(deps.store);
+  clearListenState(deps.store, deps.nowIso);
   const ld = listenDeps(ctx, deps);
   // 听满用户设的窗口。**不按账号数扣减**：
   // 原来那套"25 秒/号 + 10 秒底"的预留，本意是给后面的领取留时间，代价却是

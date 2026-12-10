@@ -257,44 +257,34 @@ const parseJson = <T,>(raw: string | null): T | null => {
 };
 
 /**
- * 听弹幕的进度：**只活在进程内存里，不落盘**。
+ * 听弹幕的进度 —— **必须落盘**。
  *
- * # 为什么不落盘
+ * # 为什么它不能像门读数那样只放内存
  *
- * 这份状态描述的是"**这一条连接现在走到哪一步**"：`jwt`、`accessToken`、
- * `chatRoomId`、`handle`、收帧计数……它们全部与**当前这个进程里的那条 WS 连接**
- * 绑着。连接一断、进程一重启，这些值就没有任何意义。
+ * 面板的插件进程是**一次性**的（`runner/run.mjs` 跑完就退，见 host.mjs 的说明）。
+ * 一次"听弹幕"要跨十几次 HTTP 请求才走完 handshake → rooms → userToken →
+ * roomBeat → apply → open → listen，每个请求都是一个新进程。状态只放内存，
+ * 下一个进程读到的就是空 —— 状态机永远卡在第一步（实测：8 步全回
+ * `step=rooms`，因为每步都从 handshake 重来）。
  *
- * 存进 SQLite 的后果是它会在下次启动时被**原样读回来**：`step` 还停在
- * `handshake`（或者更糟，`listen`），而那条连接早没了 —— 于是
- * "以为在听"、"永远卡在第一步"，而日志里看不出任何异常。
- * 口令池才是业务数据（该落盘）；这是执行状态（不该落盘）。
+ * 门读数是另一回事：它是"这一刻谁在播"，上游每刻都能现答，存下来只会造出
+ * 一个迟早过期的副本。这里存的是**这条连接走到哪了**，而连接由面板代管
+ * （`ws_*` 跨进程有效），所以这份进度必须跟着连接一起活下来。
  *
  * 按账号分键：多账号各有各的连接。
  */
-const listenStates = new Map<string, ListenState>();
-
-/** 进程内的键：账号 id（拿不到就 `default`，与单账号那套一致）。 */
-function listenKey(store: Pick<Store, 'getState'>): string {
-  return accountIdOf(store) ?? 'default';
-}
-
 export function loadListenState(store: Pick<Store, 'getState'>): ListenState | null {
-  return listenStates.get(listenKey(store)) ?? null;
+  return parseJson<ListenState>(store.getState(STATE_LISTEN));
 }
 
-/**
- * 写内存态（`persist` 的实现）。名字保留，是为了让 19 个调用点不用动。
- * 导出是给**测试**用的：它要在两次调用之间改"开连接的时刻"这类字段，
- * 而那份状态现在不在 store 里，`store.setState` 写不进去。
- */
-export function saveListenState(store: Pick<Store, 'getState'>, st: ListenState): void {
-  listenStates.set(listenKey(store), st);
+/** 写进度。导出是给**测试**用的：它要在两次调用之间改"开连接的时刻"这类字段。 */
+export function saveListenState(store: Pick<Store, 'setState'>, st: ListenState, nowIso: string): void {
+  store.setState(STATE_LISTEN, JSON.stringify(st), nowIso);
 }
 
-/** 清掉一个账号的进度（收尾/换号时用）。 */
-export function clearListenState(store: Pick<Store, 'getState'>): void {
-  listenStates.delete(listenKey(store));
+/** 清掉一个账号的进度（新的一趟从头听时用）。 */
+export function clearListenState(store: Pick<Store, 'setState'>, nowIso: string): void {
+  store.setState(STATE_LISTEN, '', nowIso);
 }
 
 export function loadWsBase(store: Pick<Store, 'getState'>): string {
@@ -373,8 +363,7 @@ export function clearListenCooldown(store: Store, nowIso: string): boolean {
   const next: ListenState = { ...st };
   delete next.nextCheckAtMs;
   // 走内存（执行状态不落盘，见 `loadListenState` 那段说明）。
-  saveListenState(store, next);
-  void nowIso;
+  saveListenState(store, next, nowIso);
   return true;
 }
 
@@ -539,8 +528,7 @@ export function saveTaskListenSeconds(store: Store, seconds: number, nowIso: str
 }
 
 function persist(deps: ListenDeps, st: ListenState): void {
-  // **只写内存**：见 `loadListenState` 那段说明（执行状态不落盘）。
-  saveListenState(deps.store, st);
+  saveListenState(deps.store, st, deps.nowIso);
 }
 
 function stepFail(deps: ListenDeps, st: ListenState, note: string): TaskOutcome {
@@ -743,12 +731,15 @@ async function applyStep(deps: ListenDeps, st: ListenState, nowMs: number): Prom
   }
   // 注意：`userName` 与 `invoker` **同一个串**（照 mcloud 的调用点）。
   const userName = `cmlive_c_${parsed.phone}`;
+  const imBase = loadImBase(deps.store);
   const req = applyRoomRequest(st.chatRoomId, userName, userName, st.accessToken, String(nowMs), {
     // 没配口子 ⇒ `applyRoomRequest` 自己用真主机（`BASE_VIDEO_IM`）
-    base: loadImBase(deps.store),
+    base: imBase,
   });
   const r = await callRawText(deps.transport, req);
-  if (!r.ok) return stepFail(deps, st, `⑤ 进房间：${r.error ?? '未知失败'}`);
+  // 失败时带上**主机**：401/404 这类错不带主机的话，看不出"打到哪台去了" ——
+  // 而"配了 imBase 却没生效"和"上游真的拒了"在日志里长得一模一样。
+  if (!r.ok) return stepFail(deps, st, `⑤ 进房间：${r.error ?? '未知失败'}（${new URL(req.url).host}）`);
   const out = parseApplyRoom(r.text);
   if (!out.ok) return stepFail(deps, st, `⑤ 进房间：${out.error}`);
   st.applied = true;
@@ -1116,6 +1107,25 @@ function loadGateBaseOf(store: Pick<Store, 'getState'>): string | undefined {
 export { sockjsDataFrames };
 
 /** 给界面/日志用的一行读数。 */
+/**
+ * 界面能看的那部分听弹幕进度：**凭据与句柄一律去掉**。
+ *
+ * `ListenState` 是落盘给"下一次调用接着走"用的，里面有 `jwt`（门户票）、
+ * `accessToken`（WS 凭据）、`handle`（面板代管的连接号）。这些一旦进了响应，
+ * 就等于把票发给了任何一个能打开这个页面的人。
+ *
+ * 判据：界面只需要知道**走到哪一步了、收到几帧、捡到几条口令**。
+ */
+export function publicListenState(
+  st: ListenState,
+): Omit<ListenState, 'jwt' | 'accessToken' | 'handle'> {
+  const { jwt: _j, accessToken: _a, handle: _h, ...rest } = st;
+  void _j;
+  void _a;
+  void _h;
+  return rest;
+}
+
 export function listenReadingLine(st: ListenState | null): string {
   if (st === null) return '还没听过';
   if (st.step === 'listen') {

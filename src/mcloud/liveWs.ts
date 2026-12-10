@@ -8,7 +8,7 @@
 // ② 内容/判据 → 抓包：mcloud-capture/docs/capture/app-live-ws-samples.txt
 // （两条真 WS：133 帧 / 73.6 s 与 139 帧 / 66.5 s）
 // ③ 算法 → 不适用：这一层**没有**口令抽取（抽取在 liveKouling.ts，池在 koulingPool.ts）
-// ④ 效果 → 未验证：本插件从面板走该链路只到「连接已建立」（docs/findings.md F-030）
+// ④ 效果 → 实证：真房间里收到帧（docs/findings.md F-032 / F-034）
 // ```
 //
 // 注意： **本层按实拍把 mcloud 的 Rust 那 6 处逻辑改对了** —— 每一处都在代码里就地标了依据。

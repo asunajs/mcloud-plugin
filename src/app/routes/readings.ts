@@ -21,7 +21,7 @@ import { XIAOHONGSHU_KOULING_PROFILE_URL } from '../../mcloud/liveKouling.ts';
 import { accountKey, loadFreshPool, localStamp } from '../../mcloud/koulingPool.ts';
 import { loadGateBase } from '../../mcloud/tasks/liveGateTask.ts';
 import { accountDomainOf, loadAccounts } from '../../mcloud/accounts.ts';
-import { listenReadingLine, loadImBase, loadListenRoom, loadListenSeconds, loadListenState, loadWsBase, loadWsHeartbeat } from '../../mcloud/tasks/liveListen.ts';
+import { listenReadingLine, loadImBase, loadListenRoom, loadListenSeconds, loadListenState, loadWsBase, loadWsHeartbeat, publicListenState } from '../../mcloud/tasks/liveListen.ts';
 import { loadWakePlan } from '../../mcloud/tasks/liveAutoTask.ts';
 import { qrSvg } from '../../crypto/qr.ts';
 import { pcClient, qrPayload } from '../../mcloud/login.ts';
@@ -239,7 +239,9 @@ export function buildReadings(deps: RouteDeps, accountId: string): Record<string
       gate: liveGate,
       listenSeconds: loadListenSeconds(one),
       listen: {
-        reading: liveListen,
+        // **凭据不进响应**：`liveListen` 里有 `jwt` / `accessToken` / `handle`，
+        // 那是落盘用来跨调用接上同一条连接的，不是给界面看的。
+        reading: liveListen === null ? null : publicListenState(liveListen),
         line: listenReadingLine(liveListen),
       },
       recent: recentRuns(deps.store, 'live'),

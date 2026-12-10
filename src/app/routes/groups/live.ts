@@ -1,4 +1,4 @@
-// live 那一组路由（8 条）：/live · /live/draw/probe · /live/claim · /live/draw/step · /live/gate/step · /live/listen/step · /live/raw · /live/codes
+// live 那一组路由（8 条）：/live · /live/draw/probe · /live/claim · /live/draw/step · /live/gate/step · /live/raw · /live/codes
 //
 // 由 mcloudRoutes 组合（见 ../index.ts）。
 
@@ -7,7 +7,8 @@ import { EMPTY_SHELL_HINT_CHARS, clearLiveCodes, loadLiveCodes, loadLiveUrl, rea
 import { xiaohongshuProfileHeaders } from '../../../mcloud/liveKouling.ts';
 import { localStamp } from '../../../mcloud/koulingPool.ts';
 import { loadGateState, runLiveGate } from '../../../mcloud/tasks/liveGateTask.ts';
-import { listenReadingLine, loadListenState, runLiveListen } from '../../../mcloud/tasks/liveListen.ts';
+import { listenReadingLine, loadListenState, publicListenState, runLiveListen } from '../../../mcloud/tasks/liveListen.ts';
+import type { ListenState } from '../../../mcloud/tasks/liveListen.ts';
 import { claimEnabled, collectCodes, loadDrawState, probeLiveRoom, runLiveDraw, setClaimEnabled } from '../../../mcloud/tasks/liveDraw.ts';
 import { loadWakePlan, planTrusted } from '../../../mcloud/tasks/liveAutoTask.ts';
 import { callRawText } from '../../../mcloud/client.ts';
@@ -66,7 +67,9 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: (one: AccountS
           pool,
           gate,
           listen: {
-            reading: listen,
+            // **凭据不进响应**（同 `readings.ts` 那一处）：`listen` 是落盘状态，
+            // 里面有 `jwt` / `accessToken` / `handle`。
+            reading: listen === null ? null : publicListenState(listen),
             line: listenReadingLine(listen),
           },
           auto: {
@@ -187,43 +190,6 @@ export function liveRoutes(deps: RouteDeps, base: string, verify: (one: AccountS
           // 用**这一拍刚问到的**那份（`out.reading`），不读任何存下来的东西。
           reading: (out as { reading?: unknown }).reading ?? null,
           pool: readPoolSummary(deps.store, localStamp(Date.parse(deps.now())), Date.parse(deps.now())),
-        });
-      },
-    },
-
-{
-      // 听弹幕推进一步（界面上的「听一拍」/ e2e 用）。
-      // 注意：与门那个 step 口子同样的形状（`done` + `note` + `reading`），
-      // 因为它们是**同一类**东西：一个按步骤推进的只读探针。
-      path: `${base}/live/listen/step`,
-      method: 'POST',
-      handler: async (req) => {
-        const pick = reqAccount(deps, req);
-        if (!pick.ok) return pick.response;
-        const one = pick.one;
-        const st0 = loadListenState(one);
-        if (deps.ws === undefined) {
-          // 注意：宿主没有长连接能力时**明确说不**，而不是走到一半才发现
-          // （Python / Node 适配器都是"函数存在、调用时抛"）。
-          return json(503, { error: '宿主没有长连接能力（ws_*）—— 这一族只有嵌入式 JS 宿主有' });
-        }
-        const out = await runLiveListen({
-          store: one,
-          transport: deps.transport,
-          host: deps.ws,
-          nowIso: deps.now(),
-          baseUrl: loadBaseUrl(deps.store),
-          lateMs: 0,
-        });
-        const st = loadListenState(one);
-        return json(200, {
-          ok: out.ok,
-          note: out.note,
-          done: st?.step === 'done' || st?.step === undefined,
-          step: st?.step ?? 'idle',
-          reading: st,
-          line: listenReadingLine(st),
-          windowOpen: st0?.step === 'listen' || st0?.step === 'open',
         });
       },
     },

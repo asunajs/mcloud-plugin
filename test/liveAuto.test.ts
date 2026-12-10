@@ -224,7 +224,7 @@ test('门关着时的冷却真的按计划设：睡到"下一场 + 1 小时"', a
     startedAt: NOW,
   };
   // 听弹幕的进度只在内存里（执行状态不落盘），所以用 `saveListenState` 摆状态。
-  saveListenState(store, { ...st, step: 'rooms', windowStartMs: NOW_MS, jwt: 'JWT' });
+  saveListenState(store, { ...st, step: 'rooms', windowStartMs: NOW_MS, jwt: 'JWT' }, NOW);
   const out = await runLiveListen(deps);
   assert.match(out.note, /没在听/);
   const after = loadListenState(store);

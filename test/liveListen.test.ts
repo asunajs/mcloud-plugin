@@ -283,7 +283,7 @@ function deps(store: ReturnType<typeof memAccountStore>, transport: Transport, h
 // 各用例共用账号 id 会互相串 —— 每条用例开头清一次。
 function freshStore(id = 'test') {
   const s = memAccountStore(id);
-  clearListenState(s);
+  clearListenState(s, NOW);
   return s;
 }
 
@@ -499,7 +499,7 @@ test('⚠ 连着但一帧都不来（90 秒零心跳）⇒ 不等满窗口，如
 
   // 把"开这条连接的时刻"往前拨过观察期
   // 进度在内存里，`store.setState` 写不进去 —— 用 `saveListenState`。
-  saveListenState(store, { ...st, openedAtMs: Date.now() - (EMPTY_GIVEUP_MS + 1000) });
+  saveListenState(store, { ...st, openedAtMs: Date.now() - (EMPTY_GIVEUP_MS + 1000) }, NOW);
   const out = await runLiveListen(deps(store, up.transport, f.host));
   assert.equal(out.ok, false, '听不到数据不能报「正在听」');
   assert.match(out.note, /听不到数据/);
@@ -514,7 +514,6 @@ test('句柄不在了（面板重启过）⇒ **重新走一遍门**，不假装
   const up = fakeUpstream({ live: true });
   const f = fakeHost([]);
   // 造一个"listen 阶段但句柄已失效"的状态（重启后就是这样）
-  // 进度在内存里（`store.setState` 写不进去）。
   saveListenState(store, {
     step: 'listen',
     windowStartMs: Date.parse(NOW),
@@ -525,7 +524,7 @@ test('句柄不在了（面板重启过）⇒ **重新走一遍门**，不假装
     jwt: 'LIVE-JWT-1',
     chatRoomId: '123',
     startedAt: NOW,
-  });
+  }, NOW);
   const out = await runLiveListen(deps(store, up.transport, f.host));
   assert.match(out.note, /重新走一遍门|句柄/, out.note);
   assert.equal(loadListenState(store)?.step, 'handshake');
@@ -661,11 +660,17 @@ test('门关着那条读数要带上"上次真探"的时刻（空闲日志去重
   void notes;
 });
 
-test('⚠ 听弹幕的进度**不落盘**：state 里不许出现这个键', async () => {
-  // 它是"这一条连接现在走到哪一步"：jwt / accessToken / chatRoomId / handle
-  // 全部与当前进程里的那条 WS 连接绑着。存进 SQLite 会在下次启动被原样读回来，
-  // 于是"以为在听"、"永远卡在 handshake"，而日志里看不出异常。
-  // 口令池才是业务数据（该落盘）。
+test('⚠ 听弹幕的进度**必须落盘**：面板进程是一次性的', async () => {
+  // 面板的插件进程跑完就退（`runner/run.mjs`，见 host.mjs 的说明），而一次
+  // "听弹幕"要跨十几次 HTTP 请求才走完 handshake → rooms → userToken → roomBeat
+  // → apply → open → listen。每个请求都是**新进程**。
+  //
+  // 所以进度只放内存的话，下一个进程读到的是空 —— 状态机永远卡在第一步。
+  // 实测症状：e2e 连推 8 步，每步都回 `step=rooms`、`note=开始听了`，
+  // 因为每步都从 handshake 重来。
+  //
+  // 这与"门读数不落盘"不矛盾：门读数是"这一刻谁在播"，上游每刻能现答；
+  // 这里存的是"这条连接走到哪了"，而连接由面板代管（`ws_*` 跨进程有效）。
   const store = freshStore();
   setTestAuth(store, AUTH, NOW);
   const up = fakeUpstream({ live: true });
@@ -673,9 +678,8 @@ test('⚠ 听弹幕的进度**不落盘**：state 里不许出现这个键', asy
   await advanceToListen(store, up.transport, f.host);
 
   assert.ok(loadListenState(store), '内存里有进度');
-  assert.equal(
-    store.getState('mcloud.live.listen'),
-    null,
-    '不许写进 state —— 执行状态不落盘',
-  );
+  const raw = store.getState('mcloud.live.listen');
+  assert.ok(raw !== null && raw !== '', '必须写进 state —— 下一个进程要读得到');
+  const saved = JSON.parse(String(raw)) as { step: string };
+  assert.equal(saved.step, 'listen', '存下来的就是"听"这一步，下一拍接着听');
 });
