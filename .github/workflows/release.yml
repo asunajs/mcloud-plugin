@@ -48,8 +48,12 @@ jobs:
         run: npm run typecheck
       - name: 单元测试
         run: npm test
-      - name: 产物与源码一致
-        run: npm run check-build
+      # 这里**不能**跑 `npm run check-build`：它校验的是 `dist/panel-llrt/<n>.js`
+      #   （单文件形状），而发布走的是 `build:dir`（目录式 + 共用 lib/），两者产物名
+      #   根本对不上 ⇒ 必然红成「4 个插件有问题」。而且 dist/ 是 gitignore 的，
+      #   发布时工作区里没有任何「已提交的产物」可校验；下面那步 `build:dir` 是**从源码
+      #   现构建**再打包，产物与源码天然一致。
+      #   （原来这步是 dist 还在入库的年代留下的，2026-12-28 卡住了 v3.9.12 的发布。）
 
       # tag 与 package.json 的版本必须对得上，否则 zip 名字会骗人
       # （`mcloud-plugin-0.4.0-panel<NN>.zip` 里装的是别的版本的代码）。
