@@ -733,7 +733,12 @@ test('上一单已经 done：下一场要重新起一单，不能拿旧结论当
   store.setState(STATE_RESULT, '上一单：提交兑换：没换成 —— 活动异常，请稍后重试！', NOW);
   const d = { ...deps(store, transport), nowMs: () => Date.parse(NOW) } as TaskDeps;
 
-  const r = await runExchange(d, { target: '钻石会员季卡', targetHour: 9, maxWaitMs: 60 * 60_000 });
+  // 注意：`targetHour` 必须按**这个固定时刻的本地小时**取，不能写死 9 ——
+  //   写死之后在 UTC 的 CI 里「本地 01:00」离 09 点窗口还差 8 小时，外层时间闸
+  //   直接放行成「还没到抢兑时间，本次零请求」，断言就变成「一条请求都没发」。
+  //   这样取在哪个时区都成立：闸判的是同一时刻的同一个小时。
+  const hour = new Date(Date.parse(NOW)).getHours();
+  const r = await runExchange(d, { target: '钻石会员季卡', targetHour: hour, maxWaitMs: 60 * 60_000 });
   assert.ok(sent.length > 0, `必须重新起单并打请求，实际：${r.note}`);
   assert.ok(!/已经走完/.test(r.note), `不能把上一单的结论当本次：${r.note}`);
   assert.ok(sent.some((x) => x.url.includes('exchangeList')), '要重新读清单（新起一单），不是停在旧 done');
