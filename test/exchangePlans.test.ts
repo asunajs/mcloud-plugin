@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   duePlans,
+  exchangeTargetMs,
   loadPlans,
   maxLeadMs,
   migrateLegacyPlan,
@@ -90,4 +91,24 @@ test('摘要：条数 + 下次时间；全暂停说清楚', async () => {
   const off = store([plan({ enabled: false })]);
   assert.equal(planSummary(off as never, now), '1 个计划（都未启用）');
   assert.equal(planSummary(store([]) as never, now), '还没设定时计划');
+});
+
+test('提前唤醒早/晚几秒：scheduledAt 吸回那一场的整点，计划照样 due', async () => {
+  const at10 = new Date(2026, 9, 19, 10, 0, 0, 0).getTime();
+  const plans = [plan({ id: 'a', cron: '0 10 * * *' })];
+
+  // 面板 09:59:57 唤醒（比整点早 3 秒）
+  const early = exchangeTargetMs(at10 - 3000, false);
+  assert.equal(early, at10, '09:59:57 要算 10:00 那一场');
+  assert.deepEqual(duePlans(plans, early).map((p) => p.id), ['a']);
+
+  // 晚 2 秒、提前 120 秒（lead 整段）也一样
+  assert.equal(exchangeTargetMs(at10 + 2000, false), at10);
+  assert.equal(exchangeTargetMs(at10 - 120_000, false), at10);
+});
+
+test('离整点很远不吸；手动触发不吸', async () => {
+  const at10 = new Date(2026, 9, 19, 10, 0, 0, 0).getTime();
+  assert.equal(exchangeTargetMs(at10 + 30 * 60_000, false), at10 + 30 * 60_000, '10:30 仍是 10:30');
+  assert.equal(exchangeTargetMs(at10 - 3000, true), at10 - 3000, '手动落在整点外照旧按当时时刻匹配');
 });

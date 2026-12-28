@@ -975,7 +975,7 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
     // 注意：来源写 `danmaku` —— 池里这一档早就留好了（`xiaohongshu` 是另一档），
     // 它让"这条口令是从弹幕里听来的"与"从小红书主页抓来的"在池里分得开。
     const { pool } = loadFreshPool(deps.store, Date.parse(deps.nowIso));
-    const before = pool.codes.length;
+    const before = new Set(pool.codes.map((c) => c.value));
     note(pool, found, 'danmaku', Date.parse(deps.nowIso));
     savePoolTo(deps.store, pool, deps.nowIso);
     for (const code of found) if (!st.codes.includes(code)) st.codes.push(code);
@@ -983,8 +983,10 @@ async function listenStep(deps: ListenDeps, st: ListenState, nowMs: number, wind
     // 不会重新拉读数 —— 只听得到「弹幕：小红花口令 X」，看不出它到底进没进池。
     // 注意：**不能借 `onDanmaku`**：那个回调的契约是"弹幕原文"，调用方拿它当
     // 界面日志的正文（测试也按这个断言）。这里走单独的一格。
-    const added = pool.codes.length - before;
-    if (added > 0) deps.onPoolNote?.(`口令进池：${found.join('、')}（池里现在 ${pool.codes.length} 条）`);
+    // 注意：只说**这次真进池的**（池里已有 / 这一拍重复听到的都不说）——
+    // 同一句弹幕一条条复读时，把重复项全列出来会让人以为进了七八条。
+    const added = [...new Set(found)].filter((v) => !before.has(v.trim()));
+    if (added.length > 0) deps.onPoolNote?.(`口令进池：${added.join('、')}（池里现在 ${pool.codes.length} 条）`);
   }
 
   // 心跳：**每一拍都要看一眼**它到点没（15 秒一拍，而插件的调用间隔是 10 秒）

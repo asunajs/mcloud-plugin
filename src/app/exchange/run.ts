@@ -8,7 +8,7 @@
 import { loadAccounts } from '../../mcloud/accounts.ts';
 import { depsForAccount } from '../../mcloud/accountRuntime.ts';
 import { runAuthRefresh } from '../../mcloud/authRefresh.ts';
-import { bumpPlanRuns, duePlans, loadPlans, planRuns, planTarget } from '../../mcloud/exchangePlans.ts';
+import { bumpPlanRuns, duePlans, exchangeTargetMs, loadPlans, planRuns, planTarget } from '../../mcloud/exchangePlans.ts';
 import { hourKey } from '../../mcloud/exchangeTiming.ts';
 import { logBoth } from '../../mcloud/log.ts';
 import { appendRun } from '../../mcloud/runLog.ts';
@@ -27,16 +27,17 @@ export async function runExchangeTask(ctx: ExchangeCtx, p: TaskPayload): Promise
     // 注意：面板**不发** scheduledAt（由 defineTask 合成）。解析不出来就按"现在"算 ——
     // 以前这里 `return`，而适配层给的是空串 ⇒ 这条任务在新面板上一次都没跑过。
     const parsedTarget = Date.parse(p.scheduledAt);
-    const targetMs = Number.isFinite(parsedTarget) ? parsedTarget : startedMs;
+    const targetMs = exchangeTargetMs(
+      Number.isFinite(parsedTarget) ? parsedTarget : startedMs,
+      p.manual === true,
+    );
 
     // 这一拍的目标整点，哪些计划该跑（cron 的日/月/周匹配也在这里判）。
     const plans = duePlans(loadPlans(store), targetMs);
     if (plans.length === 0) {
-      // 注意：一行不留的话，「本次运行为什么什么都没发生」就无从回答：迟到/补跑的那一拍
-      // scheduledAt 会飘过整点，cron 按**分钟**匹配不中 ⇒ 全部计划都不 due；
-      // 手动「跑一次」落在整点之外也是这一支。如实说，别静默。
-      // （要不要改成按小时匹配 = 语义改动，见 findings F-145 的待办。）
-      logBoth(store, 'debug', `兑换：本次没有到点的计划（按 scheduledAt=${p.scheduledAt} 匹配）`, at);
+      // 注意：一行不留的话，「本次运行为什么什么都没发生」就无从回答：手动「跑一次」
+      // 落在整点之外时也会走到这里。如实说，别静默。
+      logBoth(store, 'debug', `兑换：本次没有到点的计划（按 scheduledAt=${p.scheduledAt} 匹配，目标 ${new Date(targetMs).toISOString()}）`, at);
       return;
     }
     const targetHour = new Date(targetMs).getHours();

@@ -64,12 +64,17 @@ jobs:
           fi
           echo "✅ tag $TAG == package.json $VER"
 
-      # 0.4 形状：全部平铺（<name>.js + <name>.panel.json + mcloud.webui/）。
+      # 0.4 形状：全部平铺（<name>.panel.json + 四个插件目录 + mcloud.webui/）。
       # 打包脚本只认 dist/panel-llrt/ 里**刚构建**的产物，所以先构建。
+      #
+      # ⚠ 这里必须是 `build:dir`（目录式 + 共用 lib/）：`build` / `build:single` 出的是
+      #   单文件 `<n>.js`，一个包里塞四份 ~1.3 MB 的重复核心，且与 panel-3030 实际跑的
+      #   形状不一致。原来这行写的是 `build:panelllrt` —— **那个脚本不存在**，这步必然
+      #   失败（2026-12-28 发现）。
       - name: 构建 + 打包（0.4 形状）
         run: |
           set -euo pipefail
-          npm run build:panelllrt
+          npm run build:dir
           npm run pack
 
       - name: 挂到 Release

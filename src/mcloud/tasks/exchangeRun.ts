@@ -333,7 +333,11 @@ export async function runExchange(
     add('下单', true, '没有设定时兑换目标（在「定时抢兑」里选一件之后才会下单）', true);
     return finish(true, '没有设定时兑换目标（在「定时抢兑」里选一件之后才会下单）');
   }
-  if (!deps.store.getState('mcloud.exchange.order.step')) {
+  const stepNow = currentStep(deps.store);
+  if (stepNow === null || stepNow === 'done') {
+    // 上一单走完了（成功或失败都停在 `done`）⇒ 新的一场要**重新起一单**。
+    // 不重起的话，`drain` 只会读到上一单的结论并 idle，之后每一场都「本次没动手」。
+    clearOrder(deps);
     const s = startOrder(deps, plan);
     add('起单', s.ok, s.note);
     if (!s.ok) {

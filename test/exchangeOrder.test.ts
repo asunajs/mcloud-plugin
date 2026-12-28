@@ -30,11 +30,12 @@ import {
   startOrder,
 } from '../src/mcloud/tasks/exchangeOrder.ts';
 import { runExchange } from '../src/mcloud/tasks/exchangeRun.ts';
-import { STATE_JWT } from '../src/mcloud/sessionExchange.ts';
+import { STATE_JWT, jwtKey } from '../src/mcloud/sessionExchange.ts';
 import { SESSION_KEY } from '../src/store/types.ts';
 import { memAccountStore } from '../src/store/memory.ts';
 import type { BuiltRequest } from '../src/mcloud/h5.ts';
 import type { TaskDeps } from '../src/mcloud/tasks/base.ts';
+import { setTestAuth } from './helpers.ts';
 
 const NOW = '2026-10-14T01:00:00.000Z';
 const EXCHANGE_V3 = 'exchangeV3';
@@ -712,4 +713,28 @@ test('⚠ 停靠（没账号可发）必须把 `idle` 传到顶层 —— 吞掉
   });
   assert.equal(r.idle, true, `没账号的趟要如实 idle，实际：${r.note}`);
   assert.match(r.note, /没有账号/);
+});
+
+test('上一单已经 done：下一场要重新起一单，不能拿旧结论当"本次没动手"', async () => {
+  const store = mkStore();
+  setTestAuth(store, `Basic ${Buffer.from('mobile:13800013800:token').toString('base64')}`, NOW);
+  const { transport, sent } = upstream({
+    exchangeList: LIST_HIT,
+    infoV3: { code: 0, result: { total: 5000 } },
+    journaling: { code: 0 },
+  });
+  store.setState(
+    jwtKey(store),
+    JSON.stringify({ at: new Date().toISOString(), jwt: 'J', referer: 'r', fingerprint: 'f' }),
+    NOW,
+  );
+  // 模拟上一场（例如昨天 16:00 的 GK 失败）留下的 done。
+  store.setState(STATE_STEP, JSON.stringify({ step: 'done' }), NOW);
+  store.setState(STATE_RESULT, '上一单：提交兑换：没换成 —— 活动异常，请稍后重试！', NOW);
+  const d = { ...deps(store, transport), nowMs: () => Date.parse(NOW) } as TaskDeps;
+
+  const r = await runExchange(d, { target: '钻石会员季卡', targetHour: 9, maxWaitMs: 60 * 60_000 });
+  assert.ok(sent.length > 0, `必须重新起单并打请求，实际：${r.note}`);
+  assert.ok(!/已经走完/.test(r.note), `不能把上一单的结论当本次：${r.note}`);
+  assert.ok(sent.some((x) => x.url.includes('exchangeList')), '要重新读清单（新起一单），不是停在旧 done');
 });

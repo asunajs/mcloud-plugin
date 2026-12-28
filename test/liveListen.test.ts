@@ -450,6 +450,34 @@ test('弹幕帧 ⇒ 文本解出来、**口令进池且来源是 `danmaku`**、�
   assert.match(out.note, /弹幕/, out.note);
 });
 
+test('同一句口令被反复听到 ⇒ 只进池一条，进池日志也只说一次', async () => {
+  const store = freshStore();
+  setTestAuth(store, AUTH, NOW);
+  const up = fakeUpstream({ live: true });
+  const f = fakeHost([
+    'o',
+    provisionAckFrame(),
+    danmakuFrame('小红花口令：会员日有惊喜'),
+    danmakuFrame('小红花口令：会员日有惊喜'),
+    danmakuFrame('小红花口令：会员日有惊喜'),
+  ]);
+  await advanceToListen(store, up.transport, f.host);
+  const notes: string[] = [];
+  await runLiveListen({
+    ...deps(store, up.transport, f.host),
+    onPoolNote: (t) => notes.push(t),
+  });
+
+  const { pool } = loadPoolFrom(store);
+  assert.equal(pool.codes.filter((c) => c.value === '会员日有惊喜').length, 1, '池里只留一条');
+  assert.equal(notes.length, 1, `只说一次进池：${JSON.stringify(notes)}`);
+  assert.equal(
+    notes[0],
+    '口令进池：会员日有惊喜（池里现在 1 条）',
+    '重复听到的口令不许在日志里列多遍',
+  );
+});
+
 test('观众在问「口令是什么」⇒ **不进池**（它是提问，不是口令）', async () => {
   const store = freshStore();
   setTestAuth(store, AUTH, NOW);

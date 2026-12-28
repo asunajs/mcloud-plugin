@@ -131,6 +131,30 @@ export function duePlans(plans: readonly ExchangePlan[], targetMs: number): Exch
   });
 }
 
+/**
+ * 把面板给的 `scheduledAt` 还原成**那一场的整点**。
+ *
+ * 面板提前唤醒时 `scheduledAt = 触发时刻 + lead_ms`；触发本身可能比
+ * 「整点 − lead」早/晚几秒，算出来就落在 `09:59:57` 这种非整点上，
+ * 而 `duePlans` 按 cron 精确匹配（分钟必须 0）⇒ 全部计划都不 due，
+ * 日志只剩「本次没有到点的计划」。
+ *
+ * 贴近整点（±10 分钟）就吸到最近的整点；离得远的不动（照旧不分发）。
+ * 手动触发（`manual`）不吸：F-145 留下的口径是手动跑一次仍按当时的时刻匹配。
+ */
+export function exchangeTargetMs(scheduledMs: number, manual: boolean): number {
+  if (!Number.isFinite(scheduledMs) || manual) return scheduledMs;
+  const d = new Date(scheduledMs);
+  const hourStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), 0, 0, 0).getTime();
+  const hour = 60 * 60 * 1000;
+  const after = scheduledMs - hourStart;
+  const before = hourStart + hour - scheduledMs;
+  const near = 10 * 60 * 1000;
+  if (before <= near) return hourStart + hour;
+  if (after <= near) return hourStart;
+  return scheduledMs;
+}
+
 function fmtLocal(ms: number): string {
   const d = new Date(ms);
   const p2 = (n: number) => String(n).padStart(2, '0');
