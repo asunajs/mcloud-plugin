@@ -153,7 +153,10 @@ test('兑换页对齐原页面：关注 / 分组 / 二次确认 / 本地判定 /
   // 多计划：入口按目标整点分发，每条计划只跑自己的账号。
   const entry = exchangeSource();
   const run = srcOf('src/mcloud/tasks/exchangeRun.ts');
-  assert.ok(/duePlans\(loadPlans\(store\)/.test(entry), '入口要按计划分发');
+  // 入口先读一次计划表（`allPlans`），既用它还原目标整点、又用它分发 ——
+  // 两处必须读同一份，否则「还原成哪一拍」与「那一拍跑哪些计划」会对不上。
+  assert.ok(/const allPlans = loadPlans\(store\)/.test(entry), '入口要读到计划表');
+  assert.ok(/duePlans\(allPlans, targetMs\)/.test(entry), '入口要按计划分发');
   assert.ok(/depsForAccount\(ctx\.hub, plan\.accountId/.test(entry), '每条计划一个账号的 deps');
   assert.ok(
     /accountIdOf\(deps\.store\)/.test(run) && /a\.id === scopedId/.test(run),

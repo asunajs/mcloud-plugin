@@ -131,29 +131,86 @@ export function duePlans(plans: readonly ExchangePlan[], targetMs: number): Exch
   });
 }
 
+/** 换算误差超过这个数就不认（原样返回）：抖动的量级是秒，分钟级已经算离谱。 */
+const NEAR_BEAT_MS = 10 * 60 * 1000;
+
+/** 本地整点（按本地时区分小时，不是 UTC —— UTC+5:30 那种时区的整点在 epoch 上不对齐）。 */
+function localHourStart(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), 0, 0, 0).getTime();
+}
+
+/** `ms` 最近的本地整点，以及离它多远。 */
+function nearestBeat(ms: number): { beat: number; err: number } {
+  const hs = localHourStart(ms);
+  const next = hs + 60 * 60 * 1000;
+  const errNow = Math.abs(ms - hs);
+  const errNext = Math.abs(next - ms);
+  return errNext < errNow ? { beat: next, err: errNext } : { beat: hs, err: errNow };
+}
+
+/**
+ * 一次派发能读成哪几个整点（升序、去重）。
+ *
+ * 两种解读，取决于面板怎么合成过 `scheduledAt`：
+ * ① 面板（0.10.13 起）事件里带真实 `early`，提前量那一拍的 `scheduledAt` 就是**计划时刻**；
+ * ② 更老的面板把 `early` 写死 `false` ⇒ 合成出来的是**醒来的那一刻**，计划时刻要加回
+ *    `lead_ms`（面板在「计划时刻 − lead_ms」叫醒）。
+ * 两个都算出来，谁更合理交给 `exchangeTargetMs` 用计划表判。
+ */
+function beatCandidates(scheduledMs: number, leadMs: number): number[] {
+  const out: number[] = [];
+  const onTime = nearestBeat(scheduledMs);
+  if (onTime.err <= NEAR_BEAT_MS) out.push(onTime.beat);
+  if (leadMs > 0) {
+    const early = nearestBeat(scheduledMs + leadMs);
+    if (early.err <= NEAR_BEAT_MS && !out.includes(early.beat)) out.push(early.beat);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** 一组时刻里离 `ms` 最近的那个。空数组不进这里（调用方先判空）。 */
+function nearestOf(list: readonly number[], ms: number): number {
+  let best = list[0]!;
+  for (const c of list) {
+    if (Math.abs(c - ms) < Math.abs(best - ms)) best = c;
+  }
+  return best;
+}
+
 /**
  * 把面板给的 `scheduledAt` 还原成**那一场的整点**。
  *
- * 面板提前唤醒时 `scheduledAt = 触发时刻 + lead_ms`；触发本身可能比
- * 「整点 − lead」早/晚几秒，算出来就落在 `09:59:57` 这种非整点上，
- * 而 `duePlans` 按 cron 精确匹配（分钟必须 0）⇒ 全部计划都不 due，
- * 日志只剩「本次没有到点的计划」。
+ * 为什么必须还原：`duePlans` 按 cron 精确匹配（分钟必须是 0），而 `scheduledAt` 可能是
+ * 「醒来的那一刻」（09:59:00、09:45:00）或带几秒抖动（09:59:57）—— 不还原就一条计划
+ * 都不 due，日志只剩「本次没有到点的计划」。
  *
- * 贴近整点（±10 分钟）就吸到最近的整点；离得远的不动（照旧不分发）。
- * 手动触发（`manual`）不吸：F-145 留下的口径是手动跑一次仍按当时的时刻匹配。
+ * 还原成哪一个，按这个顺序判：
+ * 1. 传了计划表、且只有一个候选真有计划 due ⇒ 就是它（提前量恰好是整小时时两种解读
+ *    都压在整点上，只能靠计划表分开）；
+ * 2. 都 due / 都没 due / 没传计划 ⇒ 取离 `scheduledAt` 最近的那个；
+ * 3. 一个候选都没有（离整点都超 ±10 分钟）⇒ 原样返回，照旧不分发。
+ *
+ * 手动触发（`manual`）不做任何换算：F-145 的口径是手动跑按当时的时刻匹配。
  */
-export function exchangeTargetMs(scheduledMs: number, manual: boolean): number {
+export function exchangeTargetMs(
+  scheduledMs: number,
+  manual: boolean,
+  leadMs = 0,
+  plans: readonly ExchangePlan[] = [],
+): number {
   if (!Number.isFinite(scheduledMs) || manual) return scheduledMs;
-  const d = new Date(scheduledMs);
-  const hourStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), 0, 0, 0).getTime();
-  const hour = 60 * 60 * 1000;
-  const after = scheduledMs - hourStart;
-  const before = hourStart + hour - scheduledMs;
-  const near = 10 * 60 * 1000;
-  if (before <= near) return hourStart + hour;
-  if (after <= near) return hourStart;
-  return scheduledMs;
+  const lead = Number.isFinite(leadMs) && leadMs > 0 ? leadMs : 0;
+  const cands = beatCandidates(scheduledMs, lead);
+  if (cands.length === 0) return scheduledMs;
+  if (plans.length > 0) {
+    const hit = cands.filter((c) => duePlans(plans, c).length > 0);
+    if (hit.length === 1) return hit[0]!;
+    if (hit.length > 1) return nearestOf(hit, scheduledMs);
+  }
+  return nearestOf(cands, scheduledMs);
 }
+
 
 function fmtLocal(ms: number): string {
   const d = new Date(ms);

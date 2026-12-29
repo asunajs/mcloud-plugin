@@ -27,13 +27,19 @@ export async function runExchangeTask(ctx: ExchangeCtx, p: TaskPayload): Promise
     // 注意：面板**不发** scheduledAt（由 defineTask 合成）。解析不出来就按"现在"算 ——
     // 以前这里 `return`，而适配层给的是空串 ⇒ 这条任务在新面板上一次都没跑过。
     const parsedTarget = Date.parse(p.scheduledAt);
+    // 老面板（`early` 写死 false）合成的 `scheduledAt` 是**醒来的那一刻**，要靠 `lead_ms`
+    // 加回计划时刻；新面板给的就是计划时刻。两种解读都算出来，用**计划表**判哪一个是真的
+    // （提前量恰好是整小时时两者都压在整点上，只有计划表能分开）。
+    const allPlans = loadPlans(store);
     const targetMs = exchangeTargetMs(
       Number.isFinite(parsedTarget) ? parsedTarget : startedMs,
       p.manual === true,
+      p.leadMs ?? 0,
+      allPlans,
     );
 
     // 这一拍的目标整点，哪些计划该跑（cron 的日/月/周匹配也在这里判）。
-    const plans = duePlans(loadPlans(store), targetMs);
+    const plans = duePlans(allPlans, targetMs);
     if (plans.length === 0) {
       // 注意：一行不留的话，「本次运行为什么什么都没发生」就无从回答：手动「跑一次」
       // 落在整点之外时也会走到这里。如实说，别静默。
